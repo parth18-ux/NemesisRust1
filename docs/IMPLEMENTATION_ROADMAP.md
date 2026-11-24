@@ -100,7 +100,7 @@ pattern `str_report.rs` already uses ("every sentence is traceable to a field in
 | W8 | Website end-to-end tests and screenshots | Build |
 | K1 | Known limit: orphan alert after a commit failure | Bug fix |
 | K2 | Known limit: 24 h pair-window double count on a re-scored retry | Bug fix |
-| K3 | Known limit: drift monitor fed by demo traffic | Build |
+| K3 | Done: demo replay has its own drift window (`docs/DRIFT.md`) | Build |
 | K4 | Known limit: two engines in memory with Redis | Design, build |
 | P1 | Port the fixes to the Python repo `/home/user/nemesis1` | Build |
 | D1 | Evasion: `timing_jitter` and `new_payee` | Design, build |
