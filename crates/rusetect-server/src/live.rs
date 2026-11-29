@@ -905,25 +905,30 @@ pub(crate) fn alert_rows(app: &crate::Shared) -> Result<Vec<(Arc<Value>, bool)>,
 }
 
 /// Read the full page and verify that it still matches the rows used to select it.
-/// On mismatch the caller rebuilds the page from an authoritative snapshot.
+/// On mismatch the caller rebuilds the current page from Redis and the next request rebuilds the index.
 pub(crate) fn full_alerts(app: &crate::Shared, rows: Vec<(Arc<Value>, bool)>) -> Result<Option<Vec<Value>>, ApiError> {
-    let Some(ids): Option<Vec<&str>> = rows.iter().filter(|r| r.1).map(|r| r.0["alert_id"].as_str()).collect() else {
-        return Ok(None);
-    };
-    if ids.is_empty() {
+    if rows.iter().all(|r| !r.1) {
         return Ok(Some(rows.into_iter().map(|(r, _)| Arc::unwrap_or_clone(r)).collect()));
     }
     let Some(du) = store_of(&mut lock(&app.state))? else { return Ok(None) };
+    let Some(ids): Option<Vec<&str>> = rows.iter().filter(|r| r.1).map(|r| r.0["alert_id"].as_str()).collect() else {
+        lock(&du.listing).cursor = None;
+        return Ok(None);
+    };
     let k = du.key("alerts");
     let stored: Vec<Option<String>> = du.run(true, |st| redis::cmd("HMGET").arg(&k).arg(&ids).query(&mut st.con)).map_err(store_err)?;
     let mut stored = stored.into_iter();
-    Ok(rows.into_iter().map(|(r, is_stored)| {
+    let page = rows.into_iter().map(|(r, is_stored)| {
         if !is_stored {
             return Some(Arc::unwrap_or_clone(r));
         }
         let full: Value = serde_json::from_str(&stored.next().flatten()?).ok()?;
         (list_row(&full) == *r).then_some(full)
-    }).collect::<Option<Vec<_>>>())
+    }).collect::<Option<Vec<_>>>();
+    if page.is_none() {
+        lock(&du.listing).cursor = None;
+    }
+    Ok(page)
 }
 
 /// The part of an alert GET /api/v2/alerts searches, filters and sorts on (lib.rs: v2_alerts, alert_key, alert_band,

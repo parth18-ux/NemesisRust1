@@ -3,6 +3,8 @@
 # and raising --partitions for the replay. Run from the repo root:
 #   docker compose -f deploy/docker-compose.yml up --build
 #   docker compose -f deploy/docker-compose.yml run --rm replay      # streams a payments CSV through the workers
+# Redis-backed indexed alert pages, after every live alert writer has been upgraded:
+#   REDIS_URL=redis://redis:6379/0 RUSETECT_ALERT_INDEX=1 docker compose -f deploy/docker-compose.yml up --build
 services:
   redis:
     image: redis:7-alpine
@@ -11,7 +13,10 @@ services:
   api:
     build: {context: .., dockerfile: deploy/Dockerfile}
     ports: ["8000:8000"]
-    environment: {RUSETECT_DEMO: "1"}  # local demo; for real use set RUSETECT_ANALYST_KEYS and the production secrets
+    environment:
+      RUSETECT_DEMO: "1"  # local demo; for real use set RUSETECT_ANALYST_KEYS and the production secrets
+      REDIS_URL: "${REDIS_URL:-}"
+      RUSETECT_ALERT_INDEX: "${RUSETECT_ALERT_INDEX:-0}"  # authoritative Redis reads during mixed-version rollouts
   worker-0:
     build: {context: .., dockerfile: deploy/Dockerfile}
     command: ["rusetect-worker", "--partition", "0"]
