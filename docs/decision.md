@@ -1188,7 +1188,7 @@ and CPU. Candidate: each instance keeps the list rows of `live:alerts` (only the
 sorts on); every write to `live:alerts` also scores the alert id in a new sorted set `live:alerts_rev` by a counter
 `live:alerts_n`, so a list call reads from Redis only the alerts written since its last call, then the page's alerts
 (HMGET). Filters, sorts, `total`, `all`, `assignees` and paging keep their meaning; the unpaged `GET /api/v2/alerts`
-and the other readers of every alert are unchanged. Test: `alert_list_cost_does_not_grow_with_the_store`
+and the other readers of every alert are unchanged. Test: `indexed_alert_list_redis_bytes_do_not_grow_with_the_store`
 (tests/live.rs) asserts that the Redis bytes of one page are the same with 200 and 3,200 older stored alerts; it fails
 on main.
 - Protocol: 8ar as amended, unchanged (stages, order, warm-up, window, rates, limits, checks, validity rule and rerun,
@@ -1200,8 +1200,9 @@ on main.
   alerts against 200, and whether 50,000 has valid trials; secondary: server peak RSS, webhook p99 and the other reads,
   and main against candidate per stage (whole-branch difference, one commit). Result for this topology and workload only.
 
-**8as-result. The paged list no longer reads the store, and 50,000 alerts now has valid trials.** One run of the 8as
-schedule, harness at `6490ff5`. Every number is in `results/read_bench_8as.json` (one row per offer in
+**8as-result. The indexed paged list avoids a full Redis read on a warm index, and the candidate completed valid trials at 50,000 alerts.**
+One run of the 8as schedule with the original indexed build and harness at `6490ff5`. The current build requires
+`RUSETECT_ALERT_INDEX=1` for this path. Every number is in `results/read_bench_8as.json` (one row per offer in
 `results/read_bench_8as_offers.csv.gz`); harness role `baseline` is the candidate.
 - Candidate, median trial p50 of `GET /api/v2/alerts?limit=20` at 200, 2,000, 10,000 and 50,000 durable alerts: 3.2,
   6.67, 28.84 and 115.17 ms (p99 6.3, 10.23, 39.99 and 160.49 ms). Main: 11.78, 43.07, 430.34 and 7,199.25 ms.
@@ -1210,7 +1211,7 @@ schedule, harness at `6490ff5`. Every number is in `results/read_bench_8as.json`
   against 7,044.04 to 7,385.63 MB on main. Summary p50 0.51 ms, live 1.78 ms, evidence 62.6 ms.
 - 10,000: candidate peak RSS 1,180.09 to 1,227.0 MB against 2,096.75 to 2,279.73 MB; summary p50 0.53 against 66.52 ms;
   webhook p99 26.12 against 272.63 ms.
-- Reading: the list's Redis work no longer depends on the store (the test), but its latency still grows with it, since
+- Reading: on a warm index with no changes, the Redis work of fetching a page stays bounded (the test). Its latency still grows with the store, since
   each call filters and sorts every row in process (about 115 ms at 50,000 here). Evidence latency (62.6 ms at 50,000)
   is not changed by this fix and also grows with the store. The pair differs by one commit. Result for this topology
   and workload only.
