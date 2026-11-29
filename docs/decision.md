@@ -1200,6 +1200,21 @@ on main.
   alerts against 200, and whether 50,000 has valid trials; secondary: server peak RSS, webhook p99 and the other reads,
   and main against candidate per stage (whole-branch difference, one commit). Result for this topology and workload only.
 
+**8as-result. The paged list no longer reads the store, and 50,000 alerts now has valid trials.** One run of the 8as
+schedule, harness at `6490ff5`. Every number is in `results/read_bench_8as.json` (one row per offer in
+`results/read_bench_8as_offers.csv.gz`); harness role `baseline` is the candidate.
+- Candidate, median trial p50 of `GET /api/v2/alerts?limit=20` at 200, 2,000, 10,000 and 50,000 durable alerts: 3.2,
+  6.67, 28.84 and 115.17 ms (p99 6.3, 10.23, 39.99 and 160.49 ms). Main: 11.78, 43.07, 430.34 and 7,199.25 ms.
+- 50,000: all four candidate trials valid, none rerun; main had no valid trial again (all eight attempts left offers
+  open after the drain limit). Candidate webhook p50 2.42 ms, p99 70.32 ms; server peak RSS 1,631.62 to 1,765.61 MB
+  against 7,044.04 to 7,385.63 MB on main. Summary p50 0.51 ms, live 1.78 ms, evidence 62.6 ms.
+- 10,000: candidate peak RSS 1,180.09 to 1,227.0 MB against 2,096.75 to 2,279.73 MB; summary p50 0.53 against 66.52 ms;
+  webhook p99 26.12 against 272.63 ms.
+- Reading: the list's Redis work no longer depends on the store (the test), but its latency still grows with it, since
+  each call filters and sorts every row in process (about 115 ms at 50,000 here). Evidence latency (62.6 ms at 50,000)
+  is not changed by this fix and also grows with the store. The pair differs by one commit. Result for this topology
+  and workload only.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).
