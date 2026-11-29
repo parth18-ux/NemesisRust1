@@ -5,7 +5,7 @@
 //!   cargo build --release -p rusetect-server --bins --examples
 //!   target/release/examples/e2e_bench [requests per level, default 5000]
 //!   target/release/examples/e2e_bench s1 baseline|after   (S1 protocol, results/e2e_bench_s1_protocol.json)
-//!   target/release/examples/e2e_bench read   (ReviewDesk read endpoints, results/read_bench.json; see mod readbench)
+//!   target/release/examples/e2e_bench read [--candidate-alert-index=main|baseline]   (ReviewDesk read endpoints)
 //!
 //! One machine: client, server and redis-server share its CPUs. This is not a measurement of the Vercel deployment.
 use hmac::{Hmac, Mac};
@@ -754,6 +754,7 @@ mod f1 {
 /// ReviewDesk read-endpoint benchmark (docs/decision.md 8ar, protocol by Codex): stage 200 to 50,000 durable alerts
 /// through the signed webhook, then offer 60 webhooks/s and 4 analyst reads/s open loop for 15 s warm-up + 60 s.
 /// `e2e_bench read` with RUSETECT_BENCH_BIN_MAIN (and optionally RUSETECT_BENCH_BIN_BASELINE) set to server binaries;
+/// `--candidate-alert-index=main|baseline` enables the index for the slot holding the candidate binary.
 /// writes results/read_bench.json and results/read_bench_offers.csv.gz (RUSETECT_BENCH_OUT replaces `read_bench`).
 mod readbench {
     use super::*;
@@ -884,7 +885,7 @@ mod readbench {
         json!({"p50": r2(pct(&mut v, 50.0)), "p95": r2(pct(&mut v, 95.0)), "p99": r2(pct(&mut v, 99.0)), "max": r2(pct(&mut v, 100.0))})
     }
 
-    async fn trial(bin: &str, rev: &str, stage: usize, trial: usize, csv: &mut Vec<String>) -> Value {
+    async fn trial(bin: &str, rev: &str, indexed_alerts: bool, stage: usize, trial: usize, csv: &mut Vec<String>) -> Value {
         let tag = format!("{rev}-s{stage}-t{trial}");
         let (rport, port) = (free_port(), free_port());
         let dir = std::env::temp_dir().join(format!("read-bench-{tag}"));
@@ -900,7 +901,12 @@ mod readbench {
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
         let keys = json!({ANALYST: {"analyst": "bench.analyst", "role": "analyst"}, VIEWER: {"analyst": "bench.viewer", "role": "viewer"}});
-        let srv = Kill(Command::new(bin).args(["--host", "127.0.0.1", "--port", &port.to_string()])
+        let mut server = Command::new(bin);
+        server.env_remove("RUSETECT_ALERT_INDEX");
+        if indexed_alerts {
+            server.env("RUSETECT_ALERT_INDEX", "1");
+        }
+        let srv = Kill(server.args(["--host", "127.0.0.1", "--port", &port.to_string()])
             .env_remove("RUSETECT_DEMO").env("RUSETECT_ANALYST_KEYS", keys.to_string())
             .env("RUSETECT_SIGNING_KEY", "YmVuY2gtc2lnbmluZy1zZWVkLTAxMjM0NTY3ODlhYmM=") // synthetic 32-byte seed
             .env("RUSETECT_CONSORTIUM_SECRET", "bench-consortium").env("RUSETECT_HASH_SALT", "bench-salt")
@@ -1084,7 +1090,8 @@ mod readbench {
         let _ = std::fs::remove_dir_all(&dir);
         eprintln!("{tag}: staged {alerts0} alerts in {stage_s:.0} s, valid {valid} {checks}, open at end {open_at_end}, evidence p50 {} ms, alerts p50 {} ms",
             eps[READS[3]]["request_ms"]["p50"], eps[READS[0]]["request_ms"]["p50"]);
-        json!({"revision": rev, "stage": stage, "trial": trial, "valid": valid, "staging": {"webhooks": next, "errors": stage_errors, "seconds": r2(stage_s)},
+        json!({"revision": rev, "stage": stage, "trial": trial, "valid": valid, "alert_index": indexed_alerts,
+               "staging": {"webhooks": next, "errors": stage_errors, "seconds": r2(stage_s)},
                "start": {"seq": seq0, "durable_alerts": alerts0, "ledger": ledger0, "expected_resident": alerts0.min(10_000), "resident": null},
                "end": {"seq": seq1, "durable_alerts": alerts1, "ledger": ledger1, "accepted_with_alert_delta": alerts1 - alerts0},
                "evidence_ids": {"first": evidence.first(), "last": evidence.last()}, "reserved": reserved,
@@ -1103,6 +1110,14 @@ mod readbench {
         let bins: Vec<(&str, String)> = [("main", "RUSETECT_BENCH_BIN_MAIN"), ("baseline", "RUSETECT_BENCH_BIN_BASELINE")].iter()
             .filter_map(|(r, k)| std::env::var(k).ok().map(|b| (*r, b))).collect();
         assert!(bins.iter().any(|(r, _)| *r == "main"), "set RUSETECT_BENCH_BIN_MAIN");
+        let mut args = std::env::args().skip(2);
+        let flag = args.next();
+        let indexed_slot = flag.as_deref().map(|arg| {
+            let slot = arg.strip_prefix("--candidate-alert-index=").expect("expected --candidate-alert-index=main|baseline");
+            assert!(bins.iter().any(|(r, _)| *r == slot), "no server binary configured for candidate slot {slot}");
+            slot
+        });
+        assert!(args.next().is_none(), "expected at most one read benchmark option");
         let only: Option<Vec<usize>> = std::env::var("RUSETECT_BENCH_STAGES").ok().map(|s| s.split(',').map(|x| x.parse().unwrap()).collect());
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../results");
         let (mut trials, mut csv) = (vec![], vec!["revision,stage,trial,endpoint,measured,scheduled_ms,start_lag_ms,request_ms,scheduled_to_completion_ms,status,bytes".to_string()]);
@@ -1112,10 +1127,11 @@ mod readbench {
                 let Some((_, bin)) = bins.iter().find(|(r, _)| *r == rev) else { continue };
                 let n = seen.entry(rev).or_default();
                 *n += 1;
-                let mut t = trial(bin, rev, stage, *n, &mut csv).await;
+                let indexed_alerts = indexed_slot == Some(rev);
+                let mut t = trial(bin, rev, indexed_alerts, stage, *n, &mut csv).await;
                 if t["valid"] != true {
                     eprintln!("invalid trial: rerunning once in place");
-                    let again = trial(bin, rev, stage, *n, &mut csv).await;
+                    let again = trial(bin, rev, indexed_alerts, stage, *n, &mut csv).await;
                     t = json!({"invalid_first_attempt": t, "rerun": again});
                 }
                 trials.push(t);
@@ -1147,6 +1163,7 @@ mod readbench {
             "generated_at": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(), "harness_head": cmd_out("git", &["describe", "--always", "--dirty"]),
             "revisions": {"main": rev_of("RUSETECT_BENCH_REV_MAIN"), "baseline": rev_of("RUSETECT_BENCH_REV_BASELINE")},
             "binaries_sha256": bins.iter().map(|(r, b)| (r.to_string(), json!(cmd_out("sha256sum", &[b]).and_then(|s| s.split_whitespace().next().map(String::from))))).collect::<serde_json::Map<_, _>>(),
+            "server_env": {"RUSETECT_ALERT_INDEX": bins.iter().map(|(r, _)| (r.to_string(), json!((indexed_slot == Some(*r)).then_some("1")))).collect::<serde_json::Map<_, _>>()},
             "machine": machine(),
             "scope": "One shared 4-CPU container, loopback, no TLS: load generator, server and redis-server share the CPUs. Not a production capacity figure.",
             "design": {"stages_durable_alerts": STAGES, "order_per_stage": ORDER, "warmup_s": WARM_S, "window_s": WINDOW_S, "webhooks_per_s": HOOK_RATE,

@@ -944,6 +944,9 @@ async fn indexed_alert_list_recomputes_the_page_on_hydration_mismatch() {
     assert_eq!(after["total"], 1, "{after}");
     assert_eq!(after["alerts"][0]["alert_id"], "a-second");
     assert_eq!(after["alerts"][0]["payment"]["amount_paid"], 100);
+    let held = get(&reader, "/api/v2/alerts?status=hold&limit=1").await;
+    assert_eq!(held["total"], 1, "the next request must rebuild its index: {held}");
+    assert_eq!(held["alerts"][0]["alert_id"], "z-first");
 }
 
 #[tokio::test]
@@ -968,7 +971,7 @@ async fn a_bad_alert_index_does_not_commit_a_review_action() {
 /// its Redis cost is the same with 200 and 3,200 older stored alerts, it still counts every alert, and an action taken on another
 /// instance shows on the next page.
 #[tokio::test]
-async fn alert_list_cost_does_not_grow_with_the_store() {
+async fn indexed_alert_list_redis_bytes_do_not_grow_with_the_store() {
     let Some(r) = redis_server() else { return };
     let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
     let (a, shared) = app();

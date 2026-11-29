@@ -1215,6 +1215,37 @@ schedule, harness at `6490ff5`. Every number is in `results/read_bench_8as.json`
   is not changed by this fix and also grows with the store. The pair differs by one commit. Result for this topology
   and workload only.
 
+**8as-rollout. Indexed mode is opt-in.** The reported 8as performance is for the indexed path. Redis deployments now
+default to authoritative reads so pages see changes made by older writers during a rollout. Enable
+`RUSETECT_ALERT_INDEX=1` on readers only after every writer to the namespace records alert revisions and history,
+following `docs/RUNBOOK.md`, section 5. Indexed pages rebuild on a history discontinuity and read an authoritative
+snapshot if page hydration disagrees with the indexed rows.
+
+To repeat the frozen 8as schedule, build the baseline and corrected candidate from separate checkouts with the same
+locked release toolchain. Run from the candidate checkout and serve both binaries with the same repository assets.
+8as assigned the candidate to the harness slot named `baseline`; retain that assignment and opt in only that slot.
+The harness clears any inherited index flag, sets it on the selected candidate, and records the index settings,
+revisions and binary checksums in the JSON. The trial order, staging, timing, limits and validity rules are unchanged.
+
+```bash
+candidate_tree=$(pwd)
+candidate_sha=$(git rev-parse HEAD)
+baseline_sha=$(git rev-parse 8797f37)
+bench_build=$(mktemp -d)
+git worktree add --detach "$bench_build/baseline" "$baseline_sha"
+CARGO_TARGET_DIR="$bench_build/baseline-target" cargo build --locked --release \
+  --manifest-path "$bench_build/baseline/Cargo.toml" -p rusetect-server --bin rusetect-server
+CARGO_TARGET_DIR="$bench_build/candidate-target" cargo build --locked --release \
+  -p rusetect-server --bin rusetect-server --example e2e_bench
+env -u RUSETECT_BENCH_STAGES \
+  RUSETECT_ROOT="$candidate_tree" \
+  RUSETECT_BENCH_BIN_MAIN="$bench_build/baseline-target/release/rusetect-server" \
+  RUSETECT_BENCH_BIN_BASELINE="$bench_build/candidate-target/release/rusetect-server" \
+  RUSETECT_BENCH_REV_MAIN="$baseline_sha" RUSETECT_BENCH_REV_BASELINE="$candidate_sha" \
+  RUSETECT_BENCH_OUT=read_bench_8as_indexed \
+  "$bench_build/candidate-target/release/examples/e2e_bench" read --candidate-alert-index=baseline
+```
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).
