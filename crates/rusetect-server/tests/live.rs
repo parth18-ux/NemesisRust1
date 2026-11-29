@@ -840,3 +840,60 @@ async fn a_failed_feed_ledger_or_alert_write_is_never_a_silent_success() {
         assert_eq!(one_decision(&shared, &mut con, "sw:", &rec), (1, 1, 1, 1), "{target}");
     }
 }
+
+/// Redis bytes one `GET path` costs, as the server counts them (INFO stats; the INFO reply itself is a constant).
+async fn redis_out_bytes(app: &axum::Router, con: &mut redis::Connection, path: &str) -> (Value, i64) {
+    let out = |con: &mut redis::Connection| -> i64 {
+        let info: String = redis::cmd("INFO").arg("stats").query(con).unwrap();
+        info.lines().find_map(|l| l.strip_prefix("total_net_output_bytes:")).unwrap().trim().parse().unwrap()
+    };
+    let before = out(con);
+    let v = get(app, path).await;
+    (v, out(con) - before)
+}
+
+/// A page of the alert list reads the page and the alerts changed since the last call from Redis, not the whole store:
+/// its Redis cost is the same with 200 and 3,200 older stored alerts, it still counts every alert, and an action taken on another
+/// instance shows on the next page.
+#[tokio::test]
+async fn alert_list_cost_does_not_grow_with_the_store() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (a, _, _) = redis_instance(&r, "ls:");
+    let (b, _, _) = redis_instance(&r, "ls:");
+    let aid = blocked_event(&b, "lsb").await["alert_id"].as_str().unwrap().to_string();
+    let body: String = redis::cmd("HGET").arg("ls:live:alerts").arg(&aid).query(&mut con).unwrap();
+    let live_n: u64 = redis::cmd("HLEN").arg("ls:live:alerts").query(&mut con).unwrap();
+    // stored alerts with old ids, as other instances (or earlier deployments) wrote them
+    let store = |con: &mut redis::Connection, from: usize, n: usize, mark: bool| {
+        let mut p = redis::pipe();
+        for i in from..from + n {
+            let id = format!("A-0000-{i:06}");
+            let mut v: Value = serde_json::from_str(&body).unwrap();
+            v["alert_id"] = json!(id);
+            p.cmd("HSET").arg("ls:live:alerts").arg(&id).arg(v.to_string()).ignore();
+            if mark {
+                p.cmd("EVAL").arg("return redis.call('ZADD', KEYS[1], redis.call('INCR', KEYS[2]), ARGV[1])").arg(2)
+                    .arg("ls:live:alerts_rev").arg("ls:live:alerts_n").arg(&id).ignore();
+            }
+        }
+        p.query::<()>(con).unwrap();
+    };
+    store(&mut con, 0, 200, false);
+    let path = "/api/v2/alerts?limit=20";
+    let first = get(&a, path).await;
+    assert_eq!((first["total"].as_u64(), first["alerts"][0]["alert_id"].as_str()), (Some(live_n + 200), Some(aid.as_str())), "{first}");
+    assert!(first["alerts"][0]["assessed"]["final_decision"].is_string() && first["alerts"][0]["payment"]["amount_paid"].is_number(), "a page holds whole alerts");
+    let (small, small_bytes) = redis_out_bytes(&a, &mut con, path).await;
+    assert_eq!(small, first);
+    store(&mut con, 200, 3_000, true);
+    assert_eq!(get(&a, path).await["total"], live_n + 3_200, "alerts written since the last call are listed");
+    let (large, large_bytes) = redis_out_bytes(&a, &mut con, path).await;
+    assert_eq!((large["total"].as_u64(), large["all"].as_u64(), large["alerts"].as_array().unwrap().len()), (Some(live_n + 3_200), Some(live_n + 3_200), 20));
+    assert!(large_bytes <= small_bytes + 64, "Redis bytes per page: {small_bytes} with 200 old alerts, {large_bytes} with 3,200");
+    // an action on instance b is listed by instance a
+    let (s, acted) = status_of(&b, review(&aid, "demo-analyst-1", "hold", "nonce-ls-1")).await;
+    assert_eq!(s, StatusCode::OK, "{acted}");
+    let held = get(&a, &format!("{path}&q={aid}")).await;
+    assert_eq!((held["total"].as_u64(), held["alerts"][0]["status"].as_str()), (Some(1), acted["status"].as_str()), "{held}");
+}

@@ -754,7 +754,7 @@ mod f1 {
 /// ReviewDesk read-endpoint benchmark (docs/decision.md 8ar, protocol by Codex): stage 200 to 50,000 durable alerts
 /// through the signed webhook, then offer 60 webhooks/s and 4 analyst reads/s open loop for 15 s warm-up + 60 s.
 /// `e2e_bench read` with RUSETECT_BENCH_BIN_MAIN (and optionally RUSETECT_BENCH_BIN_BASELINE) set to server binaries;
-/// writes results/read_bench.json and results/read_bench_offers.csv.gz.
+/// writes results/read_bench.json and results/read_bench_offers.csv.gz (RUSETECT_BENCH_OUT replaces `read_bench`).
 mod readbench {
     use super::*;
     use std::io::Write as _;
@@ -1154,10 +1154,12 @@ mod readbench {
                        "evidence_ids": "75 oldest durable alerts, one per second", "desk_eviction_threshold": 10_000, "redis": "fresh per trial, AOF everysec",
                        "percentiles": "nearest rank over the measured window; with 60 reads per endpoint p99 is the maximum"},
             "summary": summary, "trials": trials});
-        std::fs::write(root.join("read_bench.json"), serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
-        let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(root.join("read_bench_offers.csv.gz")).unwrap(), flate2::Compression::best());
+        // RUSETECT_BENCH_OUT names the output files of a later run of the same protocol (8as: read_bench_8as)
+        let stem = std::env::var("RUSETECT_BENCH_OUT").unwrap_or_else(|_| "read_bench".into());
+        std::fs::write(root.join(format!("{stem}.json")), serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
+        let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(root.join(format!("{stem}_offers.csv.gz"))).unwrap(), flate2::Compression::best());
         gz.write_all((csv.join("\n") + "\n").as_bytes()).unwrap();
         gz.finish().unwrap();
-        eprintln!("wrote results/read_bench.json and results/read_bench_offers.csv.gz");
+        eprintln!("wrote results/{stem}.json and results/{stem}_offers.csv.gz");
     }
 }

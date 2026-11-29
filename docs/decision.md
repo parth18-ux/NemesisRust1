@@ -1180,6 +1180,26 @@ schedule was cut off by a container restart before it wrote any output; it was d
   durable count, so on this topology the read path does not stay bounded by eviction. 50,000 durable alerts is beyond
   what this single node serves under this workload. Result for this topology and workload only.
 
+**8as. Paged alert list without a store scan (pre-registered; written before any run).** 8ar-result found that
+`GET /api/v2/alerts?limit=20` and server memory grow with the durable alert count although the desk evicts above
+10,000. Cause: every paged list read the whole `live:alerts` hash (HGETALL), parsed every alert, cloned every desk
+alert and sorted the lot, with up to HEAVY_READS such copies at once; summary and evidence share the state lock
+and CPU. Candidate: each instance keeps the list rows of `live:alerts` (only the fields the list searches, filters and
+sorts on); every write to `live:alerts` also scores the alert id in a new sorted set `live:alerts_rev` by a counter
+`live:alerts_n`, so a list call reads from Redis only the alerts written since its last call, then the page's alerts
+(HMGET). Filters, sorts, `total`, `all`, `assignees` and paging keep their meaning; the unpaged `GET /api/v2/alerts`
+and the other readers of every alert are unchanged. Test: `alert_list_cost_does_not_grow_with_the_store`
+(tests/live.rs) asserts that the Redis bytes of one page are the same with 200 and 3,200 older stored alerts; it fails
+on main.
+- Protocol: 8ar as amended, unchanged (stages, order, warm-up, window, rates, limits, checks, validity rule and rerun,
+  report). Same harness (`e2e_bench read`); its only change is RUSETECT_BENCH_OUT, which names the output files.
+- Revisions: harness role `main` is origin/main `8797f37`; harness role `baseline` is the candidate (branch
+  `ccr-a05856fa-mavodd`, the commit recorded in the output). Both are built with the same toolchain in this tree.
+- Output: `results/read_bench_8as.json` and `results/read_bench_8as_offers.csv.gz`.
+- Primary reading: on the candidate, the median trial p50 of `GET /api/v2/alerts?limit=20` at 10,000 and 50,000 durable
+  alerts against 200, and whether 50,000 has valid trials; secondary: server peak RSS, webhook p99 and the other reads,
+  and main against candidate per stage (whole-branch difference, one commit). Result for this topology and workload only.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).
