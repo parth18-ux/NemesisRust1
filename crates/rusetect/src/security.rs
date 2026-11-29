@@ -215,6 +215,10 @@ pub fn canon(obj: &Value) -> Vec<u8> {
     dumps(obj, CANON_STYLE).into_bytes()
 }
 
+pub(crate) fn generate_signing_key() -> SigningKey {
+    SigningKey::from_bytes(&rand::Rng::gen(&mut rand::rngs::OsRng))
+}
+
 pub struct Signer {
     key: SigningKey,
     pub ephemeral: bool,
@@ -236,7 +240,7 @@ impl Signer {
                 let arr: [u8; 32] = b.try_into().expect("RUSETECT_SIGNING_KEY must be a 32 byte seed");
                 Self::from_key(SigningKey::from_bytes(&arr), false)
             }
-            _ => Self::from_key(SigningKey::generate(&mut rand::rngs::OsRng), true),
+            _ => Self::from_key(generate_signing_key(), true),
         }
     }
 
@@ -324,7 +328,7 @@ mod tests {
 
     #[test]
     fn signer_round_trip_and_tamper() {
-        let s = Signer::from_key(SigningKey::generate(&mut rand::rngs::OsRng), true);
+        let s = Signer::from_key(generate_signing_key(), true);
         let sig = s.sign(&json!({"a": 1}));
         let sv = sig["signature"].as_str().unwrap();
         assert!(Signer::verify(&json!({"a": 1}), sv, &s.public_b64));
