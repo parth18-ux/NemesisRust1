@@ -75,18 +75,35 @@ const CLAIM_AND_SEQ: &str = "local v = redis.call('GET', KEYS[1]) if v then retu
 /// Delete a claim only while it is still ours (a retry may hold the key by now).
 const RELEASE: &str = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
 /// Key types the side records need (none: not created yet); a key of another type is refused before anything is written.
-const CHECK_TYPES: &str = "local function bad_type(k, want) local t = redis.call('TYPE', k)['ok'] return t ~= 'none' and t ~= want end \
-    if bad_type(KEYS[2], 'list') or bad_type(KEYS[3], 'list') or bad_type(KEYS[4], 'hash') or bad_type(KEYS[5], 'hash') \
-    or bad_type(KEYS[6], 'zset') or bad_type(KEYS[7], 'string') then return {2, false} end ";
+const CHECK_TYPES: &str = "if bad_type(KEYS[2], 'list') or bad_type(KEYS[3], 'list') or bad_type(KEYS[4], 'hash') \
+    or bad_type(KEYS[5], 'hash') or not alert_index_ok(KEYS[6], KEYS[7], KEYS[8]) then return {2, false} end ";
+/// Keep a bounded history of unique write markers so readers can detect a restored or divergent Redis history.
+const MARK_ALERT: &str = r#"
+local function bad_type(k, want)
+    local t = redis.call('TYPE', k)['ok']
+    return t ~= 'none' and t ~= want
+end
+local function alert_index_ok(revisions, count, history)
+    if bad_type(revisions, 'zset') or bad_type(count, 'string') or bad_type(history, 'list') then return false end
+    local n = redis.call('GET', count)
+    -- INCR needs a canonical integer, and sorted-set scores need an exact representation.
+    return not n or n == '0' or (n:match('^[1-9]%d*$') and tonumber(n) < 9007199254740991)
+end
+local function mark_alert(revisions, count, history, id, marker)
+    redis.call('ZADD', revisions, redis.call('INCR', count), id)
+    redis.call('LPUSH', history, marker)
+    redis.call('LTRIM', history, 0, 4095)
+end
+"#;
 /// Apply the side records listed in repair:{id} (KEYS[5]), each removed from it once written; returns how many are
 /// still missing. Shared by COMMIT and REPAIR, so a retry completes exactly the records a commit could not write.
-const APPLY: &str = "local function apply(feed_last, ledger_first, fail) local left = 0 \
+const APPLY: &str = "local function apply(feed_last, ledger_first, fail, marker) local left = 0 \
     for _, f in ipairs({'feed', 'ledger', 'alert'}) do local v = redis.call('HGET', KEYS[5], f) if v then local r \
     if f == fail then r = {err = 'injected fault'} \
     elseif f == 'feed' then r = redis.pcall('LPUSH', KEYS[2], v) redis.pcall('LTRIM', KEYS[2], 0, feed_last) \
     elseif f == 'ledger' then r = redis.pcall('RPUSH', KEYS[3], v) redis.pcall('LTRIM', KEYS[3], ledger_first, -1) \
-    else local aid = redis.call('HGET', KEYS[5], 'alert_id') r = redis.pcall('HSET', KEYS[4], aid, v) \
-    if not (type(r) == 'table' and r.err) then redis.call('ZADD', KEYS[6], redis.call('INCR', KEYS[7]), aid) end end \
+    else local aid = redis.call('HGET', KEYS[5], 'alert_id') \
+    mark_alert(KEYS[6], KEYS[7], KEYS[8], aid, marker) r = redis.pcall('HSET', KEYS[4], aid, v) end \
     if type(r) == 'table' and r.err then left = left + 1 else redis.call('HDEL', KEYS[5], f) end end end \
     if left == 0 then redis.call('DEL', KEYS[5]) end return left end ";
 /// Commit only while ev:{id} holds our claim. A side-record key of the wrong type: {2}, nothing written. Otherwise the
@@ -94,29 +111,63 @@ const APPLY: &str = "local function apply(feed_last, ledger_first, fail) local l
 /// written and struck off the list: {1, records still missing}. A result is never stored without its repair list, so
 /// a missing record is completed by the next replay (REPAIR). Not ours: {0, what ev:{id} holds} (a result, another
 /// request's claim, or nil when the claim expired), having written nothing.
-/// KEYS ev feed ledger alerts repair alerts_rev alerts_n; ARGV token record event_ttl feed_last ledger_entry ledger_first alert_id alert fault.
+/// KEYS ev feed ledger alerts repair alerts_rev alerts_n alerts_history.
+/// ARGV token record event_ttl feed_last ledger_entry ledger_first alert_id alert fault marker.
 const COMMIT: &str = "local v = redis.call('GET', KEYS[1]) if v ~= ARGV[1] then return {0, v} end ";
 /// Replay of a stored result: complete its missing side records ({2} on a key of the wrong type, else {1, still
-/// missing}). KEYS as COMMIT; ARGV feed_last ledger_first.
+/// missing}). KEYS as COMMIT; ARGV feed_last ledger_first marker.
 const REPAIR: &str = "if redis.call('EXISTS', KEYS[5]) == 0 then return {1, '0'} end ";
 
 /// Write a live alert and mark it changed: `live:alerts_rev` holds each alert id scored by the `live:alerts_n` count of
 /// its last write, so a reader can fetch only the alerts written since it last looked (Durable::rows). Every write to
-/// `live:alerts` goes through APPLY or this. KEYS alerts alerts_rev alerts_n; ARGV alert_id alert.
-const SAVE_ALERT: &str = "redis.call('HSET', KEYS[1], ARGV[1], ARGV[2]) return redis.call('ZADD', KEYS[2], redis.call('INCR', KEYS[3]), ARGV[1])";
+/// `live:alerts` goes through APPLY or this. KEYS alerts alerts_rev alerts_n alerts_history; ARGV alert_id alert marker.
+fn save_alert_script() -> &'static str {
+    static S: OnceLock<String> = OnceLock::new();
+    S.get_or_init(|| format!("{MARK_ALERT}if bad_type(KEYS[1], 'hash') or not alert_index_ok(KEYS[2], KEYS[3], KEYS[4]) then \
+        return redis.error_reply('invalid alert index metadata') end \
+        mark_alert(KEYS[2], KEYS[3], KEYS[4], ARGV[1], ARGV[3]) \
+        return redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])"))
+}
+
+/// Read a consistent delta, or a full snapshot if the cached revision is not in this history.
+/// KEYS alerts alerts_rev alerts_n alerts_history; ARGV cached revision, cached marker, initial marker.
+const LIST_ALERTS: &str = r#"
+local revision = redis.call('GET', KEYS[3]) or '0'
+local n = tonumber(revision)
+local tip = redis.call('LINDEX', KEYS[4], 0)
+if not tip then
+    tip = ARGV[3]
+    redis.call('LPUSH', KEYS[4], tip)
+end
+local seen = tonumber(ARGV[1])
+local count = redis.call('HLEN', KEYS[1])
+if not seen or seen > n or redis.call('LINDEX', KEYS[4], n - seen) ~= ARGV[2] then
+    return {1, revision, tip, count, redis.call('HGETALL', KEYS[1])}
+end
+local out = {}
+for _, id in ipairs(redis.call('ZRANGEBYSCORE', KEYS[2], '(' .. ARGV[1], '+inf')) do
+    out[#out + 1] = id
+    out[#out + 1] = redis.call('HGET', KEYS[1], id) or false
+end
+return {0, revision, tip, count, out}
+"#;
+
+fn alert_marker() -> String {
+    format!("{:032x}", rand::random::<u128>())
+}
 
 fn commit_script() -> &'static str {
     static S: OnceLock<String> = OnceLock::new();
-    S.get_or_init(|| format!("{COMMIT}{CHECK_TYPES}{APPLY}\
+    S.get_or_init(|| format!("{COMMIT}{MARK_ALERT}{CHECK_TYPES}{APPLY}\
         redis.call('HSET', KEYS[5], 'feed', ARGV[2], 'ledger', ARGV[5]) \
         if ARGV[7] ~= '' then redis.call('HSET', KEYS[5], 'alert', ARGV[8], 'alert_id', ARGV[7]) end \
         redis.call('EXPIRE', KEYS[5], ARGV[3]) redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) \
-        return {{1, tostring(apply(ARGV[4], ARGV[6], ARGV[9]))}}"))
+        return {{1, tostring(apply(ARGV[4], ARGV[6], ARGV[9], ARGV[10]))}}"))
 }
 
 fn repair_script() -> &'static str {
     static S: OnceLock<String> = OnceLock::new();
-    S.get_or_init(|| format!("{REPAIR}{CHECK_TYPES}{APPLY}return {{1, tostring(apply(ARGV[1], ARGV[2], ''))}}"))
+    S.get_or_init(|| format!("{REPAIR}{MARK_ALERT}{CHECK_TYPES}{APPLY}return {{1, tostring(apply(ARGV[1], ARGV[2], '', ARGV[3]))}}"))
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -166,25 +217,27 @@ pub struct Durable {
     /// 3 commit not sent and the outcome check fails too (outcome unknown), 5/6/7 the feed/ledger/alert write fails
     /// after the result is stored
     fault: AtomicU8,
-    /// this instance's copy of the list rows of `live:alerts` (alert_rows)
+    /// Enable indexed reads after all alert writers use revision markers.
+    indexed_alerts: bool,
+    /// This instance's copy of the list rows of `live:alerts`.
     listing: Mutex<Listing>,
 }
 
-/// The `list_row` of every alert in `live:alerts` by id, as of `rev` (the `live:alerts_n` count read); None until loaded.
+/// Thin rows of every live alert at the cached revision and its write marker.
 #[derive(Default)]
 struct Listing {
-    rev: Option<u64>,
+    cursor: Option<(u64, String)>,
     rows: std::collections::BTreeMap<String, Arc<Value>>,
 }
 
 impl Durable {
-    fn new(client: redis::Client, px: &str) -> Self {
+    fn new(client: redis::Client, px: &str, indexed_alerts: bool) -> Self {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
         let size = std::env::var("RUSETECT_LIVE_POOL").ok().and_then(|v| v.trim().parse().ok()).filter(|&n: &usize| n > 0).unwrap_or(2 * cores);
         Durable { client, px: px.into(), idle: Mutex::new(vec![]), slots: Arc::new(tokio::sync::Semaphore::new(size)), size,
                   reachable: AtomicU8::new(0), eng: OnceLock::new(), stripes: std::array::from_fn(|_| Mutex::new(())),
                   ledger_order: Mutex::new(()), alert_io: RwLock::new(()), fault: AtomicU8::new(0),
-                  listing: Mutex::new(Listing::default()) }
+                  indexed_alerts, listing: Mutex::new(Listing::default()) }
     }
 
     /// Test hook: make the next commit fail as `fault` describes (see the field).
@@ -279,10 +332,10 @@ impl Durable {
     }
 
     /// KEYS of COMMIT and REPAIR for the event whose ev: key is `key`.
-    fn side_keys(&self, key: &str) -> [String; 7] {
+    fn side_keys(&self, key: &str) -> [String; 8] {
         let id = key.rsplit_once("live:ev:").map(|x| x.1).unwrap_or(key);
         [key.to_string(), self.key("feed"), self.key("ledger"), self.key("alerts"), self.key(&format!("repair:{id}")), self.key("alerts_rev"),
-         self.key("alerts_n")]
+         self.key("alerts_n"), self.key("alerts_history")]
     }
 
     /// The COMMIT script: (1, side records still missing) when the result was stored, (2, _) when a side-record key has
@@ -296,8 +349,9 @@ impl Durable {
             self.fault.store(0, Ordering::Relaxed);
         }
         let mut c = redis::cmd("EVAL");
-        c.arg(commit_script()).arg(7).arg(&self.side_keys(key)[..]).arg(token).arg(rec.to_string()).arg(EVENT_TTL_S).arg(FEED - 1)
-            .arg(entry.to_string()).arg(-(LEDGER_MAX as i64)).arg(&aid).arg(&abody).arg(side_fault);
+        let keys = self.side_keys(key);
+        c.arg(commit_script()).arg(keys.len()).arg(&keys[..]).arg(token).arg(rec.to_string()).arg(EVENT_TTL_S).arg(FEED - 1)
+            .arg(entry.to_string()).arg(-(LEDGER_MAX as i64)).arg(&aid).arg(&abody).arg(side_fault).arg(alert_marker());
         let injected = || Err(redis::RedisError::from((redis::ErrorKind::IoError, "injected fault")));
         if fault == 1 || fault == 3 {
             self.fault.store(if fault == 3 { 4 } else { 0 }, Ordering::Relaxed);
@@ -322,7 +376,8 @@ impl Durable {
     /// Before a stored result is answered: complete the side records its commit could not write. Ok when none is missing.
     fn repair(&self, key: &str) -> Result<(), ApiError> {
         let mut c = redis::cmd("EVAL");
-        c.arg(repair_script()).arg(7).arg(&self.side_keys(key)[..]).arg(FEED - 1).arg(-(LEDGER_MAX as i64));
+        let keys = self.side_keys(key);
+        c.arg(repair_script()).arg(keys.len()).arg(&keys[..]).arg(FEED - 1).arg(-(LEDGER_MAX as i64)).arg(alert_marker());
         let (code, left): (i64, Option<String>) = self.run(true, |st| c.query(&mut st.con)).map_err(store_err)?;
         if code == 1 && left.as_deref() == Some("0") {
             return Ok(());
@@ -336,34 +391,34 @@ impl Durable {
         Ok(v.and_then(|v| serde_json::from_str(&v).ok()))
     }
 
-    /// The list rows of `live:alerts`, brought up to date: loaded whole on first use, then only the alerts written since
-    /// the last call (`live:alerts_rev`), so a call costs Redis the changes, not the store.
+    /// Load a full snapshot on first use or after a history discontinuity; otherwise fetch a consistent delta.
     fn rows(&self) -> Result<MutexGuard<'_, Listing>, ApiError> {
         let mut ix = lock(&self.listing);
-        let (ka, kr, kn) = (self.key("alerts"), self.key("alerts_rev"), self.key("alerts_n"));
-        let parse = |v: &str| serde_json::from_str::<Value>(v).ok().map(|a| Arc::new(list_row(&a)));
-        match ix.rev {
-            None => {
-                // the count first: a write after it is fetched again by the next call
-                let (n, m): (Option<u64>, Vec<(String, String)>) =
-                    self.run(true, |st| redis::pipe().cmd("GET").arg(&kn).cmd("HGETALL").arg(&ka).query(&mut st.con)).map_err(store_err)?;
-                ix.rows = m.into_iter().filter_map(|(id, v)| parse(&v).map(|r| (id, r))).collect();
-                ix.rev = Some(n.unwrap_or(0));
+        let keys = [self.key("alerts"), self.key("alerts_rev"), self.key("alerts_n"), self.key("alerts_history")];
+        let (seen, marker) = ix.cursor.as_ref().map(|(n, m)| (n.to_string(), m.clone())).unwrap_or_default();
+        let initial = alert_marker();
+        type ReadRows = (u8, u64, String, usize, Vec<(String, Option<String>)>);
+        for (seen, marker) in [(seen.as_str(), marker.as_str()), ("", "")] {
+            let (reset, rev, tip, count, changed): ReadRows = self.run(true, |st| {
+                redis::cmd("EVAL").arg(LIST_ALERTS).arg(keys.len()).arg(&keys[..]).arg(seen).arg(marker).arg(&initial)
+                    .query(&mut st.con)
+            }).map_err(store_err)?;
+            if reset != 0 {
+                ix.rows.clear();
             }
-            Some(seen) => {
-                let changed: Vec<(String, u64)> = self.run(true, |st| redis::cmd("ZRANGEBYSCORE").arg(&kr).arg(format!("({seen}")).arg("+inf")
-                    .arg("WITHSCORES").query(&mut st.con)).map_err(store_err)?;
-                if let Some(top) = changed.iter().map(|c| c.1).max() {
-                    let ids: Vec<&str> = changed.iter().map(|c| c.0.as_str()).collect();
-                    let vs: Vec<Option<String>> = self.run(true, |st| redis::cmd("HMGET").arg(&ka).arg(&ids).query(&mut st.con)).map_err(store_err)?;
-                    for (id, v) in ids.into_iter().zip(vs) {
-                        if let Some(r) = v.as_deref().and_then(parse) {
-                            ix.rows.insert(id.to_string(), r);
-                        }
-                    }
-                    ix.rev = Some(top);
+            for (id, v) in changed {
+                if let Some(a) = v.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
+                    ix.rows.insert(id, Arc::new(list_row(&a)));
+                } else {
+                    ix.rows.remove(&id);
                 }
             }
+            if reset != 0 || ix.rows.len() == count {
+                ix.cursor = Some((rev, tip));
+                break;
+            }
+            // Administrative HDEL has no revision marker. Rebuild rather than keep a stale row.
+            ix.cursor = None;
         }
         Ok(ix)
     }
@@ -396,7 +451,8 @@ impl Live {
     pub fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         match var("REDIS_URL").or_else(|| var("KV_URL")) {
-            Some(url) => Live::redis(&url, &var("RUSETECT_REDIS_PREFIX").unwrap_or_else(|| "rusetect:".into())).unwrap_or_else(|e| {
+            Some(url) => Live::redis_with_alert_index(&url, &var("RUSETECT_REDIS_PREFIX").unwrap_or_else(|| "rusetect:".into()),
+                var("RUSETECT_ALERT_INDEX").as_deref() == Some("1")).unwrap_or_else(|e| {
                 eprintln!("live store: {e}; keeping decisions in memory");
                 Live { note: Some(format!("Redis URL rejected ({e}); in memory")), ..Default::default() }
             }),
@@ -409,7 +465,12 @@ impl Live {
     }
 
     pub fn redis(url: &str, prefix: &str) -> redis::RedisResult<Self> {
-        Ok(Live { redis: Some(Arc::new(Durable::new(redis::Client::open(url)?, prefix))), ..Default::default() })
+        Self::redis_with_alert_index(url, prefix, false)
+    }
+
+    /// Enable indexed reads only when every writer to this namespace records changes.
+    pub fn redis_with_alert_index(url: &str, prefix: &str, indexed_alerts: bool) -> redis::RedisResult<Self> {
+        Ok(Live { redis: Some(Arc::new(Durable::new(redis::Client::open(url)?, prefix, indexed_alerts))), ..Default::default() })
     }
 
     /// A Redis store is configured.
@@ -776,8 +837,10 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, pre: impl FnOnce(&mut AppS
         (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()))
     };
     if let Some(a) = save {
-        let k = [d.key("alerts"), d.key("alerts_rev"), d.key("alerts_n")];
-        d.run(true, |st| redis::cmd("EVAL").arg(SAVE_ALERT).arg(3).arg(&k[..]).arg(id).arg(&a).query::<i64>(&mut st.con)).map_err(store_err)?;
+        let keys = [d.key("alerts"), d.key("alerts_rev"), d.key("alerts_n"), d.key("alerts_history")];
+        let marker = alert_marker();
+        d.run(true, |st| redis::cmd("EVAL").arg(save_alert_script()).arg(keys.len()).arg(&keys[..]).arg(id).arg(&a)
+            .arg(&marker).query::<i64>(&mut st.con)).map_err(store_err)?;
     }
     Ok(out)
 }
@@ -785,7 +848,12 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, pre: impl FnOnce(&mut AppS
 /// The desk's alerts newest first, then (Redis mode) live alerts only in `live:alerts`, newest id first. A live alert
 /// in both is shown as stored in Redis. The HGETALL runs without the state lock.
 pub fn all_alerts(app: &crate::Shared) -> Result<Vec<Value>, ApiError> {
+    read_all_alerts(app, false)
+}
+
+fn read_all_alerts(app: &crate::Shared, committed_live_only: bool) -> Result<Vec<Value>, ApiError> {
     let du = store_of(&mut lock(&app.state))?;
+    let durable = du.is_some();
     let mut stored: IndexMap<String, Value> = IndexMap::new();
     if let Some(du) = du {
         let k = du.key("alerts");
@@ -794,20 +862,31 @@ pub fn all_alerts(app: &crate::Shared) -> Result<Vec<Value>, ApiError> {
         stored.sort_by(|a, _, b, _| b.cmp(a));
     }
     let s = lock(&app.state);
-    let mut out: Vec<Value> = s.desk.alerts.iter().rev().map(|(id, a)| stored.shift_remove(id).unwrap_or_else(|| a.clone())).collect();
+    let mut out: Vec<Value> = s.desk.alerts.iter().rev().filter_map(|(id, a)| {
+        stored.shift_remove(id).or_else(|| {
+            (!committed_live_only || !durable || a["event_id"].is_null()).then(|| a.clone())
+        })
+    }).collect();
     out.extend(stored.into_values());
     Ok(out)
 }
 
+/// Full rows from one store read. In Redis mode, a process-local copy of a live alert is never authoritative.
+pub(crate) fn authoritative_alert_rows(app: &crate::Shared) -> Result<Vec<(Arc<Value>, bool)>, ApiError> {
+    Ok(read_all_alerts(app, true)?.into_iter().map(|a| (Arc::new(a), false)).collect())
+}
+
 /// What GET /api/v2/alerts filters and sorts on, in the order of `all_alerts`: (row, stored). A stored row is the
 /// `list_row` of an alert in `live:alerts` (`full_alerts` reads the whole alert for the page only); any other row is a
-/// desk alert itself. With Redis the rows come from this instance's copy (Durable::rows), so neither the Redis work nor
-/// the copying grows with the store; filtering and sorting the rows still does.
+/// desk alert itself. Indexing is disabled during mixed-version rollouts.
 pub(crate) fn alert_rows(app: &crate::Shared) -> Result<Vec<(Arc<Value>, bool)>, ApiError> {
     let du = store_of(&mut lock(&app.state))?;
     let Some(du) = du else {
         return Ok(lock(&app.state).desk.alerts.values().rev().map(|a| (Arc::new(a.clone()), false)).collect());
     };
+    if !du.indexed_alerts {
+        return authoritative_alert_rows(app);
+    }
     let ix = du.rows()?;
     let mut shown = std::collections::HashSet::new();
     let mut out: Vec<(Arc<Value>, bool)> = Vec::with_capacity(ix.rows.len());
@@ -817,30 +896,34 @@ pub(crate) fn alert_rows(app: &crate::Shared) -> Result<Vec<(Arc<Value>, bool)>,
                 shown.insert(k.as_str());
                 out.push((r.clone(), true));
             }
-            None => out.push((Arc::new(a.clone()), false)),
+            None if a["event_id"].is_null() => out.push((Arc::new(a.clone()), false)),
+            None => {}
         }
     }
     out.extend(ix.rows.iter().rev().filter(|(id, _)| !shown.contains(id.as_str())).map(|(_, r)| (r.clone(), true)));
     Ok(out)
 }
 
-/// The alerts behind `alert_rows` rows: a stored row is read from `live:alerts` (one HMGET; as stored now, the row
-/// when it is gone), a desk row is the alert itself.
-pub(crate) fn full_alerts(app: &crate::Shared, rows: Vec<(Arc<Value>, bool)>) -> Result<Vec<Value>, ApiError> {
-    let ids: Vec<&str> = rows.iter().filter(|r| r.1).filter_map(|r| r.0["alert_id"].as_str()).collect();
-    let mut stored: Vec<Option<String>> = vec![];
-    if !ids.is_empty() {
-        let du = store_of(&mut lock(&app.state))?;
-        if let Some(du) = du {
-            let k = du.key("alerts");
-            stored = du.run(true, |st| redis::cmd("HMGET").arg(&k).arg(&ids).query(&mut st.con)).map_err(store_err)?;
-        }
+/// Read the full page and verify that it still matches the rows used to select it.
+/// On mismatch the caller rebuilds the page from an authoritative snapshot.
+pub(crate) fn full_alerts(app: &crate::Shared, rows: Vec<(Arc<Value>, bool)>) -> Result<Option<Vec<Value>>, ApiError> {
+    let Some(ids): Option<Vec<&str>> = rows.iter().filter(|r| r.1).map(|r| r.0["alert_id"].as_str()).collect() else {
+        return Ok(None);
+    };
+    if ids.is_empty() {
+        return Ok(Some(rows.into_iter().map(|(r, _)| Arc::unwrap_or_clone(r)).collect()));
     }
+    let Some(du) = store_of(&mut lock(&app.state))? else { return Ok(None) };
+    let k = du.key("alerts");
+    let stored: Vec<Option<String>> = du.run(true, |st| redis::cmd("HMGET").arg(&k).arg(&ids).query(&mut st.con)).map_err(store_err)?;
     let mut stored = stored.into_iter();
     Ok(rows.into_iter().map(|(r, is_stored)| {
-        let full = if is_stored && r["alert_id"].is_string() { stored.next().flatten().and_then(|v| serde_json::from_str(&v).ok()) } else { None };
-        full.unwrap_or_else(|| Arc::unwrap_or_clone(r))
-    }).collect())
+        if !is_stored {
+            return Some(Arc::unwrap_or_clone(r));
+        }
+        let full: Value = serde_json::from_str(&stored.next().flatten()?).ok()?;
+        (list_row(&full) == *r).then_some(full)
+    }).collect::<Option<Vec<_>>>())
 }
 
 /// The part of an alert GET /api/v2/alerts searches, filters and sorts on (lib.rs: v2_alerts, alert_key, alert_band,
@@ -1072,7 +1155,7 @@ mod tests {
     #[test]
     fn a_stale_claim_holder_cannot_overwrite_or_delete_a_newer_claim_or_result() {
         let Some(r) = server() else { return };
-        let du = Durable::new(redis::Client::open(r.1.as_str()).unwrap(), "s:");
+        let du = Durable::new(redis::Client::open(r.1.as_str()).unwrap(), "s:", false);
         let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
         let key = du.key("ev:e1");
         let (seq_a, a) = du.claim(&key).unwrap().unwrap();
@@ -1112,7 +1195,7 @@ mod tests {
     #[test]
     fn concurrent_payers_into_one_payee_see_each_others_writes() {
         let Some(r) = server() else { return };
-        let du = Arc::new(Durable::new(redis::Client::open(r.1.as_str()).unwrap(), "p:"));
+        let du = Arc::new(Durable::new(redis::Client::open(r.1.as_str()).unwrap(), "p:", false));
         const K: usize = 24;
         let barrier = Arc::new(std::sync::Barrier::new(K));
         let threads: Vec<_> = (0..K).map(|i| {
