@@ -146,12 +146,14 @@ rewrite it and recompute every hash; with Redis, `allow` ledger entries are not 
 ## 6. `cargo audit`
 
 `cargo audit` (cargo-audit 0.23.0, RustSec database fetched on the day of this review) finds **no vulnerability** in
-`Cargo.lock`, and CI fails the build on one. It reports two "unmaintained" warnings, accepted as exceptions:
+`Cargo.lock`, and CI fails the build on one. It reports two "unmaintained" warnings, accepted as exceptions; the last
+row is a vulnerability fixed since:
 
 | Advisory | Crate | Pulled in by | Why accepted |
 |---|---|---|---|
 | RUSTSEC-2026-0543 | `chrono` 0.4.45 | `rusetect`, `rusetect-server` (timestamps) | Unmaintained notice, no vulnerability, no fixed release; replace with `time` or `jiff` when convenient |
 | RUSTSEC-2025-0134 | `rustls-pemfile` 2.2.0 | `redis` 0.27 TLS (`rustls-native-certs`) | Unmaintained notice, no vulnerability; goes away with a `redis` upgrade |
+| RUSTSEC-2026-0620 | `curve25519-dalek` 4.1.3 | `ed25519-dalek` 2 (signing, `rusetect`) | Not accepted: fixed. AVX-512 backend scalar multiplication bug; `ed25519-dalek` bumped to 3.0.0 (PR #52), which pulls in the patched `curve25519-dalek` 5.1.0 |
 
 ## 7. Rate limiting
 
