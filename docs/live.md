@@ -10,7 +10,8 @@ tier as it is.
 Generate a random secret (32+ bytes) and store it as `RUSETECT_WEBHOOK_SECRET` in the Vercel project
 (Settings → Environment Variables), and give the same value to the sending system. Never commit it. Until it is set
 (16+ characters), the endpoint answers `503`. In demo mode (`RUSETECT_DEMO=1`) it answers `403` with
-`{"detail": {"code": "demo_mode_ingress_refused", ...}}` whatever the secret, because a demo publishes what it holds.
+`{"detail": {"code": "demo_mode_ingress_refused", ...}}` whatever the secret, because a demo publishes what it holds;
+`POST /api/v2/payments/batch` is refused the same way.
 
 ```sh
 openssl rand -hex 32
@@ -152,8 +153,8 @@ After the last attempt, keep the event in the sender's own queue and alert: Ruse
 The Live Console (`/console`) polls `GET /api/v2/live` every 5 s, and not at all while its tab is hidden, and lists real
 ingested events only, tagged `live`. The replay of recorded synthetic payments below it is tagged `demo`. A badge shows
 the store: `durable: redis` or `not durable: in-memory`. With analyst keys configured, `/api/v2/live` needs an
-`X-Analyst-Key`. In demo mode (`RUSETECT_DEMO=1`, no `RUSETECT_ANALYST_KEYS`) it is public, so the webhook refuses every
-event there (`403`, `demo_mode_ingress_refused`); configure analyst keys and unset `RUSETECT_DEMO` before sending real
+`X-Analyst-Key`. In demo mode (`RUSETECT_DEMO=1`, no `RUSETECT_ANALYST_KEYS`) it is public, so the webhook and `POST
+/api/v2/payments/batch` refuse every event there (`403`, `demo_mode_ingress_refused`); configure analyst keys and unset `RUSETECT_DEMO` before sending real
 payments.
 
 Once this server's ledger holds a live decision (in memory: any event; with Redis: verify, hold or block, whose copy

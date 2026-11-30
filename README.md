@@ -213,8 +213,8 @@ All requests are applied one at a time behind a single lock, the same order the 
 state behaves as before; scoring takes microseconds, so this is not the bottleneck.
 
 The server refuses to start unless it is told which mode it is in. `RUSETECT_DEMO=1` is the public demo, which
-publishes its analyst keys so the review desk can be tried, and refuses the payment webhook (`403`, code
-`demo_mode_ingress_refused`) so no real payment reaches it. For anything real set `RUSETECT_ANALYST_KEYS`; the server
+publishes its analyst keys so the review desk can be tried, and refuses the payment webhook and `POST
+/api/v2/payments/batch` (`403`, code `demo_mode_ingress_refused`) so no real payment reaches it. For anything real set `RUSETECT_ANALYST_KEYS`; the server
 then also requires `RUSETECT_SIGNING_KEY`, `RUSETECT_CONSORTIUM_SECRET` and `RUSETECT_HASH_SALT`.
 
 ## Project layout
