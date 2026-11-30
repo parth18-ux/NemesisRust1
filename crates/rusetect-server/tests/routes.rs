@@ -10,7 +10,7 @@ const END: &str = "<!-- route-table:end -->";
 
 /// Checks a handler makes on top of the gate (hand-written; each key must name a route that exists).
 const HANDLER_CHECKS: [(&str, &str); 24] = [
-    ("POST /api/v2/events/payment", "HMAC-SHA256 signature over timestamp and body, 5 minute window, idempotent `event_id`; `503` until `RUSETECT_WEBHOOK_SECRET` is set"),
+    ("POST /api/v2/events/payment", "`403` `demo_mode_ingress_refused` while `RUSETECT_DEMO=1`; HMAC-SHA256 signature over timestamp and body, 5 minute window, idempotent `event_id`; `503` until `RUSETECT_WEBHOOK_SECRET` is set"),
     ("POST /api/v2/alerts/{alert_id}/review", "`X-Nonce`; the action must suit the role; `approve_block` needs two different analysts"),
     ("POST /api/v2/alerts/{alert_id}/triage", "`X-Nonce`; analyst or supervisor; only a supervisor assigns to someone else"),
     ("POST /api/v2/investigations", "`X-Nonce`; analyst or supervisor"),

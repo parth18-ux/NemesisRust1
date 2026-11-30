@@ -40,7 +40,8 @@ Steps (Linux host, or the container in `deploy/`):
    | `RUSETECT_CONSORTIUM_SECRET` | `openssl rand -hex 32` |
    | `RUSETECT_HASH_SALT` | `openssl rand -hex 16` (salts hashed identifiers in logs) |
 
-   The server refuses to start without the last four (it fails closed; `RUSETECT_DEMO=1` is for the public demo only).
+   The server refuses to start without the last four (it fails closed; `RUSETECT_DEMO=1` is for the public demo only,
+   and with it the webhook answers `403` `demo_mode_ingress_refused`, so leave it unset).
 3. Run: `HOST=0.0.0.0 PORT=8000 RUSETECT_ROOT=/path/to/repo target/release/rusetect-server` (or
    `docker run -p 8000:8000 --env-file <your env file> rusetect`). Put it behind your TLS terminator; the sender should
    reach it over TLS on your internal network.

@@ -536,6 +536,16 @@ pub fn missing_production_secrets(env: impl Fn(&str) -> Option<String>) -> Vec<&
     PRODUCTION_SECRETS.into_iter().filter(|k| env(k).map(|v| v.trim().is_empty()).unwrap_or(true)).collect()
 }
 
+/// Stable error code of the `403` a demo deployment gives real-data ingress (the signed payment webhook).
+pub const DEMO_INGRESS_REFUSED: &str = "demo_mode_ingress_refused";
+
+/// True when the operator declared the public demo (`RUSETECT_DEMO=1`, the switch `check_config` requires when no
+/// analyst keys are set). Read per request, like the webhook secret. A demo publishes what it holds, so it refuses
+/// real-data ingress whatever else is configured (threat T-02).
+pub fn demo_declared() -> bool {
+    std::env::var("RUSETECT_DEMO").as_deref() == Ok("1")
+}
+
 /// Start-up check for [`missing_production_secrets`] against the process environment.
 pub fn check_config() -> std::io::Result<()> {
     let missing = missing_production_secrets(|k| std::env::var(k).ok());

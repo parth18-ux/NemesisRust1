@@ -19,6 +19,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 const SECRET: &str = "e2e-bench-webhook-secret-0123456789";
+/// Channel key for POST /api/v2/payment: the benched server runs outside demo mode, since a demo refuses the webhook.
+const CHANNEL: &str = "e2e-bench-channel-key-0123456789";
 const LEVELS: [usize; 3] = [1, 8, 32];
 const WARMUP: usize = 200;
 const FORMATS: [&str; 5] = ["ACH", "Cheque", "Credit Card", "Wire", "Cash"];
@@ -50,7 +52,7 @@ fn payment(i: usize) -> Value {
 
 fn request(port: u16, webhook: bool, i: usize, run: &str) -> Vec<u8> {
     let mut body = payment(i);
-    let mut extra = String::new();
+    let extra;
     let path = if webhook {
         body["event_id"] = json!(format!("{run}-{i}"));
         let ts = chrono::Utc::now().timestamp();
@@ -59,6 +61,7 @@ fn request(port: u16, webhook: bool, i: usize, run: &str) -> Vec<u8> {
         extra = format!("x-rusetect-timestamp: {ts}\r\nx-rusetect-signature: v1={}\r\n", hex::encode(m.finalize().into_bytes()));
         "/api/v2/events/payment"
     } else {
+        extra = format!("x-analyst-key: {CHANNEL}\r\n");
         "/api/v2/payment"
     };
     let b = body.to_string();
@@ -196,7 +199,10 @@ async fn server_on(port: u16, redis_url: Option<&str>) -> (Kill, u16) {
     let bin = exe.parent().unwrap().parent().unwrap().join("rusetect-server");
     assert!(bin.exists(), "{} not found: run `cargo build --release -p rusetect-server --bins --examples` first", bin.display());
     let mut c = Command::new(bin);
-    c.args(["--host", "127.0.0.1", "--port", &port.to_string()]).env("RUSETECT_DEMO", "1").env("RUSETECT_RATE_LIMIT", "1000000000")
+    let keys = json!({CHANNEL: {"analyst": "bench.channel", "role": "channel"}});
+    c.args(["--host", "127.0.0.1", "--port", &port.to_string()]).env_remove("RUSETECT_DEMO").env("RUSETECT_ANALYST_KEYS", keys.to_string())
+        .env("RUSETECT_SIGNING_KEY", "YmVuY2gtc2lnbmluZy1zZWVkLTAxMjM0NTY3ODlhYmM=") // synthetic 32-byte seed
+        .env("RUSETECT_CONSORTIUM_SECRET", "bench-consortium").env("RUSETECT_HASH_SALT", "bench-salt").env("RUSETECT_RATE_LIMIT", "1000000000")
         .env("RUSETECT_WEBHOOK_SECRET", SECRET).env_remove("REDIS_URL").env_remove("KV_URL").stdout(Stdio::null()).stderr(Stdio::null());
     if let Some(u) = redis_url {
         c.env("REDIS_URL", u).env("RUSETECT_REDIS_PREFIX", "bench:");
@@ -472,7 +478,7 @@ mod f1 {
     }
 
     fn get(port: u16, path: &str) -> Vec<u8> {
-        format!("GET {path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\n\r\n").into_bytes()
+        format!("GET {path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nx-analyst-key: {}\r\n\r\n", super::CHANNEL).into_bytes()
     }
 
     /// `n` requests made by `mk(i)` from `conc` keep-alive connections, with the CPU and memory figures of the protocol.
