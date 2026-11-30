@@ -13,7 +13,7 @@ steps apply, with the bank's own process manager in place of Vercel.
 |---|---|
 | `GET /api/health`: `ready`, `durable`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth` | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
 | `GET /api/v2/drift` (any key): `status`, `reasons`, `score_psi`, `features`, `bands`; `/api/health` `drift` | the service itself (`crates/rusetect/src/drift.rs`) |
-| Webhook status codes (`401`, `409`, `429`, `503`) and their `detail` | the sender's logs; the request log in Vercel |
+| Webhook status codes (`401`, `403`, `409`, `429`, `503`) and their `detail`; `403` with `detail.code` `demo_mode_ingress_refused` means the deployment runs in demo mode (`RUSETECT_DEMO=1`), which refuses real payments | the sender's logs; the request log in Vercel |
 | Process log (stderr): start-up failures, `live store: ...`, refused API keys (`auth_failure_line`, key fingerprint only) | Vercel dashboard → project → Logs, or `vercel logs <deployment-url>`; under `deploy/`, `docker compose logs api` |
 | Redis commands, storage, errors | Upstash console → the database → Usage and Data Browser; `redis-cli -u "$KV_URL" INFO` |
 | Deploys and their commits | Vercel dashboard → Deployments, or `vercel ls` |

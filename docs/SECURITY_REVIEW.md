@@ -31,7 +31,7 @@ static files, which need no key.
 | GET | `/api` | yes | yes | yes | yes | yes |  |
 | GET | `/api/health` | yes | yes | yes | yes | yes |  |
 | POST | `/api/v2/payment` | 401 | 403 | yes | yes | yes |  |
-| POST | `/api/v2/events/payment` | yes | yes | yes | yes | yes | HMAC-SHA256 signature over timestamp and body, 5 minute window, idempotent `event_id`; `503` until `RUSETECT_WEBHOOK_SECRET` is set |
+| POST | `/api/v2/events/payment` | yes | yes | yes | yes | yes | `403` `demo_mode_ingress_refused` while `RUSETECT_DEMO=1`; HMAC-SHA256 signature over timestamp and body, 5 minute window, idempotent `event_id`; `503` until `RUSETECT_WEBHOOK_SECRET` is set |
 | GET | `/api/v2/live` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler |
 | GET | `/api/v2/drift` | 401 | yes | yes | yes | yes |  |
 | POST | `/api/v2/assess` | 401 | 403 | yes | yes | yes |  |
@@ -219,9 +219,10 @@ another instance within the 10 minutes; review actions are still bound to the an
 
 The Vercel deployment runs in demo mode on purpose: the demo keys are published (`/api/v2/demo/analysts`), every route
 is open, CORS is `*` unless `CORS_ORIGINS` is set, and anyone can reset the demo (refused with `409` once a live
-decision is in the ledger) or play both analysts of a four-eyes block. It holds synthetic data only. **Never send real
-data to it, and never set a webhook secret or Redis store with real payments on it**: the live feed would show them to
-anyone. A pilot runs the binary inside the bank with keys set and no demo mode (`docs/PILOT.md`).
+decision is in the ledger) or play both analysts of a four-eyes block. It holds synthetic data only. The payment webhook
+answers `403` `demo_mode_ingress_refused` while `RUSETECT_DEMO=1` (`tests/demo_ingress.rs`). **Never send real data to
+it, and never share a Redis store that holds real payments with it**: the live feed would show them to anyone. A pilot
+runs the binary inside the bank with keys set and no demo mode (`docs/PILOT.md`).
 
 ## 13. Findings
 
