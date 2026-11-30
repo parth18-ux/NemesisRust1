@@ -70,7 +70,9 @@ fn pay() -> Value {
 #[tokio::test]
 async fn health_and_pages() {
     let t = T::new();
-    assert_eq!(t.get("/api/health").await["engine_loaded"], true);
+    let h = t.get("/api/health").await;
+    assert_eq!(h["engine_loaded"], true);
+    assert!(!h["commit"].as_str().unwrap().is_empty());
     for p in ["/", "/console", "/report", "/docs"] {
         assert_eq!(t.req("GET", p, None, &[]).await.0, StatusCode::OK, "{p}");
     }
@@ -703,6 +705,32 @@ fn production_mode_requires_secrets() {
     assert_eq!(miss(env(&[("RUSETECT_ANALYST_KEYS", K), ("RUSETECT_SIGNING_KEY", "x"), ("RUSETECT_CONSORTIUM_SECRET", " ")])),
                vec!["RUSETECT_CONSORTIUM_SECRET", "RUSETECT_HASH_SALT"]);
     assert!(miss(env(&[("RUSETECT_ANALYST_KEYS", K), ("RUSETECT_SIGNING_KEY", "a"), ("RUSETECT_CONSORTIUM_SECRET", "b"), ("RUSETECT_HASH_SALT", "c")])).is_empty());
+}
+
+/// The build's commit comes from the CI/Vercel variable baked in at build time, else the run-time one, else "unknown".
+#[test]
+fn health_commit_source() {
+    use rusetect_server::build_commit;
+    let built = [option_env!("VERCEL_GIT_COMMIT_SHA"), option_env!("GITHUB_SHA")].into_iter().flatten().find(|v| !v.trim().is_empty());
+    assert_eq!(build_commit(|_| None), built.unwrap_or("unknown"));
+    assert_eq!(build_commit(|k| (k == "GITHUB_SHA").then(|| "abc123".into())), built.unwrap_or("abc123"));
+    assert_eq!(build_commit(|_| Some(" ".into())), built.unwrap_or("unknown"), "a blank variable is unset");
+}
+
+/// A set but unusable REDIS_URL/KV_URL stops the start-up instead of silently running in memory; empty means unset.
+#[test]
+fn bad_redis_url_refuses_start() {
+    use rusetect_server::bad_redis_url as bad;
+    let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(a, _)| *a == k).map(|(_, v)| v.to_string());
+    assert!(bad(env(&[])).is_none());
+    assert!(bad(env(&[("REDIS_URL", " ")])).is_none(), "empty stays unset");
+    assert!(bad(env(&[("REDIS_URL", "rediss://default:secretpw@example.upstash.io:6379")])).is_none(), "parsed, not connected");
+    assert!(bad(env(&[("KV_URL", "redis://localhost:6379/0")])).is_none());
+    for (k, url) in [("REDIS_URL", "https://default:secretpw@example.upstash.io"), ("REDIS_URL", "not a url"), ("KV_URL", "rediss://")] {
+        let e = bad(|v: &str| (v == k).then(|| url.to_string())).unwrap_or_else(|| panic!("{k} should be refused"));
+        assert!(e.starts_with(k) && !e.contains("secretpw"), "{e}");
+    }
+    assert!(bad(env(&[("REDIS_URL", "http://x"), ("KV_URL", "redis://localhost")])).is_some(), "REDIS_URL wins, as in Live::from_env");
 }
 
 /// Format hardening and the structuring defence (research/hardened_eval.py, research/structuring_defence.py).
