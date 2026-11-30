@@ -5,7 +5,8 @@ numbers are typed here: limits and thresholds are in the code or files named, an
 
 Deployment as shipped: one Vercel project (`vercel.json`, `api/rusetect.rs`), optional Upstash Redis through `KV_URL`
 or `REDIS_URL` (`docs/live.md` section 6). For a pilot inside a bank the same binary runs from `deploy/` and the same
-steps apply, with the bank's own process manager in place of Vercel.
+steps apply, with the bank's own process manager in place of Vercel. A demo (`RUSETECT_DEMO=1`) must use its own Redis
+database or key prefix (`RUSETECT_REDIS_PREFIX`), never one a real deployment writes to: everything a demo reads is public.
 
 ## 0. Signals and where logs are
 

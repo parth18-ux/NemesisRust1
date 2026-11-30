@@ -536,7 +536,8 @@ pub fn missing_production_secrets(env: impl Fn(&str) -> Option<String>) -> Vec<&
     PRODUCTION_SECRETS.into_iter().filter(|k| env(k).map(|v| v.trim().is_empty()).unwrap_or(true)).collect()
 }
 
-/// Stable error code of the `403` a demo deployment gives real-data ingress (the signed payment webhook).
+/// Stable error code of the `403` a demo deployment gives real-data ingress (the signed payment webhook and the
+/// batch upload).
 pub const DEMO_INGRESS_REFUSED: &str = "demo_mode_ingress_refused";
 
 /// True when the operator declared the public demo (`RUSETECT_DEMO=1`, the switch `check_config` requires when no
@@ -544,6 +545,15 @@ pub const DEMO_INGRESS_REFUSED: &str = "demo_mode_ingress_refused";
 /// real-data ingress whatever else is configured (threat T-02).
 pub fn demo_declared() -> bool {
     std::env::var("RUSETECT_DEMO").as_deref() == Ok("1")
+}
+
+/// `Err(403 demo_mode_ingress_refused)` while [`demo_declared`]: the guard of each real-data ingress route.
+pub(crate) fn refuse_in_demo(route: &str) -> Result<(), ApiError> {
+    if !demo_declared() {
+        return Ok(());
+    }
+    Err(ApiError { status: 403, detail: json!({"code": DEMO_INGRESS_REFUSED,
+        "message": format!("demo mode (RUSETECT_DEMO=1) refuses {route}: everything a demo holds is public")}) })
 }
 
 /// Start-up check for [`missing_production_secrets`] against the process environment.
@@ -1482,6 +1492,7 @@ async fn v2_message_model(State(app): State<AppRef>) -> ApiResult {
 }
 
 async fn v2_batch(State(app): State<AppRef>, b: Bytes) -> ApiResult {
+    refuse_in_demo("the batch upload")?;
     let v = body_json(&b)?;
     let mut e = Errors::default();
     let Some(arr) = v.as_array() else {

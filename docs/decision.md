@@ -464,7 +464,9 @@ real Rust binary over HTTP, both the payment route and the signed webhook, in me
 second with p95 1.51 ms; the webhook at concurrency 32 runs 1,961.23 per second (p95 23.6 ms) in memory and
 1,146.63 (p95 35.41 ms) with Redis; with Redis at concurrency 1 its p95 is 1.06 ms. Client, server and Redis share the
 CPUs and there is no network or TLS, so this is a floor for one instance, not a Vercel or production figure
-(`docs/SCALING.md`, section 3b).
+(`docs/SCALING.md`, section 3b). Since T-02 (demo mode refuses the webhook) `e2e_bench` runs its server with channel
+keys and production secrets instead of `RUSETECT_DEMO=1`, so runs after that commit are not strictly comparable with
+the earlier files in `results/`.
 
 **8z-followup. A fan-in check the mule fixture could not give: pre-registration.** Written and committed before the
 check was run. Clause M1(b) of 8z failed as recorded in 8z-result (the served engine approves every deposit of

@@ -74,7 +74,7 @@ static files, which need no key.
 | POST | `/api/v2/sanctions/screen` | 401 | 403 | yes | yes | yes |  |
 | POST | `/api/v2/payee/check` | 401 | 403 | yes | yes | yes |  |
 | GET | `/api/v2/message-model` | 401 | yes | yes | yes | yes |  |
-| POST | `/api/v2/payments/batch` | 401 | 403 | yes | yes | yes |  |
+| POST | `/api/v2/payments/batch` | 401 | 403 | yes | yes | yes | `403` `demo_mode_ingress_refused` while `RUSETECT_DEMO=1` |
 | GET | `/api/v2/cases` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler |
 | POST | `/api/v2/onboard` | 401 | 403 | yes | yes | yes |  |
 | GET | `/api/v2/model-card` | yes | yes | yes | yes | yes |  |

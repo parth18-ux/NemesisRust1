@@ -1,6 +1,5 @@
-//! Threat T-02: a demo deployment (`RUSETECT_DEMO=1`) publishes everything it holds, so it refuses the signed payment
-//! webhook, the one route a bank system feeds real payments through, with `403` and a stable code. Without the flag the
-//! webhook works as before, and the demo's own seeded replay and interactive scoring keep working with it. One test:
+//! Threat T-02: a demo deployment (`RUSETECT_DEMO=1`) publishes everything it holds, so it refuses real-data ingress,
+//! the signed payment webhook and the batch upload, with `403` and a stable code. Without the flag both work as before, and the demo's own seeded replay and interactive scoring keep working with it. One test:
 //! the flag is a process environment variable, so the steps must not run in parallel.
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -52,6 +51,9 @@ async fn demo_mode_refuses_real_ingress_and_keeps_demo_data() {
     std::env::remove_var("RUSETECT_WEBHOOK_SECRET");
     assert!(refused(&webhook(&app, "t02-nosecret").await));
     std::env::set_var("RUSETECT_WEBHOOK_SECRET", SECRET);
+    let batch = json!([{"timestamp": "2022-09-09 10:01", "from_bank": "070", "from_account": "T02E", "to_bank": "011", "to_account": "T02F",
+                        "amount_paid": 50, "payment_format": "ACH"}]);
+    assert!(refused(&call(&app, "POST", "/api/v2/payments/batch", batch.clone(), &[]).await));
     // nothing reached the live store
     let live = call(&app, "GET", "/api/v2/live", Value::Null, &[]).await.1;
     assert!(!live.to_string().contains("t02-during"), "{live}");
@@ -68,4 +70,6 @@ async fn demo_mode_refuses_real_ingress_and_keeps_demo_data() {
     // outside demo mode the webhook is unchanged
     std::env::remove_var("RUSETECT_DEMO");
     assert_eq!(webhook(&app, "t02-after").await.0, StatusCode::OK, "only the flag switches the refusal");
+    let (st, b) = call(&app, "POST", "/api/v2/payments/batch", batch, &[]).await;
+    assert_eq!((st, b["scored"].as_i64()), (StatusCode::OK, Some(1)), "{b}");
 }
