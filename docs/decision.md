@@ -1215,12 +1215,31 @@ One run of the 8as schedule with the original indexed build and harness at `6490
   each call filters and sorts every row in process (about 115 ms at 50,000 here). Evidence latency (62.6 ms at 50,000)
   is not changed by this fix and also grows with the store. The pair differs by one commit. Result for this topology
   and workload only.
+- Rerun on the current head, `eea942c` with `RUSETECT_ALERT_INDEX=1` on the candidate slot only (main `8797f37`
+  unindexed), using the 8as-rollout recipe below and the same frozen schedule. Every number is in
+  `results/read_bench_8as_indexed.json` (one row per offer in `results/read_bench_8as_indexed_offers.csv.gz`); the
+  numbers above remain those of the original `6490ff5` build. The JSON records `harness_head` as `eea942c-dirty`: the
+  only uncommitted change was the 8as-rollout sentence in this file. The host reported a 2.30 GHz CPU against
+  2.10 GHz for the `6490ff5` run.
+  - Indexed head, median trial p50 of `GET /api/v2/alerts?limit=20` at 200, 2,000, 10,000 and 50,000 durable alerts:
+    3.02, 6.4, 28.86 and 116.8 ms (p99 5.78, 12.06, 46.94 and 181.33 ms). Main: 9.72, 39.01, 404.19 and 6,998.16 ms.
+  - Validity: the candidate had 4 of 4 valid trials at every stage, none rerun; main had 4 of 4 at 200 to 10,000 and
+    none at 50,000 (all eight attempts left offers open after the drain limit).
+  - 50,000, indexed head: webhook p50 1.85 ms, p99 71.96 ms; server peak RSS 1,532.96 to 1,739.18 MB against 6,669.55
+    to 8,145.52 MB on main; summary p50 0.37 ms, live 1.44 ms, evidence 61.86 ms.
+  - Against `6490ff5`: list p50 is within about 2 ms at every stage (lower at 200 and 2,000, higher at 10,000 and
+    50,000), and list p99 is higher at 2,000, 10,000 and 50,000 (12.06, 46.94 and 181.33 ms against 10.23, 39.99 and
+    160.49 ms). The indexed head is no faster than the original build and its tail is somewhat slower; with one run
+    per build on a different host clock, no difference is claimed either way. The harness does not compute the
+    per-order paired differences that 8ar specifies; they are missing from both 8as files.
 
 **8as-rollout. Indexed mode is opt-in.** The reported 8as performance is for the indexed path. Redis deployments now
 default to authoritative reads so pages see changes made by older writers during a rollout. Enable
 `RUSETECT_ALERT_INDEX=1` on readers only after every writer to the namespace records alert revisions and history,
 following `docs/RUNBOOK.md`, section 5. Indexed pages rebuild on a history discontinuity and read an authoritative
-snapshot if page hydration disagrees with the indexed rows.
+snapshot if page hydration disagrees with the indexed rows. A stale row is detected only when it lands on a served
+page, so an unmarked write by a writer that has not been upgraded can leave a filter count stale until a rebuild; this
+is why every writer must be upgraded before `RUSETECT_ALERT_INDEX=1` is set.
 
 To repeat the frozen 8as schedule, build the baseline and corrected candidate from separate checkouts with the same
 locked release toolchain. Run from the candidate checkout and serve both binaries with the same repository assets.
