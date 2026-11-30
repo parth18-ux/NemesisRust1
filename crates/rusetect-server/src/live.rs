@@ -1056,10 +1056,7 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 }
 
 async fn events_payment(app: AppRef, h: HeaderMap, b: Bytes) -> Result<Response, ApiError> {
-    if crate::demo_declared() {
-        return Err(ApiError { status: 403, detail: json!({"code": crate::DEMO_INGRESS_REFUSED,
-            "message": "demo mode (RUSETECT_DEMO=1) refuses the payment webhook: everything a demo holds is public"}) });
-    }
+    crate::refuse_in_demo("the payment webhook")?;
     let secret = std::env::var("RUSETECT_WEBHOOK_SECRET").unwrap_or_default();
     if secret.trim().len() < 16 {
         return Err(ApiError::new(503, "ingest webhook disabled: set RUSETECT_WEBHOOK_SECRET (16+ characters)"));
