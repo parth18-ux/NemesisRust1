@@ -1,8 +1,8 @@
 {
-  "task": "ML-01 payment model baseline and dataset registry",
+  "task": "ML-01 payment artifact baseline and historical source inventory",
   "status": "artifact baseline verified; historical dataset provenance in progress",
   "reference_commit": "8797f37711bd7d520f5ad580ce0257b83fa27717",
-  "scope": "Checked-in payment scoring and drift artifacts. This scope excludes onboarding, message and behavioural models.",
+  "scope": "Checked-in payment scoring and drift artifacts, plus historical pooled-source metadata. The artifact fingerprints pin committed model bytes. Source metadata and row cutoffs come from the archived training report and loader. Exact historical input files and their terms remain unverified.",
   "artifacts": {
     "service/models/cascade_config.json": {
       "role": "Cascade feature order, encodings and thresholds",
@@ -55,7 +55,7 @@
     }
   },
   "historical_split": {
-    "protocol": "Chronological 60% training, 20% validation, 20% test per dataset by original ordered row index.",
+    "protocol": "The archived loader splits each original chronologically ordered dataset by zero-based row index. Training is [0, train_end), validation is [train_end, validation_end), and test is [validation_end, rows). Cutoffs use the original row count before the loader subsamples genuine rows.",
     "pooled_training": "The loader retains positives and subsamples genuine rows. The training procedure uses sampling weights and gives equal total weight to each dataset.",
     "validation": "Previously used for pooled adoption comparisons. HI-Small validation supplied the calibration and threshold reference.",
     "test": "Historical test results have been accessed. A sealed confirmation cohort is still required."
@@ -72,7 +72,11 @@
         "train_positives": 2298,
         "test_positives": 1797
       },
-      "additional_use": "Historical calibration, threshold and candidate selection, and descriptive test reports. See decisions 8an and 8ao."
+      "additional_use": "Historical calibration, threshold and candidate selection, and descriptive test reports. See decisions 8an and 8ao.",
+      "pooled_row_cutoffs": {
+        "train_end": 3047007,
+        "validation_end": 4062676
+      }
     },
     "himed": {
       "source": "IBM AMLworld (Altman et al.), HI-Medium",
@@ -86,7 +90,11 @@
         "test_positives": 10642
       },
       "8an_raw_download_sha256": "3126afb8155e7c8815d62bc5370549a7b5ae6bf7dfe872b3cd7813e66a3d7ff5",
-      "raw_hash_scope": "Published 8an raw download. Identity with the historical pooled input is unverified."
+      "raw_hash_scope": "Published 8an raw download. Identity with the historical pooled input is unverified.",
+      "pooled_row_cutoffs": {
+        "train_end": 19138942,
+        "validation_end": 25518590
+      }
     },
     "hi_large": {
       "source": "IBM AMLworld (Altman et al.), HI-Large",
@@ -98,6 +106,10 @@
         "rows": 179702229,
         "train_positives": 108032,
         "test_positives": 71304
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 107821337,
+        "validation_end": 143761783
       }
     },
     "li_small": {
@@ -110,6 +122,10 @@
         "rows": 6924049,
         "train_positives": 1813,
         "test_positives": 925
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 4154429,
+        "validation_end": 5539239
       }
     },
     "li_medium": {
@@ -122,6 +138,10 @@
         "rows": 31251483,
         "train_positives": 8137,
         "test_positives": 3783
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 18750889,
+        "validation_end": 25001186
       }
     },
     "li_large": {
@@ -134,6 +154,10 @@
         "rows": 176066557,
         "train_positives": 54557,
         "test_positives": 25149
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 105639934,
+        "validation_end": 140853245
       }
     },
     "samld": {
@@ -146,10 +170,14 @@
         "rows": 9504852,
         "train_positives": 5742,
         "test_positives": 2143
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 5702911,
+        "validation_end": 7603881
       }
     },
     "amlgentex": {
-      "source": "AMLgentex Sweden difficult (Östman et al.)",
+      "source": "AMLgentex Sweden difficult (\u00d6stman et al.)",
       "domain": "instant payment",
       "labels": "simulated suspicious-activity labels",
       "cascade_training": false,
@@ -159,7 +187,11 @@
         "train_positives": 79731,
         "test_positives": 26285
       },
-      "provenance_gap": "The pooled record does not pin the exact source revision. The separate Sweden 100K transfer experiment does not identify these pooled input bytes."
+      "provenance_gap": "The pooled record does not pin the exact source revision. The separate Sweden 100K transfer experiment does not identify these pooled input bytes.",
+      "pooled_row_cutoffs": {
+        "train_end": 4589362,
+        "validation_end": 6119149
+      }
     },
     "banksim": {
       "source": "BankSim (Lopez-Rojas and Axelsson)",
@@ -171,6 +203,10 @@
         "rows": 594643,
         "train_positives": 4596,
         "test_positives": 1280
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 356785,
+        "validation_end": 475714
       }
     },
     "sparkov": {
@@ -183,6 +219,10 @@
         "rows": 1852394,
         "train_positives": 6401,
         "test_positives": 1349
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 1111436,
+        "validation_end": 1481915
       }
     },
     "paysim": {
@@ -195,6 +235,10 @@
         "rows": 6362620,
         "train_positives": 3189,
         "test_positives": 4254
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 3817572,
+        "validation_end": 5090096
       }
     },
     "tabformer": {
@@ -207,6 +251,10 @@
         "rows": 24386900,
         "train_positives": 18064,
         "test_positives": 4833
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 14632140,
+        "validation_end": 19509520
       }
     },
     "ieee": {
@@ -220,7 +268,11 @@
         "train_positives": 11988,
         "test_positives": 4064
       },
-      "entity_id_scope": "The converter builds payer and payee proxies. Cross-split proxy collisions and real-entity overlap remain unverified."
+      "entity_id_scope": "The converter builds payer and payee proxies. Cross-split proxy collisions and real-entity overlap remain unverified.",
+      "pooled_row_cutoffs": {
+        "train_end": 354324,
+        "validation_end": 472432
+      }
     }
   },
   "prior_use_evidence": [
@@ -239,7 +291,7 @@
   ],
   "open_checks": [
     "Pin exact historical raw and derived data revisions and hashes and verify lineage from source to model input.",
-    "Verify dataset licences and access terms for the exact historical assets. This registry contains no dataset rows.",
+    "Verify licences and access terms for the exact historical input files. This inventory records source identities and counts from the training report.",
     "Audit duplicates and cross-split entity or proxy overlap, including across sibling generator datasets. Existing unseen-account tests cover selected positive training accounts.",
     "Record label timing and maturity for any future partner cohort before evaluating it."
   ],

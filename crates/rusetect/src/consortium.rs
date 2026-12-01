@@ -4,7 +4,7 @@
 //! entry's hash. Identifiers are never shared in clear: each is an HMAC with a consortium secret. Three registries:
 //! mule accounts, device hashes linked to fraud, SIM swap takeovers. A Merkle root anchors the ledger anywhere.
 use crate::pyfmt::{take_chars, utc_now_z};
-use crate::security::canon;
+use crate::security::{canon, generate_signing_key};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier};
 use hmac::{Hmac, Mac};
@@ -26,7 +26,7 @@ pub struct Bank {
 
 impl Bank {
     pub fn new(bank_id: &str) -> Self {
-        let key = SigningKey::generate(&mut rand::rngs::OsRng);
+        let key = generate_signing_key();
         Bank { bank_id: bank_id.into(), public_b64: B64.encode(key.verifying_key().to_bytes()), key }
     }
 }
