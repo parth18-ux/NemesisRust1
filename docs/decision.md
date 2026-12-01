@@ -1180,6 +1180,92 @@ schedule was cut off by a container restart before it wrote any output; it was d
   durable count, so on this topology the read path does not stay bounded by eviction. 50,000 durable alerts is beyond
   what this single node serves under this workload. Result for this topology and workload only.
 
+**8as. Paged alert list without a store scan (pre-registered; written before any run).** 8ar-result found that
+`GET /api/v2/alerts?limit=20` and server memory grow with the durable alert count although the desk evicts above
+10,000. Cause: every paged list read the whole `live:alerts` hash (HGETALL), parsed every alert, cloned every desk
+alert and sorted the lot, with up to HEAVY_READS such copies at once; summary and evidence share the state lock
+and CPU. Candidate: each instance keeps the list rows of `live:alerts` (only the fields the list searches, filters and
+sorts on); every write to `live:alerts` also scores the alert id in a new sorted set `live:alerts_rev` by a counter
+`live:alerts_n`, so a list call reads from Redis only the alerts written since its last call, then the page's alerts
+(HMGET). Filters, sorts, `total`, `all`, `assignees` and paging keep their meaning; the unpaged `GET /api/v2/alerts`
+and the other readers of every alert are unchanged. Test: `indexed_alert_list_redis_bytes_do_not_grow_with_the_store`
+(tests/live.rs) asserts that the Redis bytes of one page are the same with 200 and 3,200 older stored alerts; it fails
+on main.
+- Protocol: 8ar as amended, unchanged (stages, order, warm-up, window, rates, limits, checks, validity rule and rerun,
+  report). Same harness (`e2e_bench read`); its only change is RUSETECT_BENCH_OUT, which names the output files.
+- Revisions: harness role `main` is origin/main `8797f37`; harness role `baseline` is the candidate (branch
+  `ccr-a05856fa-mavodd`, the commit recorded in the output). Both are built with the same toolchain in this tree.
+- Output: `results/read_bench_8as.json` and `results/read_bench_8as_offers.csv.gz`.
+- Primary reading: on the candidate, the median trial p50 of `GET /api/v2/alerts?limit=20` at 10,000 and 50,000 durable
+  alerts against 200, and whether 50,000 has valid trials; secondary: server peak RSS, webhook p99 and the other reads,
+  and main against candidate per stage (whole-branch difference, one commit). Result for this topology and workload only.
+
+**8as-result. The indexed paged list avoids a full Redis read on a warm index, and the candidate completed valid trials at 50,000 alerts.**
+One run of the 8as schedule with the original indexed build and harness at `6490ff5`. The current build requires
+`RUSETECT_ALERT_INDEX=1` for this path. Every number is in `results/read_bench_8as.json` (one row per offer in
+`results/read_bench_8as_offers.csv.gz`); harness role `baseline` is the candidate.
+- Candidate, median trial p50 of `GET /api/v2/alerts?limit=20` at 200, 2,000, 10,000 and 50,000 durable alerts: 3.2,
+  6.67, 28.84 and 115.17 ms (p99 6.3, 10.23, 39.99 and 160.49 ms). Main: 11.78, 43.07, 430.34 and 7,199.25 ms.
+- 50,000: all four candidate trials valid, none rerun; main had no valid trial again (all eight attempts left offers
+  open after the drain limit). Candidate webhook p50 2.42 ms, p99 70.32 ms; server peak RSS 1,631.62 to 1,765.61 MB
+  against 7,044.04 to 7,385.63 MB on main. Summary p50 0.51 ms, live 1.78 ms, evidence 62.6 ms.
+- 10,000: candidate peak RSS 1,180.09 to 1,227.0 MB against 2,096.75 to 2,279.73 MB; summary p50 0.53 against 66.52 ms;
+  webhook p99 26.12 against 272.63 ms.
+- Reading: on a warm index with no changes, the Redis work of fetching a page stays bounded (the test). Its latency still grows with the store, since
+  each call filters and sorts every row in process (about 115 ms at 50,000 here). Evidence latency (62.6 ms at 50,000)
+  is not changed by this fix and also grows with the store. The pair differs by one commit. Result for this topology
+  and workload only.
+- Rerun on the current head, `eea942c` with `RUSETECT_ALERT_INDEX=1` on the candidate slot only (main `8797f37`
+  unindexed), using the 8as-rollout recipe below and the same frozen schedule. Every number is in
+  `results/read_bench_8as_indexed.json` (one row per offer in `results/read_bench_8as_indexed_offers.csv.gz`); the
+  numbers above remain those of the original `6490ff5` build. The JSON records `harness_head` as `eea942c-dirty`: the
+  only uncommitted change was the 8as-rollout sentence in this file. The host reported a 2.30 GHz CPU against
+  2.10 GHz for the `6490ff5` run.
+  - Indexed head, median trial p50 of `GET /api/v2/alerts?limit=20` at 200, 2,000, 10,000 and 50,000 durable alerts:
+    3.02, 6.4, 28.86 and 116.8 ms (p99 5.78, 12.06, 46.94 and 181.33 ms). Main: 9.72, 39.01, 404.19 and 6,998.16 ms.
+  - Validity: the candidate had 4 of 4 valid trials at every stage, none rerun; main had 4 of 4 at 200 to 10,000 and
+    none at 50,000 (all eight attempts left offers open after the drain limit).
+  - 50,000, indexed head: webhook p50 1.85 ms, p99 71.96 ms; server peak RSS 1,532.96 to 1,739.18 MB against 6,669.55
+    to 8,145.52 MB on main; summary p50 0.37 ms, live 1.44 ms, evidence 61.86 ms.
+  - Against `6490ff5`: list p50 is within about 2 ms at every stage (lower at 200 and 2,000, higher at 10,000 and
+    50,000), and list p99 is higher at 2,000, 10,000 and 50,000 (12.06, 46.94 and 181.33 ms against 10.23, 39.99 and
+    160.49 ms). The indexed head is no faster than the original build and its tail is somewhat slower; with one run
+    per build on a different host clock, no difference is claimed either way. The harness does not compute the
+    per-order paired differences that 8ar specifies; they are missing from both 8as files.
+
+**8as-rollout. Indexed mode is opt-in.** The reported 8as performance is for the indexed path. Redis deployments now
+default to authoritative reads so pages see changes made by older writers during a rollout. Enable
+`RUSETECT_ALERT_INDEX=1` on readers only after every writer to the namespace records alert revisions and history,
+following `docs/RUNBOOK.md`, section 5. Indexed pages rebuild on a history discontinuity and read an authoritative
+snapshot if page hydration disagrees with the indexed rows. A stale row is detected only when it lands on a served
+page, so an unmarked write by a writer that has not been upgraded can leave a filter count stale until a rebuild; this
+is why every writer must be upgraded before `RUSETECT_ALERT_INDEX=1` is set.
+
+To repeat the frozen 8as schedule, build the baseline and corrected candidate from separate checkouts with the same
+locked release toolchain. Run from the candidate checkout and serve both binaries with the same repository assets.
+8as assigned the candidate to the harness slot named `baseline`; retain that assignment and opt in only that slot.
+The harness clears any inherited index flag, sets it on the selected candidate, and records the index settings,
+revisions and binary checksums in the JSON. The trial order, staging, timing, limits and validity rules are unchanged.
+
+```bash
+candidate_tree=$(pwd)
+candidate_sha=$(git rev-parse HEAD)
+baseline_sha=$(git rev-parse 8797f37)
+bench_build=$(mktemp -d)
+git worktree add --detach "$bench_build/baseline" "$baseline_sha"
+CARGO_TARGET_DIR="$bench_build/baseline-target" cargo build --locked --release \
+  --manifest-path "$bench_build/baseline/Cargo.toml" -p rusetect-server --bin rusetect-server
+CARGO_TARGET_DIR="$bench_build/candidate-target" cargo build --locked --release \
+  -p rusetect-server --bin rusetect-server --example e2e_bench
+env -u RUSETECT_BENCH_STAGES \
+  RUSETECT_ROOT="$candidate_tree" \
+  RUSETECT_BENCH_BIN_MAIN="$bench_build/baseline-target/release/rusetect-server" \
+  RUSETECT_BENCH_BIN_BASELINE="$bench_build/candidate-target/release/rusetect-server" \
+  RUSETECT_BENCH_REV_MAIN="$baseline_sha" RUSETECT_BENCH_REV_BASELINE="$candidate_sha" \
+  RUSETECT_BENCH_OUT=read_bench_8as_indexed \
+  "$bench_build/candidate-target/release/examples/e2e_bench" read --candidate-alert-index=baseline
+```
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).

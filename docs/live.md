@@ -182,6 +182,20 @@ event costs a few tens of commands, and each console poll one.
 Any instance can review a live alert: `GET /api/v2/alerts`, the review action, the evidence pack and the STR draft read
 the alert from `live:alerts`, and a review action writes the updated alert back.
 
+### Enable indexed alert pages after upgrading
+
+Paged alert reads use the authoritative Redis hash by default. Upgrade every API instance that can write live alerts
+on the same Redis prefix before setting `RUSETECT_ALERT_INDEX=1` on readers. Disable the setting and restart indexed
+readers before bringing an older writer back. Leaving the setting off keeps paged reads compatible during a rolling
+upgrade.
+
+Indexed readers build a snapshot on their first read. They then read the changes tracked in `live:alerts_rev` and
+fetch only the full alerts on the requested page. The revision counter `live:alerts_n` and bounded write-marker
+history `live:alerts_history` allow a warm reader to detect a restored or divergent history and rebuild its snapshot.
+Back up and restore the entire Redis prefix together. Disable indexed reads for bulk edits outside the API, then
+restart those readers before re-enabling. If an alert changes or disappears between page selection and fetching the
+full page, the API rebuilds the response from one authoritative snapshot.
+
 ## Limits to know
 
 - With Redis, scoring uses the bank-scale path (the streaming workers' code): the payment cascade, hardening, the 24 h
