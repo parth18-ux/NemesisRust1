@@ -12,8 +12,8 @@ Generate a random secret (32+ bytes) and store it as `RUSETECT_WEBHOOK_SECRET` i
 (16+ characters), the endpoint answers `503`. In demo mode (`RUSETECT_DEMO=1`) it answers `403` with
 `{"detail": {"code": "demo_mode_ingress_refused", ...}}` whatever the secret, because a demo publishes what it holds;
 `POST /api/v2/payments/batch` is refused the same way. Interactive routes (`/api/v2/payment`, `/assess` and the like)
-still store and publicly show whatever a visitor types, so the demo must never receive real data (residual risk T-01,
-which has no technical control).
+still store and publicly show whatever a visitor types, so the demo must never receive real data (remaining risk of
+T-02, which has no technical control).
 
 ```sh
 openssl rand -hex 32
