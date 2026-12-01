@@ -186,14 +186,19 @@ Steps:
 
 ## 9. Environment variables
 
-Every `RUSETECT_*`, Redis and KV variable the code reads, from
-`grep -rhoE '"(RUSETECT_[A-Z0-9_]+|REDIS_URL|KV_URL|KV_REST_API_URL|UPSTASH_REDIS_REST_URL|VERCEL_GIT_COMMIT_SHA|GITHUB_SHA)"' --include=*.rs crates api | sort -u`.
+Every environment variable the code reads, from
+`grep -rhoE '(var|var_os|option_env!|rev_of|env)\("[A-Z][A-Z0-9_]*"' --include=*.rs crates api | sort -u`.
 Rerun it after adding a variable. Defaults are named where the code sets them, not copied here. `check_config`
 (`crates/rusetect-server/src/lib.rs`) refuses to start on a missing production secret or an unusable Redis URL.
 
 | Variable | Default when unset | Purpose (where read) |
 |---|---|---|
 | `RUSETECT_DEMO` | off; then `RUSETECT_ANALYST_KEYS` is required | `1` runs the public demo with its published analyst keys and refuses the payment webhook and batch upload (`missing_production_secrets`, `refuse_in_demo`, `lib.rs`) |
+| `CORS_ORIGINS` | `*` (any origin) | **security-relevant**: comma-separated origins allowed by CORS; set it for any real deployment (`build_app`, `lib.rs`) |
+| `HOST` | `0.0.0.0` | listen address when `--host` is not given (`main.rs`) |
+| `PORT` | `8000` | listen port when `--port` is not given (`main.rs`) |
+| `VERCEL` | unset | set by Vercel; when present the server trusts `X-Forwarded-For` like `RUSETECT_TRUST_PROXY=1` (`TRUST_PROXY`, `lib.rs`) |
+| `PARTITION` | `0` | worker partition when `--partition` is not given (`bin/worker.rs`) |
 | `RUSETECT_ANALYST_KEYS` | none: start-up refused unless `RUSETECT_DEMO=1` | JSON `{key: {analyst, role}}` for the review desk (`security.rs`) |
 | `RUSETECT_SIGNING_KEY` | per-process key, health reports `ephemeral`; required with analyst keys | base64 32-byte Ed25519 seed for signed verdicts and evidence packs (`Signer::from_env`, `security.rs`) |
 | `RUSETECT_CONSORTIUM_SECRET` | published demo secret; required with analyst keys | consortium ledger secret (`Consortium::new`, `consortium.rs`) |
@@ -214,5 +219,6 @@ Rerun it after adding a variable. Defaults are named where the code sets them, n
 | `RUSETECT_COORDINATION` | off | `1` turns on the local flagged-sender network rule; consortium flags stay on (`coordination.rs`) |
 | `RUSETECT_ROOT` | repository found from the working directory or binary, else the embedded copy (`ensure_root`) | folder with `service/models` and pages (`paths.rs`) |
 | `RUSETECT_HISTORY_GLOB` | none: no full account history | IBM HI-Small CSV files for full console history (`full_history_rows`, `lib.rs`) |
-| `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` | `unknown` | build commit reported as `commit` in `/api/health`; build-time value first, then run time (`build_commit`, `lib.rs`) |
+| `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` | `unknown` | build commit reported as `commit` in `/api/health`; build-time value first, then run time (`build_commit`, `lib.rs`). On GitHub `pull_request` CI runs `GITHUB_SHA` is the merge commit, not the PR head |
 | `RUSETECT_BENCH_*` | none | benchmark harness only (`examples/e2e_bench.rs`), never the server |
+| `UPDATE_ROUTE_TABLE` | off | tests only: `1` rewrites the expected route table (`tests/routes.rs`), never the server |

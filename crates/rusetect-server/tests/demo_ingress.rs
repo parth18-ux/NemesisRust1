@@ -53,7 +53,10 @@ async fn demo_mode_refuses_real_ingress_and_keeps_demo_data() {
     std::env::set_var("RUSETECT_WEBHOOK_SECRET", SECRET);
     let batch = json!([{"timestamp": "2022-09-09 10:01", "from_bank": "070", "from_account": "T02E", "to_bank": "011", "to_account": "T02F",
                         "amount_paid": 50, "payment_format": "ACH"}]);
+    let cases = || async { call(&app, "GET", "/api/v2/cases?limit=500", Value::Null, &[]).await.1.as_array().unwrap().len() };
+    let before = cases().await;
     assert!(refused(&call(&app, "POST", "/api/v2/payments/batch", batch.clone(), &[]).await));
+    assert_eq!(cases().await, before, "a refused batch adds no case");
     // nothing reached the live store
     let live = call(&app, "GET", "/api/v2/live", Value::Null, &[]).await.1;
     assert!(!live.to_string().contains("t02-during"), "{live}");

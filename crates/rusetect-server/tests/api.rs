@@ -72,7 +72,7 @@ async fn health_and_pages() {
     let t = T::new();
     let h = t.get("/api/health").await;
     assert_eq!(h["engine_loaded"], true);
-    assert!(!h["commit"].as_str().unwrap().is_empty());
+    assert_eq!(h["commit"], rusetect_server::build_commit(|k| std::env::var(k).ok()));
     for p in ["/", "/console", "/report", "/docs"] {
         assert_eq!(t.req("GET", p, None, &[]).await.0, StatusCode::OK, "{p}");
     }

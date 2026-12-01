@@ -11,7 +11,9 @@ Generate a random secret (32+ bytes) and store it as `RUSETECT_WEBHOOK_SECRET` i
 (Settings → Environment Variables), and give the same value to the sending system. Never commit it. Until it is set
 (16+ characters), the endpoint answers `503`. In demo mode (`RUSETECT_DEMO=1`) it answers `403` with
 `{"detail": {"code": "demo_mode_ingress_refused", ...}}` whatever the secret, because a demo publishes what it holds;
-`POST /api/v2/payments/batch` is refused the same way.
+`POST /api/v2/payments/batch` is refused the same way. Interactive routes (`/api/v2/payment`, `/assess` and the like)
+still store and publicly show whatever a visitor types, so the demo must never receive real data (residual risk T-01,
+which has no technical control).
 
 ```sh
 openssl rand -hex 32
@@ -154,8 +156,8 @@ The Live Console (`/console`) polls `GET /api/v2/live` every 5 s, and not at all
 ingested events only, tagged `live`. The replay of recorded synthetic payments below it is tagged `demo`. A badge shows
 the store: `durable: redis` or `not durable: in-memory`. With analyst keys configured, `/api/v2/live` needs an
 `X-Analyst-Key`. In demo mode (`RUSETECT_DEMO=1`, no `RUSETECT_ANALYST_KEYS`) it is public, so the webhook and `POST
-/api/v2/payments/batch` refuse every event there (`403`, `demo_mode_ingress_refused`); configure analyst keys and unset `RUSETECT_DEMO` before sending real
-payments.
+/api/v2/payments/batch` refuse every event there (`403`, `demo_mode_ingress_refused`). Interactive routes still accept and
+publicly show what a visitor types, so configure analyst keys and unset `RUSETECT_DEMO` before sending any real payment.
 
 Once this server's ledger holds a live decision (in memory: any event; with Redis: verify, hold or block, whose copy
 on the instance would be wiped), `POST /api/v2/demo/reset` answers `409` (the console shows the message), so the
