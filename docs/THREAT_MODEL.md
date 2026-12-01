@@ -1,21 +1,297 @@
 # Threat model
 
-STRIDE review of the components RuseTect actually ships, for a pilot security reviewer. Each row names the threat, the
-control that exists today (with the file that holds it) and what is still open. Written from the code, not from a
-test: there has been **no external penetration test or independent security review**.
+Backlog item S-06 of `docs/PRE_DOMAIN_ROADMAP.md`. This version replaces the earlier per-component STRIDE table: it
+adds the route inventory, the configuration and data-store inventory, a numbered threat register with owners and test
+evidence, and a reconciliation of `docs/SECURITY_REVIEW.md` findings F1 to F11 against the code.
 
-STRIDE: **S**poofing, **T**ampering, **R**epudiation, **I**nformation disclosure, **D**enial of service, **E**levation
-of privilege.
+- **Basis.** Code on branch `ccr-a05856fa-mavodd` at `eea942c` (PR #52 head, since merged to main as `4b73bc3`), read on
+  29 November 2026, with the changes of PR #54 (head `eddd1cb`, in review on 1 December 2026: T-02 demo ingress guard,
+  build commit in `/api/health`, Redis URL check) noted where they apply. Line numbers refer to `eea942c` and must be
+  refreshed after PR #54 merges. No test was run for this document; "test evidence" names a
+  test that exists in the tree and is run by CI (`.github/workflows/ci.yml`), whose checks were green at `eea942c`.
+- **Limits.** This is an internal review by the team that wrote the code. There has been **no external penetration
+  test or independent security review** (S-08). Production could not be probed; statements about the deployed site
+  come from the code and `docs/SECURITY_REVIEW.md` section 14.
+- **STRIDE**: Spoofing, Tampering, Repudiation, Information disclosure, Denial of service, Elevation of privilege.
+- **Severity** is the internal rating for a single-bank shadow pilot (Critical, High, Medium, Low). "As deployed"
+  marks a rating driven by the current public configuration rather than by a code defect.
 
-## Trust boundaries
+## 1. Assets
 
-1. Sending system (bank core, switch, PSP) to the signed webhook `POST /api/v2/events/payment`.
-2. Analysts and channel apps to the API, by `X-Analyst-Key`.
-3. The server to its store (memory, or Redis through a `rediss://` URL).
-4. One bank to the consortium ledger.
-5. The public internet to the Vercel demo, which runs in demo mode.
+| Asset | Where it lives | Why it matters |
+|---|---|---|
+| Payment events and account state | Webhook and scoring inputs; engine state in memory or Redis | Customer financial data in a pilot |
+| Alerts, evidence packs, STR drafts, cases | Review desk (memory), `live:alerts*` and case keys in Redis | Name accounts and suspicions; sharing an STR is tipping off |
+| Hash-chained audit log and decision ledger | `ReviewDesk.log` (memory), `live:ledger` (Redis) | Evidence of who decided what |
+| Signed verdicts and evidence packs | Ed25519 signatures (`Signer`) | Non-repudiation towards the bank |
+| Consortium ledger | In process (`consortium.rs`) | Cross-bank mule flags (simulated members) |
+| Message texts | Redacted before storage (`context_rules::redact`) | Customer messages, phone numbers, UPI ids |
+| Duress PINs, typing profiles, authentication history | `DuressVault`, `profiles`, PRAMAAN state (memory) | Customer authentication material |
+| Secrets | Environment variables (section 3) | Control every other asset |
+| Model artefacts | `service/models/*` embedded in the binary | Integrity of every score |
 
-## Components
+## 2. Deployment variants, trust boundaries and data flows
+
+| Variant | Description | Configuration | Data allowed |
+|---|---|---|---|
+| V1 Public demo | Vercel function `api/rusetect.rs`, same `build_app` as the binary | `RUSETECT_DEMO=1`, no analyst keys, in-memory store, ephemeral signing key, CORS `*`; the webhook and `/api/v2/payments/batch` answer `403` `demo_mode_ingress_refused` (PR #54) | Synthetic only. Remaining risk (T-02): Redis is not refused in demo mode, so a Redis database or key prefix shared with a real deployment would be public |
+| V2 Shadow pilot | One `rusetect-server` binary inside the bank's network (`docs/PILOT.md`) | Analyst keys and all production secrets set; memory or bank Redis | Bank data under a written agreement |
+| V3 Scaled mode | API plus one `rusetect-worker` per partition on Redis (`deploy/`, `docs/live.md` section 6) | As V2, plus `REDIS_URL`, `PARTITION` | As V2 |
+
+Trust boundaries:
+
+| # | Boundary | Crossing | Control at the boundary |
+|---|---|---|---|
+| B1 | Sending system (core banking, switch, PSP) to the webhook | `POST /api/v2/events/payment` | HMAC-SHA256 over `{timestamp}.{raw body}`, 5 minute window, idempotent `event_id` |
+| B2 | Analysts, channel apps and browsers to the API | every other `/api` route | `X-Analyst-Key` and role (`security::gate`), nonce on review actions, rate limit |
+| B3 | Browser to the pages | `/`, `/app`, `/console`, `/investigate`, `/report`, `/docs`, `/assets/*` | CSP per page, embedded asset list, security headers |
+| B4 | Server to its store | Redis over `rediss://` (V2, V3) | URL with credentials in the environment; key prefix |
+| B5 | Server to workers | Redis streams (V3) | Same Redis credentials; no per-worker identity |
+| B6 | One bank to the consortium ledger | `/v2/consortium/*` | HMAC tokens of identifiers; Ed25519 per member (all members simulated in one process) |
+| B7 | Public internet to the demo | V1 | None by design: every route is open |
+| B8 | Build to runtime | Cargo dependencies, Swagger UI from jsDelivr | `Cargo.lock`, cargo audit in CI, SRI on Swagger UI |
+
+Main data flow: sender (B1) → signature and idempotency check → engine scoring under the state lock → alert and
+ledger entry (memory or Redis, B4) → analysts read and act (B2) → audit log entry → optional consortium publish (B6).
+The server makes no outbound HTTP call (`docs/SECURITY_REVIEW.md` section 14, SSRF check).
+
+## 3. Configuration and secrets (names only)
+
+Values are never recorded here. Read sites are in `crates/rusetect-server/src` unless stated.
+
+| Name | Kind | Read at | Effect, and behaviour when missing |
+|---|---|---|---|
+| `RUSETECT_ANALYST_KEYS` | Secret | `crates/rusetect/src/security.rs:63`; checked by `check_config` (`lib.rs:540`) | Keys and roles. Missing: refuses to start unless `RUSETECT_DEMO=1` |
+| `RUSETECT_DEMO` | Flag | `lib.rs:530` (via `missing_production_secrets`) | Only the exact value `1` opens demo mode, and only without analyst keys |
+| `RUSETECT_SIGNING_KEY` | Secret | `crates/rusetect/src/security.rs:237` | Ed25519 seed. Required with analyst keys; demo: ephemeral key per process. A malformed value panics at start-up |
+| `RUSETECT_CONSORTIUM_SECRET` | Secret | `crates/rusetect/src/consortium.rs:44` | HMAC for identifiers. Required with analyst keys; demo: built-in demo secret |
+| `RUSETECT_HASH_SALT` | Secret | `crates/rusetect/src/context_rules.rs:37` | Salt for hashed identifiers. Required with analyst keys; demo: published demo salt |
+| `RUSETECT_WEBHOOK_SECRET` | Secret | `live.rs:1059` | Webhook HMAC key, 16+ characters. Missing or short: webhook answers `503` |
+| `RUSETECT_WEBHOOK_SECRET_PREVIOUS` | Secret | `live.rs:1064` | Accepted next to the current secret during rotation; ignored if short |
+| `REDIS_URL`, `KV_URL` | Secret (holds credentials) | `live.rs:452`; `bin/worker.rs:6`, `bin/replay.rs:34` | Durable store. Missing: in memory. Rejected URL: in memory with `store.note` at `eea942c`; PR #54 makes `check_config` refuse to start on a URL that does not parse or has an unsupported scheme (`bad_redis_url_refuses_start`, `tests/api.rs`). Worker and replay default to a local `redis://` URL |
+| `UPSTASH_REDIS_REST_URL`, `KV_REST_API_URL` | Config | `live.rs:460` | Only produce a `store.note` telling the operator to connect the Redis URL |
+| `RUSETECT_REDIS_PREFIX` | Config | `live.rs:454` | Key namespace, default prefix in code |
+| `RUSETECT_ALERT_INDEX` | Config | `live.rs:455` | `1` enables the indexed paged alert list (PR #52); cutover in `docs/RUNBOOK.md` section 5 |
+| `CORS_ORIGINS` | Config | `lib.rs:412` | Allowed origins. Missing: `*` |
+| `RUSETECT_RATE_LIMIT` | Config | `lib.rs:569` | Requests per 10 s per client, default in code |
+| `RUSETECT_TRUST_PROXY`, `VERCEL` | Config | `lib.rs:578` | Take the client from the right-most `X-Forwarded-For` entry |
+| `RUSETECT_MAX_ACCOUNTS` | Config | `lib.rs:722` | Account state cap; new accounts refused with `503` past it |
+| `RUSETECT_MAX_EVENTS` | Config | `live.rs:63` | In-memory idempotency store size; new events refused past it |
+| `RUSETECT_LIVE_POOL` | Config | `live.rs:236` | Redis connection pool size |
+| `RUSETECT_DRIFT_WINDOW` | Config | `crates/rusetect/src/drift.rs` | Drift window size |
+| `RUSETECT_COORDINATION` | Config | `crates/rusetect/src/coordination.rs` | Coordination feature switch |
+| `RUSETECT_HISTORY_GLOB` | Config | `lib.rs:1578` | Optional account history files loaded at demo reset |
+| `RUSETECT_ROOT` | Config | `crates/rusetect/src/paths.rs`; set by `ensure_root` (`lib.rs:564`) | Repository or unpacked asset root |
+| `HOST`, `PORT` | Config | `main.rs:12-13` | Bind address (self-host) |
+| `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` | Build metadata | `lib.rs` `build_commit` (PR #54) | Commit shown in `/api/health`, at build time then run time; missing: `unknown` |
+| `PARTITION` | Config | `bin/worker.rs:7` | Worker partition |
+
+Test-only and benchmark-only names (`UPDATE_ROUTE_TABLE`, `RUSETECT_BENCH_*`) are not read by the server.
+
+## 4. Data stores
+
+| Store | Contents | Bound | Durability and protection |
+|---|---|---|---|
+| Process memory (`AppState`, `lib.rs`) | Engine account state, review desk alerts and audit log, consortium ledger and member keys, nonce cache, rate limiter, duress vault, typing profiles, PRAMAAN history, message log, drift window, demo stream | Accounts `RUSETECT_MAX_ACCOUNTS`; desk alerts 10,000 (`review.rs:29`); consortium ledger 10,000 (`consortium.rs:17`); duress users 100,000 (`intervention.rs:122`); profiles 100,000 (`lib.rs:582`); nonce and rate maps pruned past 50,000 entries. **Audit log: no bound** (`review.rs:124`) | Lost on restart or cold start; one copy per instance |
+| Redis (V2, V3) | `live:ev:{id}` idempotency (7 day TTL, `live.rs:65`), claims (60 s, `live.rs:66`), `live:ledger`, `live:alerts`, `live:alerts_rev`, `live:alerts_n`, `live:alerts_history`, `live:cases`, investigations, scale-mode account state, pair windows and streams | Ledger `LEDGER_MAX` (`live.rs:68`); `live:alerts` has no expiry | `rediss://` on Upstash; at-rest encryption, backup and region are provider settings, unreviewed. `deploy/docker-compose.yml` runs Redis without password or TLS |
+| Embedded assets | Models, pages, fixtures (`ASSETS`, `lib.rs:500`) | Fixed at build | Unpacked to a temporary folder when no repository root exists (`ensure_root`) |
+| Logs (stderr) | `auth_failure_line` (key fingerprint only), `live store:` start-up line, `drift_status` | Platform retention | Not shipped to a SIEM |
+| Browser `sessionStorage` | Analyst key typed into the website (`assets/js/api.js`) | Tab lifetime | Readable by script on the origin; protected by CSP |
+
+## 5. HTTP routes
+
+Every route of `build_app` (`crates/rusetect-server/src/lib.rs:411-491`): 52 under `/api` (one of them, `/api/v2/investigations`,
+has GET and POST) and 9 pages or files. Common to every `/api` route: the body is capped at 2 MiB (`MAX_BODY_BYTES`,
+`lib.rs:586`, `413` before the handler), each string field at 5,000 characters (`validate.rs:186`), each error body at
+16 KiB (`lib.rs:249`), and requests at `RUSETECT_RATE_LIMIT` per 10 s per client (`lib.rs:632`). Security headers
+apply to every response (`lib.rs:611`).
+
+"Auth" is the rule outside demo mode (`security::gate`, `security.rs:117`), as generated into
+`docs/SECURITY_REVIEW.md` section 1: **public** (no key), **any** (any known key), **channel+** (channel, analyst,
+supervisor), **analyst+** (analyst, supervisor), **supervisor**. In demo mode (V1) every `/api` route is open without
+a key, except where the demo column says otherwise. "Lock" means the handler holds the single state lock for its
+whole run (`with_state`); "heavy" means it runs under the `HEAVY_READS` concurrency bound (`lib.rs:386`).
+
+| Method | Path | Auth | Demo mode | Input limits | State touched | HTTP test |
+|---|---|---|---|---|---|---|
+| GET | `/api` | public | open | none | reads health (lock) | none (alias of `/api/health`) |
+| GET | `/api/health` | public | open; shows demo auth, ephemeral key, store kind | none | reads (lock) | `health_and_pages`, `memory_fallback_reports_not_durable`, `redis_outage_fails_closed_and_recovers` |
+| POST | `/api/v2/payment` | channel+ | open | typed payment fields; new accounts capped | engine state (lock) | `single_payment`, `payment_format_and_currency_are_validated`, `future_timestamps_are_refused` |
+| POST | `/api/v2/events/payment` | public; HMAC is the credential | `403` `demo_mode_ingress_refused` before any other check (PR #54; at `eea942c`: open, but `503` until a webhook secret is set) | signature, timestamp within 300 s (`live.rs:56`), `event_id` 1 to 128 characters, `auth` object checked | engine, desk, ledger, feed, idempotency (memory or Redis) | `valid_signature_is_accepted_and_a_replay_returns_the_stored_result`, `bad_signature_and_stale_timestamp_are_refused`, `previous_secret_is_accepted_during_rotation`, `a_claimed_event_is_a_409_with_retry_after`, `concurrent_duplicates_commit_once` (`tests/live.rs`); demo refusal `demo_mode_refuses_real_ingress_and_keeps_demo_data` (`tests/demo_ingress.rs`, PR #54) |
+| GET | `/api/v2/live` | any, also in handler | open | newest 50 | reads feed (brief lock, Redis outside lock) | `valid_signature_is_accepted_and_a_replay_returns_the_stored_result` |
+| GET | `/api/v2/drift` | any | open | none | reads drift (lock) | `drift_sees_demo_inputs_in_distribution_and_alerts_on_a_shifted_stream` |
+| POST | `/api/v2/assess` | channel+ | open | message 5,000 characters, consent flag | engine, desk, context layer (lock) | `assess_endpoint_veto_and_consent`, `oversized_strings_are_refused_before_they_reach_state`, `configured_keys_gate_reads_and_case_work_by_role` |
+| GET | `/api/v2/alerts` | any, also in handler | open | `limit` 1 to 200, `offset` ≥ 0, `q` 200 characters, sort and order enums; **unpaged form returns every alert** | reads alerts (heavy; Redis index when `RUSETECT_ALERT_INDEX=1`) | `alert_queue_searches_sorts_and_pages_on_the_server`, `indexed_alert_list_*` (`tests/live.rs`), `configured_keys_gate_reads_and_case_work_by_role` |
+| GET | `/api/v2/alerts/summary` | any | open | none | reads desk (lock) | `lure_escalates_following_payment` |
+| POST | `/api/v2/alerts/{alert_id}/review` | analyst+; role must allow the action | open; published keys let one visitor be both analysts | `X-Nonce` 8 to 128, note 500 characters | desk, audit log, consortium (Redis when configured) | `alert_review_audit_evidence`, `block_and_release_are_final` (demo keys only) |
+| GET | `/api/v2/alerts/{alert_id}/evidence` | any, also in handler | open | none | reads alert; signs pack | `alert_review_audit_evidence` |
+| GET | `/api/v2/alerts/{alert_id}/str` | any, also in handler | open | none | reads alert and newest 2,000 alerts | `digital_arrest_end_to_end` |
+| POST | `/api/v2/alerts/{alert_id}/customer` | channel+ | open | `answer` enum | alert status (lock); refused after an analyst acted | `customer_answer_cannot_overwrite_an_analyst_hold` |
+| POST | `/api/v2/alerts/{alert_id}/reverify` | channel+ | open | `method` string | alert status (lock) | `reverify_and_duress_cannot_undo_analyst_decisions` |
+| POST | `/api/v2/alerts/{alert_id}/triage` | analyst+ | open | `X-Nonce`; assignee 128 characters | alert workflow, audit log | `triage_and_investigations_enforce_roles_four_eyes_and_the_ledger`, `configured_keys_gate_reads_and_case_work_by_role` |
+| GET | `/api/v2/investigations` | any, also in handler | open | `limit` 1 to 500 | reads cases | `triage_and_investigations_enforce_roles_four_eyes_and_the_ledger`, `configured_keys_gate_reads_and_case_work_by_role` |
+| POST | `/api/v2/investigations` | analyst+ | open | `X-Nonce`; title 200 characters | cases, audit log | same two tests |
+| GET | `/api/v2/investigations/{case_id}` | any, also in handler | open | none | reads case, scans audit log | `triage_and_investigations_enforce_roles_four_eyes_and_the_ledger` |
+| POST | `/api/v2/investigations/{case_id}/actions` | analyst+; `reopen` supervisor; four-eyes close | open | `X-Nonce`; text limit `TEXT_MAX` | cases, audit log | `configured_keys_gate_reads_and_case_work_by_role` |
+| GET | `/api/v2/investigations/{case_id}/narrative` | any, also in handler | open | none | reads case | `the_narrative_draft_is_typed_sourced_deterministic_and_decides_nothing`, `configured_keys_gate_reads_and_case_work_by_role` |
+| GET | `/api/v2/dashboard` | any, also in handler | open | none | reads every alert (heavy) | `a_mule_network_is_searchable_explained_and_drawn_from_stored_payments`, `configured_keys_gate_reads_and_case_work_by_role` |
+| GET | `/api/v2/transactions` | any, also in handler | open | 200 a page, bounded offset | reads every alert (heavy) | `normal_suspicious_duplicate_and_malformed_inputs`, `configured_keys_gate_reads_and_case_work_by_role` |
+| GET | `/api/v2/transactions/{txn_id}` | any, also in handler | open | id length checked | reads alerts (heavy), scans audit log | `normal_suspicious_duplicate_and_malformed_inputs` |
+| GET | `/api/v2/graph` | any, also in handler | open | depth 1 to 3, 300 accounts | reads every alert (heavy) | `split_payments_and_rapid_dispersal_show_as_stored`, `configured_keys_gate_reads_and_case_work_by_role` |
+| GET | `/api/v2/campaigns` | any | open | none | reads newest 2,000 alerts (lock) | **none** (unit test `campaigns_use_only_the_newest_alerts` covers the library) |
+| POST | `/api/v2/identity/check` | channel+ | open | typed session signals | none | `duress_and_identity_endpoints` |
+| POST | `/api/v2/authenticate` | channel+ | open | `check_auth_request`; `request_id` 64 characters | PRAMAAN history (lock) | `authenticate_owner_and_sim_swap`, `consortium_flag_raises_payee_risk_in_authentication` |
+| POST | `/api/v2/challenge/verify` | channel+ | open | `decision_id` | pending challenge (lock); trusts caller's `passed` | `authenticate_owner_and_sim_swap` |
+| POST | `/api/v2/duress/register` | channel+ | open | PINs, contact list; PBKDF2 outside the lock | duress vault; first registration per account wins | `duress_and_identity_endpoints`, `bad_list_items_cannot_blow_up_the_error_answer` |
+| POST | `/api/v2/payments/confirm` | channel+ | open | PIN; PBKDF2 outside the lock; lock-out after 5 wrong PINs | duress vault, alert status | `duress_and_identity_endpoints`, `reverify_and_duress_cannot_undo_analyst_decisions` |
+| POST | `/api/v2/behaviour/enrol` | channel+ | open | finite numbers; 100,000 profiles | typing profiles (lock) | `typing_check_endpoint_uses_the_verifier`, `infinite_and_unicode_inputs_are_refused_cleanly` |
+| POST | `/api/v2/behaviour/check` | channel+ | open | finite numbers | reads profile (lock) | `typing_check_endpoint_uses_the_verifier` |
+| GET | `/api/v2/consortium` | any | open | returns the whole ledger (10,000 entries at most) and verifies it | reads ledger (lock) | `gets_are_rate_limited_too`, `alert_review_audit_evidence` |
+| POST | `/api/v2/consortium/check` | channel+ | open | identifier | reads ledger (lock) | **none** |
+| POST | `/api/v2/consortium/publish` | analyst+, also in handler | open; visitor may sign as any member bank | identifier, reason; ledger cap | ledger (lock) | `cross_bank_flag_reaches_the_score`, `consortium_flag_raises_payee_risk_in_authentication` (demo mode only) |
+| GET | `/api/v2/keys/public` | public | open | none | reads signer | `alert_review_audit_evidence`, `digital_arrest_end_to_end` |
+| POST | `/api/v2/verify` | public | open | `signed_fields` object, signature | none | browser smoke `tests/e2e/smoke.js` only |
+| GET | `/api/v2/demo/analysts` | public | **returns the demo keys**; `[]` outside demo | none | none | **none** |
+| GET | `/api/v2/whoami` | any, also in handler (known key even in demo) | needs a published demo key | none | none | `configured_keys_gate_reads_and_case_work_by_role`, `alert_queue_searches_sorts_and_pages_on_the_server` |
+| GET | `/api/v2/fixtures/mule` | any | open | none | reads a fixture file | **none** (unit test `read_json_failure_does_not_show_the_server_path`) |
+| GET | `/api/v2/audit` | any, also in handler | open | **returns the whole audit log, unbounded** | reads log, verifies chain (lock) | `alert_review_audit_evidence`, `memory_mode_refuses_new_events_when_its_idempotency_store_is_full` |
+| POST | `/api/v2/message` | channel+ | open | text 1 to 5,000 characters; regex step limit | message log, watchlist (lock) | `a_message_past_the_regex_backtracking_limit_is_answered`, `message_history_is_redacted_filtered_and_bounded` |
+| GET | `/api/v2/messages` | any, also in handler | open | `limit` up to the log size, band enum | reads redacted log (lock) | `message_history_is_redacted_filtered_and_bounded` |
+| POST | `/api/v2/sanctions/screen` | channel+ | open | typed fields | none (lock) | `sanctions_screen_finds_variants_and_validates` |
+| POST | `/api/v2/payee/check` | channel+ | open | typed fields | none (lock) | `payee_check_verdicts_and_validation` |
+| GET | `/api/v2/message-model` | any | open | none | reads model metadata | **none** |
+| POST | `/api/v2/payments/batch` | channel+ | `403` `demo_mode_ingress_refused` (PR #54; open at `eea942c`) | 20,000 items, checked before parsing (`lib.rs:1481`); account cap | engine state; **holds the lock for the whole batch** (F9) | `bad_list_items_cannot_blow_up_the_error_answer`, `oversized_body_is_refused_before_the_handler`; demo refusal `demo_mode_refuses_real_ingress_and_keeps_demo_data` (PR #54) |
+| GET | `/api/v2/cases` | any, also in handler | open | `limit` 1 to 500 | reads engine cases (lock) | **none** |
+| POST | `/api/v2/onboard` | channel+ | open | typed application fields | none (lock) | `onboarding_gate` |
+| GET | `/api/v2/model-card` | public | open | none | reads model metadata | **none** |
+| GET | `/api/v2/stats` | any | open | none | reads engine (lock) | `oversized_strings_are_refused_before_they_reach_state` |
+| POST | `/api/v2/demo/reset` | supervisor | open; refused `409` once a live decision exists | `warm` boolean | wipes demo state (lock) | `demo_replay`, `demo_reset_is_refused_once_live_events_exist` |
+| POST | `/api/v2/demo/next` | supervisor | open | `n` 1 to 20,000; **holds the lock** (F9) | engine, desk, drift (lock) | `demo_replay`, `demo_stream_rows_are_labelled_demonstration_data` |
+| GET | `/`, `/console`, `/investigate`, `/report` | open | open | none | reads page file | `app_shell_and_assets` (`tests/assets.rs`), `health_and_pages`, smoke "legacy pages: CSP set, ..." |
+| GET | `/app` | open | open | none | reads page file | `app_shell_and_assets` |
+| GET | `/assets/{*path}` | open | open | embedded names only; `..` and encoded `..` are `404` | reads embedded file | `app_shell_and_assets` |
+| GET | `/favicon.svg`, `/openapi.json`, `/docs` | open | open | none | none | `pages_use_the_name_and_api_identity`, `health_and_pages`, `app_shell_and_assets` |
+
+Tests named without a file are in `crates/rusetect-server/tests/api.rs`, `tests/intel.rs` or `tests/live.rs`;
+`configured_keys_gate_reads_and_case_work_by_role` is in `tests/intel_auth.rs`. Most HTTP tests run in demo mode; the
+gate itself is checked for every route and role by `route_role_table_is_current` (`tests/routes.rs`).
+
+## 6. Threat register
+
+| ID | Asset | Threat (STRIDE) | Mitigation in code (file:line) | Test evidence | Severity | Residual risk | Owner |
+|---|---|---|---|---|---|---|---|
+| T-01 | Every `/api` asset on V1 | E, I, T: public demo exposes every route and publishes the supervisor key (F8) | None in code by design; demo mode needs an explicit `RUSETECT_DEMO=1` (`lib.rs:528`) | `production_mode_requires_secrets` (`tests/api.rs`) covers the explicit flag only | High (as deployed) | Anyone can read, act, publish and reset on the demo; acceptable only while it holds synthetic data | Parth (P1 to P3) |
+| T-02 | Bank data | I: real payments reach demo mode (webhook secret or Redis attached to a demo deployment) | At `eea942c` none: the webhook does not check `demo_mode` (`live.rs:1058`). PR #54: `refuse_in_demo` (`lib.rs`) answers `403` `demo_mode_ingress_refused` on the webhook and `/api/v2/payments/batch` while `RUSETECT_DEMO=1`; documented in `SECURITY_REVIEW.md` section 12 | `demo_mode_refuses_real_ingress_and_keeps_demo_data` (`tests/demo_ingress.rs`, PR #54) | High | Status: mitigated in #54 (webhook + batch refused in demo); residual: shared Redis, T-01 demo pages. Remaining risk (T-02): Redis is not refused in demo mode (a demo that survives cold starts needs it, `SECURITY_REVIEW.md` P3), so a Redis database or key prefix shared with a real deployment would show its accounts and amounts to anyone | Claude (code guard); Parth |
+| T-03 | Configured deployment | S: server runs with demo keys or demo secrets by mistake | Fail closed: `missing_production_secrets` and `check_config` (`lib.rs:528-547`), `parse_keys` (`security.rs:40`) | `production_mode_requires_secrets` (`tests/api.rs`), `production_gate_and_key_validation` (`security.rs`) | High | Malformed `RUSETECT_SIGNING_KEY` panics at start-up rather than giving the check's message (still fails closed) | Claude |
+| T-04 | API access | S, E: static analyst keys never expire, cannot be revoked without a redeploy, no SSO or MFA (S-01, S-02) | Keys of 16+ characters, constant-time lookup (`security.rs:79`), refused keys logged by fingerprint (`auth_failure_line`, `lib.rs:590`) | `key_lookup_is_exact` (`security.rs`), `auth_failure_line_never_holds_the_key` (`lib.rs`) | High (for a pilot) | A leaked key works until the environment is changed | Claude; Parth |
+| T-05 | Role boundaries | E: a role acts beyond its reach | `gate` (`security.rs:117`), `REVIEW_ROUTES` (`security.rs:97`), `allowed` (`security.rs:138`), `require_reader` (`lib.rs:988`), handler role checks (`lib.rs:1020`, `lib.rs:1284`) | `route_role_table_is_current` (gate only), `configured_keys_gate_reads_and_case_work_by_role` (HTTP, configured keys), `nonce_rate_limit_roles` (`security.rs`) | High | Review, consortium publish (bank pinned outside demo, `lib.rs:1288`), demo reset/next and `/v2/demo/analysts` have no HTTP test with configured keys (gap G-14) | Claude |
+| T-06 | Review decisions | E, R: one person approves a block alone | Two different analyst names required (`review.rs:204`); case close needs maker and checker | `alert_review_audit_evidence`, `configured_keys_gate_reads_and_case_work_by_role` | Medium | One person with two keys under different names passes (G-24); in demo the keys are published | Parth (key issuance); Claude (S-01) |
+| T-07 | Review actions | R, T: captured review request replayed | `X-Nonce` 8 to 128, 10 minute memory (`security.rs:145-180`, `lib.rs:1023`) | `nonce_rate_limit_roles` (`security.rs`), `alert_review_audit_evidence` | Medium | Nonce cache per instance: a replay on another instance within 10 minutes is possible (G-09) | Claude |
+| T-08 | Webhook | S, T: forged or altered event | HMAC-SHA256 checked in constant time (`live.rs:178-195`), secret 16+ characters (`live.rs:1060`) | `bad_signature_and_stale_timestamp_are_refused`, `valid_signature_is_accepted_and_a_replay_returns_the_stored_result` | High | Symmetric secret, no mTLS or sender allowlist | Claude |
+| T-09 | Webhook | R, T: replayed or duplicated event | 300 s window (`live.rs:56`), idempotent `event_id` (memory; Redis 7 days, `live.rs:65`), claim with token (`live.rs:66`) | `concurrent_duplicates_commit_once`, `redis_store_commits_durably_and_dedupes_across_instances`, `a_lost_commit_reply_gives_one_decision`, `extreme_timestamps_are_refused_without_overflow` | High | Without Redis, idempotency lasts one instance's life; memory mode refuses new events when full | GPT (P-02) |
+| T-10 | Audit log | T, R: insider with store write access rewrites the chain | SHA-256 chain, `verify_chain` (`review.rs:274`); Ed25519 on verdicts and packs (`security.rs:222`) | `tampering_breaks_the_chain` (`review.rs`), `signer_round_trip_and_tamper` (`security.rs`) | Medium | Chain unsigned and not anchored; recomputing every hash passes; Redis `allow` entries not chained | Claude (S-05) |
+| T-11 | Signed evidence | R: old signatures unverifiable | Seeded key from `RUSETECT_SIGNING_KEY` | `production_mode_requires_secrets` | Medium | Demo key is ephemeral per process; no key IDs with overlap for rotation (S-02) | Claude |
+| T-12 | Service availability | D: regex backtracking hang holding the state lock (F6) | `map_while` stops at the first error (`pyre.rs:108-120`), limit 1M steps (`pyre.rs:95`), redaction withholds unsearched text | `a_search_over_the_backtracking_limit_ends_instead_of_looping` (`pyre.rs`), `redaction_ends_and_withholds_text_it_cannot_search` (`context_rules.rs`), `a_message_past_the_regex_backtracking_limit_is_answered` (`tests/api.rs`) | High | Fixed; a pathological message still costs a bounded amount of CPU | Claude |
+| T-13 | Service availability | D: error answer amplification (F7) | Batch length checked first (`lib.rs:1481`); bounded errors (`validate.rs:15-19`, `validate.rs:145`), `error_body` cap (`lib.rs:249-310`) | `bad_list_items_cannot_blow_up_the_error_answer`, `error_answers_that_echo_input_stay_under_the_byte_cap`, `errors_built_outside_the_body_reader_are_bounded_too` (`tests/api.rs`), `errors_are_bounded_while_they_are_collected` (`validate.rs`), `error_body_is_exact_at_the_cap_and_cut_one_byte_over` (`lib.rs`) | High | Fixed | Claude |
+| T-14 | Service availability | D: concurrent full-store reads exhaust memory (F5) | `HEAVY_READS` semaphore, permit held through cancellation (`lib.rs:386-407`); paged list index (`RUSETECT_ALERT_INDEX`, PR #52) | `reads_that_copy_every_alert_run_at_most_heavy_reads_at_once`, `cancelled_read_holds_its_permit_until_blocking_work_finishes` (`lib.rs`), `indexed_alert_list_redis_bytes_do_not_grow_with_the_store` (`tests/live.rs`); `results/perf_f1.json` | Medium | Each heavy read still costs time in proportion to the store; unpaged list returns everything | Claude (P-01) |
+| T-15 | Service availability | D: costly requests hold the single state lock (F9) | None in code; per-client request limit (`lib.rs:632`) | `results/security_repro.json` (`batch_8000_valid_payments_state_lock`) | Medium | A few batch or `demo/next` calls stall every other request on an instance | Parth (P4); Claude (S-04) |
+| T-16 | Service availability | D: audit log grows without bound; `/v2/audit` copies it and re-verifies the chain under the lock | **None** (`review.rs:124`, `lib.rs:1331`) | **None** | Medium | Read cost and memory grow with every review and system event (G-12) | Claude (P-01) |
+| T-17 | Service availability | D: distributed flood; per-instance rate limit | `RateLimiter` (`security.rs:183`), client from trusted proxy only (`lib.rs:623`) | `gets_are_rate_limited_too` (`tests/api.rs`), `client_key_takes_the_rightmost_forwarded_address_only_behind_a_trusted_proxy` (`lib.rs`) | Medium | Counts requests, not cost; each instance counts separately; no WAF | Parth (P4); Claude |
+| T-18 | Service availability | D: PBKDF2 per request on PIN routes (F10) | PBKDF2 outside the lock (`lib.rs:1195`, `lib.rs:1207`); 5 wrong PINs lock (`intervention.rs:127`) | `duress_pin_looks_successful_but_holds` (`intervention.rs`) | Low | CPU per call, bounded by the request limit | Parth (P4) |
+| T-19 | Customer authentication material | S, T: a channel key registers a duress PIN for someone else's account first, poisons a typing profile, or reports a challenge as passed | First registration wins and is never overwritten (`intervention.rs:180`); profile cap (`lib.rs:1243`) | `duress_registration_cannot_be_overwritten_and_locks_out`, `typing_check_endpoint_uses_the_verifier` | Medium | The channel is trusted for account identity and challenge outcome; a compromised channel app defeats PRAMAAN and duress (G-16) | Claude (S-01, S-03) |
+| T-20 | Alerts and decisions | T: customer path overwrites an analyst decision | `customer_may_act` (`lib.rs:1076`); duress never undoes a final decision | `customer_answer_cannot_overwrite_an_analyst_hold`, `reverify_and_duress_cannot_undo_analyst_decisions`, `block_and_release_are_final` | Medium | None known | Claude |
+| T-21 | Alerts with Redis | T: two instances act on one alert at once | Revision fields on writes (PR #52); `a_bad_alert_index_does_not_commit_a_review_action` | `concurrent_reads_events_and_case_work_stay_consistent` (`tests/intel.rs`) | Medium | Last write wins on concurrent review across instances (`docs/live.md`, Limits); not re-verified here | GPT (P-02) |
+| T-22 | Durability | T, D: a rejected Redis URL silently falls back to memory | `store.note` and `ready` in `/api/health` (`live.rs:455-459`, `lib.rs:703`); PR #54: `check_config` refuses to start on a URL that does not parse or has an unsupported scheme | `memory_fallback_reports_not_durable` (`tests/live.rs`); `bad_redis_url_refuses_start` (`tests/api.rs`, PR #54) | Medium | Decisions lost on restart until an operator reads the health note (G-06); after PR #54 only for a URL that parses but cannot connect | GPT (P-02) |
+| T-23 | Store | I, T: Redis read or altered | `rediss://` on Upstash; key prefix | none | Medium | `deploy/docker-compose.yml` has no password or TLS; workers default to local `redis://` (G-08); provider settings unreviewed | Claude; Parth |
+| T-24 | Tenant data | I: two banks served by one deployment read each other's data | Single tenant by design (`SECURITY_REVIEW.md` section 8; one binary per bank, `docs/PILOT.md`) | **None** | High (if multi-bank) | No tenant id anywhere; safe only while each bank has its own deployment (S-03) | Claude; Parth (deployment decision) |
+| T-25 | Consortium identifiers | I: a member tests guesses of low-entropy identifiers | HMAC with `RUSETECT_CONSORTIUM_SECRET` (`consortium.rs:44`) | `publish_refuses_bad_input_and_tokens_are_per_registry` (`consortium.rs`) | Medium | Every member holds the secret; members are simulated in one process | GPT (R-04) |
+| T-26 | Consortium ledger | S, T: forged or edited entry | Ed25519 per member, hash chain (`consortium.rs`) | `ledger_is_signed_chained_and_hashed`, `verify_catches_forgers_who_recompute_hashes`, `ledger_is_capped` | Medium | Member keys created at start-up; not a multi-party network | GPT (R-04) |
+| T-27 | Analyst key in the browser | I, E: XSS reads the key from `sessionStorage` (F2, F3) | `APP_CSP`, `LEGACY_CSP`, `DOCS_CSP` (`lib.rs:659-674`), no inline script, Swagger UI pinned with SRI (`openapi.rs:167-176`), escaping in `util.js` | `app_shell_and_assets` (`tests/assets.rs`), smoke "legacy pages: CSP set, ..." (`tests/e2e/smoke.js`) | Medium | `style-src-attr 'unsafe-inline'`; Google Fonts without integrity; `innerHTML` sites reviewed by reading | Claude |
+| T-28 | Server files | I: path traversal through `/assets` | Embedded name list only (`lib.rs:685-693`) | `app_shell_and_assets` (`..`, encoded `..`, unknown names) | Low | None known | Claude |
+| T-29 | Server internals | I: error reveals the install path (F1) or Redis host | `read_json` returns the file name only (`lib.rs:1315`) | `read_json_failure_does_not_show_the_server_path` (`lib.rs`) | Low | Redis connection errors in a `503` can name the host | Claude |
+| T-30 | API from other sites | I: cross-origin reads (F11) | Keys are headers, not cookies; CORS from `CORS_ORIGINS` (`lib.rs:412-419`) | none | Low | `*` by default | Parth (P5) |
+| T-31 | Customer messages | I: identifiers stored or logged | `redact` before storage (`context_rules.rs:77`); consent gate | `redaction_removes_identifiers_and_keeps_hashes`, `no_consent_means_text_is_ignored_and_not_stored` (`context_rules.rs`), `message_history_is_redacted_filtered_and_bounded` | Medium | No retention schedule beyond the message log bound | Claude (S-05) |
+| T-32 | Build and dependencies | T: vulnerable or malicious dependency | `Cargo.lock`; `cargo audit` in CI; pinned actions | CI step `cargo audit` | Medium | No SBOM, cargo-deny, provenance or repository-wide secret scan; two unmaintained crates accepted without expiry (S-07) | Claude |
+| T-33 | Whole system | All: defects not found by the authors | Internal review only | none | High | No independent penetration test (S-08) | Parth |
+
+### 6.1 Critical and high threats without a mitigation or without a test
+
+No threat is rated Critical. High threats where the mitigation or the test is missing:
+
+| ID | Missing | Next step |
+|---|---|---|
+| T-01 | No code mitigation (configuration only) | Parth actions P1 to P3 of `SECURITY_REVIEW.md` |
+| T-02 | Code guard and test are in PR #54 (in review); the shared-Redis residual has no code control | Merge PR #54; give every demo its own Redis database or key prefix (`docs/RUNBOOK.md`, PR #54) (S-05) |
+| T-04 | No expiry, revocation or SSO; tests cover lookup only | S-01, S-02 |
+| T-05 | HTTP tests with configured keys missing for review, consortium publish, demo reset/next and `/v2/demo/analysts` | Extend `tests/intel_auth.rs` (G-14) |
+| T-24 | No tenant control or test | Record the single-tenant deployment decision under S-03, or build tenant ids with negative tests |
+| T-33 | No independent test | S-08 |
+
+## 7. Unreviewed or untested endpoints
+
+Every route of `build_app` is in section 5 and in the generated role table of `docs/SECURITY_REVIEW.md` section 1, so no
+route is unreviewed at the gate level. These routes have **no HTTP test** at all:
+
+| Route | Note |
+|---|---|
+| `GET /api` | Alias of health; public |
+| `GET /api/v2/campaigns` | Library logic unit-tested; handler and lock cost not |
+| `POST /api/v2/consortium/check` | No test of any kind on the route |
+| `GET /api/v2/fixtures/mule` | Only the `read_json` failure path is unit-tested |
+| `GET /api/v2/message-model` | Read-only metadata |
+| `GET /api/v2/model-card` | Public read-only metadata |
+| `GET /api/v2/cases` | Reader check (`require_reader`) untested over HTTP |
+| `GET /api/v2/demo/analysts` | Returns demo keys; the `[]` answer outside demo mode is untested |
+
+`POST /api/v2/verify` is covered only by the browser smoke test. Handler checks tested only in demo mode or only at the
+gate level are listed under T-05.
+
+## 8. Reconciliation of `docs/SECURITY_REVIEW.md` F1 to F11
+
+| # | Severity in review | Review status | Code at `eea942c` | Tests present | Reconciled status |
+|---|---|---|---|---|---|
+| F1 | Low | Fixed | `read_json` logs the path, returns the file name (`lib.rs:1315-1323`) | `read_json_failure_does_not_show_the_server_path` | Fixed and tested |
+| F2 | Medium | Fixed | `LEGACY_CSP` on the four older pages (`lib.rs:646-670`), code under `assets/legacy/` | `app_shell_and_assets`, smoke "legacy pages: CSP set, ..." | Fixed and tested |
+| F3 | Medium | Fixed | Swagger UI pinned with `sha384` SRI (`openapi.rs:167-176`), `DOCS_CSP` | `app_shell_and_assets` | Fixed and tested |
+| F4 | Low | Fixed | Route table generated from `build_app` | `route_role_table_is_current` | Fixed and tested; the hand-written handler-check column has no HTTP test behind it (T-05) |
+| F5 | Medium | Mitigated, residual | `HEAVY_READS` (`lib.rs:386-407`); PR #52 adds the opt-in paged index | `reads_that_copy_every_alert_run_at_most_heavy_reads_at_once`, `cancelled_read_holds_its_permit_until_blocking_work_finishes`, `indexed_alert_list_redis_bytes_do_not_grow_with_the_store`; `results/perf_f1.json` | Mitigated and tested; open residual. **Stale text**: section 2 says every alert-list request copies all alerts, which no longer holds for the indexed paged list; section 13 does not mention PR #52 |
+| F6 | High | Fixed | `map_while` and 1M step limit (`pyre.rs:95-120`); fail-closed redaction | three tests named in section 13, all present | Fixed and tested |
+| F7 | High | Fixed | Batch length first (`lib.rs:1481`); bounded collection (`validate.rs`); `error_body` (`lib.rs:249-310`) | five tests named in section 13, all present | Fixed and tested |
+| F8 | High as deployed | Open, Parth P1 to P3 | Demo mode unchanged in code by design | none applicable | Open (configuration). Live state not re-probed |
+| F9 | Medium | Not fixed in code | `v2_batch` and `demo_next` still run under `with_state` (`lib.rs:1491`, `lib.rs:1680`) | `results/security_repro.json` only | Open, untested in CI |
+| F10 | Low | Accepted | PBKDF2 outside the lock (`lib.rs:1195`, `lib.rs:1207`) | no test of lock independence | Accepted; no change |
+| F11 | Low | Open, Parth P5 | `CORS_ORIGINS` default `*` (`lib.rs:412`) | none | Open (configuration) |
+
+Other stale points in `docs/SECURITY_REVIEW.md`:
+
+- Section 6: the accepted exceptions carry no expiry date. (RUSTSEC-2026-0620, fixed by the `ed25519-dalek` 3.0.0
+  bump of PR #52, is recorded there by PR #54.)
+- Sections 13 and 14 do not cover the unbounded audit log (T-16) or the channel-trust issues of T-19. The demo-mode
+  ingress guard (T-02) is described in section 12 by PR #54.
+- Section 14 names Parth's actions P1 to P5, which collide with backlog IDs P-01 to P-05 (roadmap gap G-22).
+- The earlier `docs/THREAT_MODEL.md` remains accurate where it overlaps; its component table and its "Mitigated in
+  phase B" table are kept in section 10, and map to the register (phase B rows: T-03, T-04, T-08, T-09, T-14, T-22 and
+  T-32).
+
+## 9. Misuse cases outside the code
+
+- An insider with Redis or host access rewrites the audit chain and ledger (T-10): needs signed checkpoints and
+  external anchoring (S-05).
+- A sending system's secret leaks and an attacker injects events (T-08): needs mTLS or an allowlist at the bank edge.
+- A demo visitor uploads anything resembling real data to the public demo (T-01): the site states it is synthetic;
+  no technical control exists.
+- Secrets are environment variables with manual rotation (`docs/RUNBOOK.md` section 4); no key store or HSM.
+- No log export to a SIEM, no backup and restore test, no drilled incident response (S-09, P-04, P-05).
+- No written data processing terms, retention schedule beyond the context layer's message expiry, or DPDP Act
+  assessment (see `docs/OUTREACH.md` for the checklist).
+
+For a shadow pilot the recommended deployment is the one in `docs/PILOT.md`: one binary inside the bank's network, analyst
+keys and all production secrets set, no demo mode, nothing sent out.
+
+## 10. Component summary (earlier version)
+
+The per-component STRIDE table of the earlier version of this file, kept for readers who start from a component.
+The register in section 6 is authoritative where they differ.
 
 | Component | Threat | Control that exists | Open gap |
 |---|---|---|---|
@@ -35,17 +311,7 @@ of privilege.
 | Vercel demo (`api/rusetect.rs`, `vercel.json`) | I: anything sent to it is public | Demo mode is explicit (`RUSETECT_DEMO=1`); the demo reset answers `409` once a live decision is in the ledger | **The demo is public by design**: published keys, every route open, CORS `*` by default (`CORS_ORIGINS`), the webhook and `/api/v2/payments/batch` answer `403` `demo_mode_ingress_refused` while `RUSETECT_DEMO=1`, which blocks bank feeds and bulk uploads. Remaining risk of T-02 (demo mode accepts real-data ingress), with no technical control: the interactive routes (`/api/v2/payment`, `/assess` and the like) still store and publicly show whatever a visitor types, so the demo must never receive real data. Remaining risk of T-02: Redis is not refused in demo mode (a demo that survives cold starts needs it, `SECURITY_REVIEW.md` P3), so a Redis database or key prefix shared with a real deployment would show its accounts and amounts to anyone. Never send real data to it |
 | PRAMAAN account-takeover check (`crates/rusetect/src/pramaan.rs`, `/api/v2/authenticate`) | S: caller lies about device, network or behaviour signals | Signals are inputs from the bank's channel; the policy picks a step-up the likely attack cannot pass (no SMS code after a SIM swap). Remembered users, devices and IPs are bounded | Trusts the calling channel: a compromised channel app can send clean signals. Per-user history is per instance. Hindi reasons await review by a native speaker |
 
-## Cross-cutting gaps (to close before handling a bank's data)
-
-- No external penetration test or independent security review.
-- No log export to a SIEM, no backup and restore test. The incident runbook (`docs/RUNBOOK.md`) is written but has
-  not been exercised in a drill.
-- Secrets live in environment variables; no managed key store or HSM, no scheduled rotation (manual steps in
-  `docs/RUNBOOK.md` section 4).
-- No written data processing terms, retention schedule beyond the context layer's message expiry, or DPDP Act
-  assessment (see `docs/OUTREACH.md` for the checklist).
-
-## Mitigated in phase B (hardening and operations)
+### 10.1 Mitigated in phase B (hardening and operations)
 
 Gaps from the first version of this review that are now closed in code, each with a test:
 
@@ -59,6 +325,3 @@ Gaps from the first version of this review that are now closed in code, each wit
 | Redis outage behaviour was untested end to end | the webhook fails closed while Redis is down, `/api/health` says `"ready": false`, and the refused event is committed on retry once Redis returns | `redis_outage_fails_closed_and_recovers` (`tests/live.rs`) |
 | Webhook secret rotation needed the sender to switch at the same moment as the server | `RUSETECT_WEBHOOK_SECRET_PREVIOUS` is accepted next to the current secret (`events_payment` in `live.rs`) | `previous_secret_is_accepted_during_rotation` (`tests/live.rs`) |
 | No incident response runbook | `docs/RUNBOOK.md`: Redis down or over quota, signature failure spike, rotation, Vercel rollback, incident checklist, log locations | none (a document) |
-
-For a shadow pilot the recommended deployment is the one in `docs/PILOT.md`: one binary inside the bank's network, analyst
-keys and all production secrets set, no demo mode, nothing sent out.
