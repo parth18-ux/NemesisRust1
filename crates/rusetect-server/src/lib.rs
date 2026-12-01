@@ -380,7 +380,7 @@ where
     tokio::task::spawn_blocking(f).await.unwrap_or_else(|e| Err(ApiError::new(500, format!("internal error: {e}"))))
 }
 
-/// Reads that copy every stored alert (`live::all_alerts`: the dashboard, transactions, graph and alert list). Each one
+/// Reads that copy every stored alert (`live::all_alerts`: the dashboard, transactions, graph and the unpaged alert list). Each one
 /// holds a full copy while it runs, so without a bound, concurrent reads multiplied that memory until the process was
 /// killed (docs/PERFORMANCE_REPORT.md). At most this many run at once; the rest wait their turn without holding memory.
 pub(crate) static HEAVY_READS: std::sync::LazyLock<tokio::sync::Semaphore> =
@@ -915,41 +915,62 @@ async fn v2_alerts(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Hash
     }
     blocking_read(move || {
         let st = q.get("status");
-        let mut al: Vec<Value> = live::all_alerts(&app)?.into_iter().filter(|a| st.map(|st| a["status"] == st.as_str()).unwrap_or(true)).collect();
-        for a in &mut al {
-            a["demo"] = json!(alert_is_demo(a));
-        }
+        let st_ok = |a: &Value| st.map(|st| a["status"] == st.as_str()).unwrap_or(true);
         if !paged {
+            let mut al: Vec<Value> = live::all_alerts(&app)?.into_iter().filter(st_ok).collect();
+            for a in &mut al {
+                a["demo"] = json!(alert_is_demo(a));
+            }
             return ok(Value::Array(al));
         }
-        let all = al.len();
-        let mut assignees: Vec<&str> = al.iter().filter_map(|a| a["workflow"]["assignee"].as_str()).collect();
-        assignees.sort();
-        assignees.dedup();
-        let assignees = json!(assignees);
-        let f = |k: &str| q.get(k).filter(|x| !x.is_empty()).map(String::as_str);
-        let wf = |a: &Value, k: &str| a["workflow"][k].as_str().unwrap_or("").to_string();
-        let mut hits: Vec<Value> = al.into_iter().filter(|a| {
-            let p = &a["payment"];
-            let hay = [a["alert_id"].as_str().unwrap_or("").into(), format!("{}:{}", p["from_bank"].as_str().unwrap_or(""), p["from_account"].as_str().unwrap_or("")),
-                       format!("{}:{}", p["to_bank"].as_str().unwrap_or(""), p["to_account"].as_str().unwrap_or("")), a["event_id"].as_str().unwrap_or("").into(),
-                       alert_typology(a), wf(a, "assignee"), a["case_id"].as_str().unwrap_or("").into(), a["shown_decision"].as_str().unwrap_or("").into()].join(" ").to_lowercase();
-            (text.is_empty() || hay.contains(&text))
-                && f("band").is_none_or(|b| alert_band(a) == b)
-                && f("state").is_none_or(|x| wf(a, "state") == x || (x == "new" && wf(a, "state").is_empty()))
-                && f("priority").is_none_or(|x| if x == "none" { wf(a, "priority").is_empty() } else { wf(a, "priority") == x })
-                && f("assigned_to").is_none_or(|x| if x == "unassigned" { wf(a, "assignee").is_empty() } else { wf(a, "assignee") == x })
-                && demo_f.is_none_or(|d| a["demo"] == d)
-        }).collect();
-        // stable sort; ties keep the newest-first order of the desk
-        hits.sort_by(|x, y| {
-            let (a, b) = (alert_key(x, &sort), alert_key(y, &sort));
-            let o = a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(&b.1));
-            if order == "desc" { o.reverse() } else { o }
-        });
-        let total = hits.len();
-        let demo_n = hits.iter().filter(|a| a["demo"] == true).count();
-        let page: Vec<Value> = hits.into_iter().skip(offset).take(limit).collect();
+        let select_page = |rows: Vec<(Arc<Value>, bool)>| {
+            let al: Vec<_> = rows.into_iter().filter(|r| st_ok(&r.0)).collect();
+            let all = al.len();
+            let mut assignees: Vec<&str> = al.iter().filter_map(|a| a.0["workflow"]["assignee"].as_str()).collect();
+            assignees.sort();
+            assignees.dedup();
+            let assignees = json!(assignees);
+            let f = |k: &str| q.get(k).filter(|x| !x.is_empty()).map(String::as_str);
+            let wf = |a: &Value, k: &str| a["workflow"][k].as_str().unwrap_or("").to_string();
+            let hay = |a: &Value| {
+                let p = &a["payment"];
+                [a["alert_id"].as_str().unwrap_or("").into(), format!("{}:{}", p["from_bank"].as_str().unwrap_or(""), p["from_account"].as_str().unwrap_or("")),
+                 format!("{}:{}", p["to_bank"].as_str().unwrap_or(""), p["to_account"].as_str().unwrap_or("")), a["event_id"].as_str().unwrap_or("").into(),
+                 alert_typology(a), wf(a, "assignee"), a["case_id"].as_str().unwrap_or("").into(), a["shown_decision"].as_str().unwrap_or("").into()].join(" ").to_lowercase()
+            };
+            let hits = al.into_iter().filter(|(a, _)| {
+                (text.is_empty() || hay(a).contains(&text))
+                    && f("band").is_none_or(|b| alert_band(a) == b)
+                    && f("state").is_none_or(|x| wf(a, "state") == x || (x == "new" && wf(a, "state").is_empty()))
+                    && f("priority").is_none_or(|x| if x == "none" { wf(a, "priority").is_empty() } else { wf(a, "priority") == x })
+                    && f("assigned_to").is_none_or(|x| if x == "unassigned" { wf(a, "assignee").is_empty() } else { wf(a, "assignee") == x })
+                    && demo_f.is_none_or(|d| alert_is_demo(a) == d)
+            });
+            // stable sort, each key computed once; ties keep the newest-first order of the desk
+            let mut hits: Vec<((f64, String), (Arc<Value>, bool))> = hits.map(|h| (alert_key(&h.0, &sort), h)).collect();
+            hits.sort_by(|(a, _), (b, _)| {
+                let o = a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(&b.1));
+                if order == "desc" { o.reverse() } else { o }
+            });
+            let total = hits.len();
+            let demo_n = hits.iter().filter(|h| alert_is_demo(&h.1 .0)).count();
+            let page = hits.into_iter().skip(offset).take(limit).map(|h| h.1).collect::<Vec<_>>();
+            (page, total, all, assignees, demo_n)
+        };
+        // Filter and sort on the index first, then hydrate just the selected alerts.
+        let (rows, total, all, assignees, demo_n) = select_page(live::alert_rows(&app)?);
+        let (mut page, total, all, assignees, demo_n) = match live::full_alerts(&app, rows)? {
+            Some(page) => (page, total, all, assignees, demo_n),
+            None => {
+                // Hydration found a mismatch. Recompute both the page and its metadata from one full snapshot.
+                let (page, total, all, assignees, demo_n) = select_page(live::authoritative_alert_rows(&app)?);
+                let page = page.into_iter().map(|(a, _)| Arc::unwrap_or_clone(a)).collect();
+                (page, total, all, assignees, demo_n)
+            }
+        };
+        for a in &mut page {
+            a["demo"] = json!(alert_is_demo(a));
+        }
         ok(json!({"alerts": page, "total": total, "all": all, "offset": offset, "limit": limit, "sort": sort, "order": order,
                   "assignees": assignees, "demo": demo_n}))
     }).await
