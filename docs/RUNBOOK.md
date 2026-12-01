@@ -5,7 +5,8 @@ numbers are typed here: limits and thresholds are in the code or files named, an
 
 Deployment as shipped: one Vercel project (`vercel.json`, `api/rusetect.rs`), optional Upstash Redis through `KV_URL`
 or `REDIS_URL` (`docs/live.md` section 6). For a pilot inside a bank the same binary runs from `deploy/` and the same
-steps apply, with the bank's own process manager in place of Vercel.
+steps apply, with the bank's own process manager in place of Vercel. A demo (`RUSETECT_DEMO=1`) must use its own Redis
+database or key prefix (`RUSETECT_REDIS_PREFIX`), never one a real deployment writes to: everything a demo reads is public.
 
 ## 0. Signals and where logs are
 
@@ -13,7 +14,7 @@ steps apply, with the bank's own process manager in place of Vercel.
 |---|---|
 | `GET /api/health`: `ready`, `durable`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth` | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
 | `GET /api/v2/drift` (any key): `status`, `reasons`, `score_psi`, `features`, `bands`; `/api/health` `drift` | the service itself (`crates/rusetect/src/drift.rs`) |
-| Webhook status codes (`401`, `409`, `429`, `503`) and their `detail` | the sender's logs; the request log in Vercel |
+| Webhook status codes (`401`, `403`, `409`, `429`, `503`) and their `detail`; `403` with `detail.code` `demo_mode_ingress_refused` means the deployment runs in demo mode (`RUSETECT_DEMO=1`), which refuses real payments | the sender's logs; the request log in Vercel |
 | Process log (stderr): start-up failures, `live store: ...`, refused API keys (`auth_failure_line`, key fingerprint only) | Vercel dashboard → project → Logs, or `vercel logs <deployment-url>`; under `deploy/`, `docker compose logs api` |
 | Redis commands, storage, errors | Upstash console → the database → Usage and Data Browser; `redis-cli -u "$KV_URL" INFO` |
 | Deploys and their commits | Vercel dashboard → Deployments, or `vercel ls` |
@@ -182,3 +183,42 @@ Steps:
    Vercel each instance counts separately, so the limit is per instance.
 3. Under a self-hosted deploy, `RUSETECT_LIVE_POOL` sets how many webhook requests do Redis work at once (default
    2 x logical CPUs). Leave the tokio worker count alone.
+
+## 9. Environment variables
+
+Every environment variable the code reads, from
+`grep -rhoE '(var|var_os|option_env!|rev_of|env)\("[A-Z][A-Z0-9_]*"' --include=*.rs crates api | sort -u`.
+Rerun it after adding a variable. Defaults are named where the code sets them, not copied here. `check_config`
+(`crates/rusetect-server/src/lib.rs`) refuses to start on a missing production secret or an unusable Redis URL.
+
+| Variable | Default when unset | Purpose (where read) |
+|---|---|---|
+| `RUSETECT_DEMO` | off; then `RUSETECT_ANALYST_KEYS` is required | `1` runs the public demo with its published analyst keys and refuses the payment webhook and batch upload (`missing_production_secrets`, `refuse_in_demo`, `lib.rs`) |
+| `CORS_ORIGINS` | `*` (any origin) | **security-relevant**: comma-separated origins allowed by CORS; set it for any real deployment (`build_app`, `lib.rs`) |
+| `HOST` | `0.0.0.0` | listen address when `--host` is not given (`main.rs`) |
+| `PORT` | `8000` | listen port when `--port` is not given (`main.rs`) |
+| `VERCEL` | unset | set by Vercel; when present the server trusts `X-Forwarded-For` like `RUSETECT_TRUST_PROXY=1` (`TRUST_PROXY`, `lib.rs`) |
+| `PARTITION` | `0` | worker partition when `--partition` is not given (`bin/worker.rs`) |
+| `RUSETECT_ANALYST_KEYS` | none: start-up refused unless `RUSETECT_DEMO=1` | JSON `{key: {analyst, role}}` for the review desk (`security.rs`) |
+| `RUSETECT_SIGNING_KEY` | per-process key, health reports `ephemeral`; required with analyst keys | base64 32-byte Ed25519 seed for signed verdicts and evidence packs (`Signer::from_env`, `security.rs`) |
+| `RUSETECT_CONSORTIUM_SECRET` | published demo secret; required with analyst keys | consortium ledger secret (`Consortium::new`, `consortium.rs`) |
+| `RUSETECT_HASH_SALT` | published demo salt; required with analyst keys | salts hashed identifiers (`SALT`, `context_rules.rs`) |
+| `RUSETECT_WEBHOOK_SECRET` | none: the ingest webhook answers `503` | HMAC secret for `/api/v2/events/payment`, 16+ characters (`events_payment`, `live.rs`) |
+| `RUSETECT_WEBHOOK_SECRET_PREVIOUS` | none | old webhook secret still accepted during rotation (section 4; `events_payment`, `live.rs`) |
+| `REDIS_URL` | memory store | `redis://` or `rediss://` URL of the durable store; used first (`Live::from_env`, `live.rs`); also the workers' Redis (`bin/worker.rs`, `bin/replay.rs`, default there in code) |
+| `KV_URL` | memory store | Vercel/Upstash `rediss://` URL, used when `REDIS_URL` is unset or empty (`Live::from_env`) |
+| `UPSTASH_REDIS_REST_URL`, `KV_REST_API_URL` | not used for storage | only detected, to explain in `store.note` that the Redis URL is missing (`Live::from_env`) |
+| `RUSETECT_REDIS_PREFIX` | `rusetect:` | key namespace in Redis (`Live::from_env`) |
+| `RUSETECT_ALERT_INDEX` | off | `1` enables indexed alert reads; only once every writer records changes (section 5, `Live::from_env`) |
+| `RUSETECT_LIVE_POOL` | in code (`live.rs`, from the CPU count) | how many webhook requests do Redis work at once (section 8) |
+| `RUSETECT_MAX_EVENTS` | in code (`MEM_EVENTS`, `live.rs`) | events the memory-mode idempotency store holds before it refuses (`503`) |
+| `RUSETECT_MAX_ACCOUNTS` | in code (`MAX_ACCOUNTS`, `lib.rs`) | in-memory account cap; new accounts get `503` past it |
+| `RUSETECT_RATE_LIMIT` | in code (`new_shared`, `lib.rs`) | requests per 10 s per client (section 8) |
+| `RUSETECT_TRUST_PROXY` | off (on under Vercel, `VERCEL`) | `1` trusts `X-Forwarded-For` for client identity (`TRUST_PROXY`, `lib.rs`) |
+| `RUSETECT_DRIFT_WINDOW` | `WINDOW`, clamped to `MIN_N`..`MAX_WINDOW` (`drift.rs`) | payments in the drift window (section 7) |
+| `RUSETECT_COORDINATION` | off | `1` turns on the local flagged-sender network rule; consortium flags stay on (`coordination.rs`) |
+| `RUSETECT_ROOT` | repository found from the working directory or binary, else the embedded copy (`ensure_root`) | folder with `service/models` and pages (`paths.rs`) |
+| `RUSETECT_HISTORY_GLOB` | none: no full account history | IBM HI-Small CSV files for full console history (`full_history_rows`, `lib.rs`) |
+| `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` | `unknown` | build commit reported as `commit` in `/api/health`; build-time value first, then run time (`build_commit`, `lib.rs`). On GitHub `pull_request` CI runs `GITHUB_SHA` is the merge commit, not the PR head |
+| `RUSETECT_BENCH_*` | none | benchmark harness only (`examples/e2e_bench.rs`), never the server |
+| `UPDATE_ROUTE_TABLE` | off | tests only: `1` rewrites the expected route table (`tests/routes.rs`), never the server |

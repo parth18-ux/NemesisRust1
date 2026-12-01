@@ -536,14 +536,51 @@ pub fn missing_production_secrets(env: impl Fn(&str) -> Option<String>) -> Vec<&
     PRODUCTION_SECRETS.into_iter().filter(|k| env(k).map(|v| v.trim().is_empty()).unwrap_or(true)).collect()
 }
 
-/// Start-up check for [`missing_production_secrets`] against the process environment.
-pub fn check_config() -> std::io::Result<()> {
-    let missing = missing_production_secrets(|k| std::env::var(k).ok());
-    if missing.is_empty() {
+/// Stable error code of the `403` a demo deployment gives real-data ingress (the signed payment webhook and the
+/// batch upload).
+pub const DEMO_INGRESS_REFUSED: &str = "demo_mode_ingress_refused";
+
+/// True when the operator declared the public demo (`RUSETECT_DEMO=1`, the switch `check_config` requires when no
+/// analyst keys are set). Read per request, like the webhook secret. A demo publishes what it holds, so it refuses
+/// real-data ingress whatever else is configured (threat T-02).
+pub fn demo_declared() -> bool {
+    std::env::var("RUSETECT_DEMO").as_deref() == Ok("1")
+}
+
+/// `Err(403 demo_mode_ingress_refused)` while [`demo_declared`]: the guard of each real-data ingress route.
+pub(crate) fn refuse_in_demo(route: &str) -> Result<(), ApiError> {
+    if !demo_declared() {
         return Ok(());
     }
-    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
-        format!("refusing to start: {} not set", missing.join(", "))))
+    Err(ApiError { status: 403, detail: json!({"code": DEMO_INGRESS_REFUSED,
+        "message": format!("demo mode (RUSETECT_DEMO=1) refuses {route}: everything a demo holds is public")}) })
+}
+
+/// The Redis URL `Live::from_env` would use (REDIS_URL, else KV_URL; an empty value counts as unset) if it does not
+/// parse or has an unsupported scheme. Parses only, never connects; the message never contains the URL (it holds the
+/// password).
+pub fn bad_redis_url(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let var = |k: &'static str| env(k).filter(|v| !v.trim().is_empty()).map(|v| (k, v));
+    let (k, url) = var("REDIS_URL").or_else(|| var("KV_URL"))?;
+    redis::Client::open(url.as_str()).err().map(|e| format!("{k} is set but is not a usable redis:// or rediss:// URL ({e})"))
+}
+
+/// Git commit of this build: VERCEL_GIT_COMMIT_SHA or GITHUB_SHA at build time, else at run time, else "unknown".
+/// On GitHub `pull_request` CI runs GITHUB_SHA is the merge commit, not the PR head.
+pub fn build_commit(runtime: impl Fn(&str) -> Option<String>) -> String {
+    [option_env!("VERCEL_GIT_COMMIT_SHA"), option_env!("GITHUB_SHA")].into_iter().flatten().map(str::to_string)
+        .chain(["VERCEL_GIT_COMMIT_SHA", "GITHUB_SHA"].into_iter().filter_map(runtime))
+        .find(|v| !v.trim().is_empty()).unwrap_or_else(|| "unknown".into())
+}
+
+/// Start-up check for [`missing_production_secrets`] and [`bad_redis_url`] against the process environment.
+pub fn check_config() -> std::io::Result<()> {
+    let err = |msg: String| Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("refusing to start: {msg}")));
+    let missing = missing_production_secrets(|k| std::env::var(k).ok());
+    if !missing.is_empty() {
+        return err(format!("{} not set", missing.join(", ")));
+    }
+    bad_redis_url(|k| std::env::var(k).ok()).map_or(Ok(()), err)
 }
 
 /// If no repository root with the models can be found, unpack the embedded copy to a temporary folder and point
@@ -702,7 +739,7 @@ async fn favicon(State(app): State<AppRef>) -> Response {
 
 async fn health(State(app): State<AppRef>) -> ApiResult {
     with_state(app, |s| {
-        ok(json!({"service": format!("{NAME} API"), "name": NAME, "id": SLUG, "version": VERSION, "status": "ok", "engine_loaded": s.engine.is_some(),
+        ok(json!({"service": format!("{NAME} API"), "name": NAME, "id": SLUG, "version": VERSION, "commit": build_commit(|k| std::env::var(k).ok()), "status": "ok", "engine_loaded": s.engine.is_some(),
                   "hardened": s.engine.as_ref().and_then(|e| e.models.as_ref()).map(|m| m.hardening.is_some()).unwrap_or(false),
                   "ruleset": ctx::RULESET_VERSION, "auth": if KEYS.demo_mode { "demo keys (set RUSETECT_ANALYST_KEYS)" } else { "configured keys" },
                   "signing": {"alg": "Ed25519", "key_id": s.signer.key_id, "ephemeral": s.signer.ephemeral},
@@ -1472,6 +1509,7 @@ async fn v2_message_model(State(app): State<AppRef>) -> ApiResult {
 }
 
 async fn v2_batch(State(app): State<AppRef>, b: Bytes) -> ApiResult {
+    refuse_in_demo("the batch upload")?;
     let v = body_json(&b)?;
     let mut e = Errors::default();
     let Some(arr) = v.as_array() else {

@@ -31,7 +31,7 @@ static files, which need no key.
 | GET | `/api` | yes | yes | yes | yes | yes |  |
 | GET | `/api/health` | yes | yes | yes | yes | yes |  |
 | POST | `/api/v2/payment` | 401 | 403 | yes | yes | yes |  |
-| POST | `/api/v2/events/payment` | yes | yes | yes | yes | yes | HMAC-SHA256 signature over timestamp and body, 5 minute window, idempotent `event_id`; `503` until `RUSETECT_WEBHOOK_SECRET` is set |
+| POST | `/api/v2/events/payment` | yes | yes | yes | yes | yes | `403` `demo_mode_ingress_refused` while `RUSETECT_DEMO=1`; HMAC-SHA256 signature over timestamp and body, 5 minute window, idempotent `event_id`; `503` until `RUSETECT_WEBHOOK_SECRET` is set |
 | GET | `/api/v2/live` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler |
 | GET | `/api/v2/drift` | 401 | yes | yes | yes | yes |  |
 | POST | `/api/v2/assess` | 401 | 403 | yes | yes | yes |  |
@@ -74,7 +74,7 @@ static files, which need no key.
 | POST | `/api/v2/sanctions/screen` | 401 | 403 | yes | yes | yes |  |
 | POST | `/api/v2/payee/check` | 401 | 403 | yes | yes | yes |  |
 | GET | `/api/v2/message-model` | 401 | yes | yes | yes | yes |  |
-| POST | `/api/v2/payments/batch` | 401 | 403 | yes | yes | yes |  |
+| POST | `/api/v2/payments/batch` | 401 | 403 | yes | yes | yes | `403` `demo_mode_ingress_refused` while `RUSETECT_DEMO=1` |
 | GET | `/api/v2/cases` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler |
 | POST | `/api/v2/onboard` | 401 | 403 | yes | yes | yes |  |
 | GET | `/api/v2/model-card` | yes | yes | yes | yes | yes |  |
@@ -146,12 +146,14 @@ rewrite it and recompute every hash; with Redis, `allow` ledger entries are not 
 ## 6. `cargo audit`
 
 `cargo audit` (cargo-audit 0.23.0, RustSec database fetched on the day of this review) finds **no vulnerability** in
-`Cargo.lock`, and CI fails the build on one. It reports two "unmaintained" warnings, accepted as exceptions:
+`Cargo.lock`, and CI fails the build on one. It reports two "unmaintained" warnings, accepted as exceptions; the last
+row is a vulnerability fixed since:
 
 | Advisory | Crate | Pulled in by | Why accepted |
 |---|---|---|---|
 | RUSTSEC-2026-0543 | `chrono` 0.4.45 | `rusetect`, `rusetect-server` (timestamps) | Unmaintained notice, no vulnerability, no fixed release; replace with `time` or `jiff` when convenient |
 | RUSTSEC-2025-0134 | `rustls-pemfile` 2.2.0 | `redis` 0.27 TLS (`rustls-native-certs`) | Unmaintained notice, no vulnerability; goes away with a `redis` upgrade |
+| RUSTSEC-2026-0620 | `curve25519-dalek` 4.1.3 | `ed25519-dalek` 2 (signing, `rusetect`) | Not accepted: fixed. AVX-512 backend scalar multiplication bug; `ed25519-dalek` bumped to 3.0.0 (PR #52), which pulls in the patched `curve25519-dalek` 5.1.0 |
 
 ## 7. Rate limiting
 
@@ -219,9 +221,12 @@ another instance within the 10 minutes; review actions are still bound to the an
 
 The Vercel deployment runs in demo mode on purpose: the demo keys are published (`/api/v2/demo/analysts`), every route
 is open, CORS is `*` unless `CORS_ORIGINS` is set, and anyone can reset the demo (refused with `409` once a live
-decision is in the ledger) or play both analysts of a four-eyes block. It holds synthetic data only. **Never send real
-data to it, and never set a webhook secret or Redis store with real payments on it**: the live feed would show them to
-anyone. A pilot runs the binary inside the bank with keys set and no demo mode (`docs/PILOT.md`).
+decision is in the ledger) or play both analysts of a four-eyes block. It holds synthetic data only. Demo mode refuses
+the payment webhook and the batch upload (`POST /api/v2/payments/batch`) with `403` `demo_mode_ingress_refused` while
+`RUSETECT_DEMO=1` (T-02, `tests/demo_ingress.rs`). Remaining risk of T-02: the interactive routes (`/api/v2/payment`,
+`/assess` and the like) still store and publicly show whatever a visitor types, so the demo must never receive real
+data. **Never send real data to it, and never share a Redis store that holds real payments with it**: the live feed
+would show them to anyone. A pilot runs the binary inside the bank with keys set and no demo mode (`docs/PILOT.md`).
 
 ## 13. Findings
 
@@ -259,10 +264,11 @@ the fixes).
   supervisor key, are published at `/api/v2/demo/analysts`. An anonymous visitor can therefore read alerts, evidence
   packs, STR drafts, cases, the audit log and the consortium ledger; review and triage alerts (both analysts of a
   four-eyes block); open and close investigations; publish to the ledger as any member bank; register a duress PIN for
-  any account id (first come, never overwritten); reset the instance's demo state; and run `/v2/payments/batch` and
-  `/v2/demo/next`. All of it is synthetic data in one instance's memory, so confidentiality impact is low; integrity
-  and availability of the public demo are not protected at all. Outside demo mode the gate and the route table of
-  section 1 apply, and `check_config` refuses to start without the signing key, consortium secret and hash salt.
+  any account id (first come, never overwritten); reset the instance's demo state; and run `/v2/demo/next`. Demo mode
+  refuses the payment webhook and the batch upload (`403` `demo_mode_ingress_refused`, T-02). All of it is synthetic
+  data in one instance's memory, so confidentiality impact is low; integrity and availability of the public demo are not
+  protected at all. Outside demo mode the gate and the route table of section 1 apply, and `check_config` refuses to
+  start without the signing key, consortium secret and hash salt.
 * **`/api/health`** shows the auth mode, the signing key id and whether it is ephemeral, the store kind and whether it
   is reachable, and the drift status. None of it is a secret (the key id is also at `/v2/keys/public`), and it is what
   the website's status chips and `tools/pilot_rehearsal.py` read. Accepted (Info). With Redis, `store.note` can hold a
