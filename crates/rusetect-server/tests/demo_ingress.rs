@@ -1,4 +1,4 @@
-//! Threat T-02: a demo deployment (`RUSETECT_DEMO=1`) publishes everything it holds, so it refuses real-data ingress,
+//! Threat T-02 (demo mode accepts real-data ingress): a demo deployment (`RUSETECT_DEMO=1`) publishes everything it holds, so it refuses real-data ingress,
 //! the signed payment webhook and the batch upload, with `403` and a stable code. Without the flag both work as before, and the demo's own seeded replay and interactive scoring keep working with it. One test:
 //! the flag is a process environment variable, so the steps must not run in parallel.
 use axum::body::Body;
@@ -51,12 +51,24 @@ async fn demo_mode_refuses_real_ingress_and_keeps_demo_data() {
     std::env::remove_var("RUSETECT_WEBHOOK_SECRET");
     assert!(refused(&webhook(&app, "t02-nosecret").await));
     std::env::set_var("RUSETECT_WEBHOOK_SECRET", SECRET);
-    let batch = json!([{"timestamp": "2022-09-09 10:01", "from_bank": "070", "from_account": "T02E", "to_bank": "011", "to_account": "T02F",
-                        "amount_paid": 50, "payment_format": "ACH"}]);
-    let cases = || async { call(&app, "GET", "/api/v2/cases?limit=500", Value::Null, &[]).await.1.as_array().unwrap().len() };
+    // the mule fixture (victims pay a mule that forwards 98% to a collector a minute later): scored, it opens a ring case,
+    // as the end of the test shows without the flag
+    let f: Value = serde_json::from_str(&std::fs::read_to_string(rusetect::paths::repo_root().join("fixtures/mule_replay.json")).unwrap()).unwrap();
+    let (mule, coll) = (&f["mule"], &f["collector"]);
+    let gap = f["gap_minutes"].as_i64().unwrap();
+    let at = |t: i64| format!("2022-09-11 {:02}:{:02}", 10 + t / 60, t % 60);
+    let batch = Value::Array(f["deposits_inr"].as_array().unwrap().iter().enumerate().flat_map(|(i, amt)| {
+        let (amt, t) = (amt.as_f64().unwrap(), i as i64 * gap);
+        [json!({"timestamp": at(t), "from_bank": format!("01{:02}", i + 1), "from_account": format!("V{:02}", i + 1),
+                "to_bank": mule["bank"], "to_account": mule["account"], "amount_paid": amt, "payment_format": "ACH"}),
+         json!({"timestamp": at(t + 1), "from_bank": mule["bank"], "from_account": mule["account"], "to_bank": coll["bank"],
+                "to_account": coll["account"], "amount_paid": amt * f["forward_share"].as_f64().unwrap(), "payment_format": "ACH"})]
+    }).collect());
+    let cases = || async { call(&app, "GET", "/api/v2/cases?limit=500", Value::Null, &[]).await.1 };
     let before = cases().await;
-    assert!(refused(&call(&app, "POST", "/api/v2/payments/batch", batch.clone(), &[]).await));
-    assert_eq!(cases().await, before, "a refused batch adds no case");
+    let r = call(&app, "POST", "/api/v2/payments/batch", batch.clone(), &[]).await;
+    assert_eq!(cases().await, before, "a refused batch stores nothing");
+    assert!(refused(&r), "{r:?}");
     // nothing reached the live store
     let live = call(&app, "GET", "/api/v2/live", Value::Null, &[]).await.1;
     assert!(!live.to_string().contains("t02-during"), "{live}");
@@ -70,9 +82,13 @@ async fn demo_mode_refuses_real_ingress_and_keeps_demo_data() {
                      "amount_paid": 120, "payment_format": "ACH"});
     assert_eq!(call(&app, "POST", "/api/v2/payment", pay, &[]).await.0, StatusCode::OK);
 
-    // outside demo mode the webhook is unchanged
+    // outside demo mode the webhook is unchanged, and the same batch is stored: it opens the ring case
     std::env::remove_var("RUSETECT_DEMO");
     assert_eq!(webhook(&app, "t02-after").await.0, StatusCode::OK, "only the flag switches the refusal");
-    let (st, b) = call(&app, "POST", "/api/v2/payments/batch", batch, &[]).await;
-    assert_eq!((st, b["scored"].as_i64()), (StatusCode::OK, Some(1)), "{b}");
+    let before = cases().await;
+    let (st, b) = call(&app, "POST", "/api/v2/payments/batch", batch.clone(), &[]).await;
+    assert_eq!((st, b["scored"].as_u64()), (StatusCode::OK, Some(batch.as_array().unwrap().len() as u64)), "{b}");
+    let after = cases().await;
+    assert_ne!(after, before, "the same batch, accepted, opens a case: {b}");
+    assert!(after.to_string().contains(&format!("{}_{}", coll["bank"].as_str().unwrap(), coll["account"].as_str().unwrap())), "{after}");
 }

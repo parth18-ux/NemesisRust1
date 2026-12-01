@@ -221,10 +221,12 @@ another instance within the 10 minutes; review actions are still bound to the an
 
 The Vercel deployment runs in demo mode on purpose: the demo keys are published (`/api/v2/demo/analysts`), every route
 is open, CORS is `*` unless `CORS_ORIGINS` is set, and anyone can reset the demo (refused with `409` once a live
-decision is in the ledger) or play both analysts of a four-eyes block. It holds synthetic data only. The payment webhook
-answers `403` `demo_mode_ingress_refused` while `RUSETECT_DEMO=1` (`tests/demo_ingress.rs`). **Never send real data to
-it, and never share a Redis store that holds real payments with it**: the live feed would show them to anyone. A pilot
-runs the binary inside the bank with keys set and no demo mode (`docs/PILOT.md`).
+decision is in the ledger) or play both analysts of a four-eyes block. It holds synthetic data only. Demo mode refuses
+the payment webhook and the batch upload (`POST /api/v2/payments/batch`) with `403` `demo_mode_ingress_refused` while
+`RUSETECT_DEMO=1` (T-02, `tests/demo_ingress.rs`). Remaining risk of T-02: the interactive routes (`/api/v2/payment`,
+`/assess` and the like) still store and publicly show whatever a visitor types, so the demo must never receive real
+data. **Never send real data to it, and never share a Redis store that holds real payments with it**: the live feed
+would show them to anyone. A pilot runs the binary inside the bank with keys set and no demo mode (`docs/PILOT.md`).
 
 ## 13. Findings
 
@@ -262,10 +264,11 @@ the fixes).
   supervisor key, are published at `/api/v2/demo/analysts`. An anonymous visitor can therefore read alerts, evidence
   packs, STR drafts, cases, the audit log and the consortium ledger; review and triage alerts (both analysts of a
   four-eyes block); open and close investigations; publish to the ledger as any member bank; register a duress PIN for
-  any account id (first come, never overwritten); reset the instance's demo state; and run `/v2/payments/batch` and
-  `/v2/demo/next`. All of it is synthetic data in one instance's memory, so confidentiality impact is low; integrity
-  and availability of the public demo are not protected at all. Outside demo mode the gate and the route table of
-  section 1 apply, and `check_config` refuses to start without the signing key, consortium secret and hash salt.
+  any account id (first come, never overwritten); reset the instance's demo state; and run `/v2/demo/next`. Demo mode
+  refuses the payment webhook and the batch upload (`403` `demo_mode_ingress_refused`, T-02). All of it is synthetic
+  data in one instance's memory, so confidentiality impact is low; integrity and availability of the public demo are not
+  protected at all. Outside demo mode the gate and the route table of section 1 apply, and `check_config` refuses to
+  start without the signing key, consortium secret and hash salt.
 * **`/api/health`** shows the auth mode, the signing key id and whether it is ephemeral, the store kind and whether it
   is reachable, and the drift status. None of it is a secret (the key id is also at `/v2/keys/public`), and it is what
   the website's status chips and `tools/pilot_rehearsal.py` read. Accepted (Info). With Redis, `store.note` can hold a
