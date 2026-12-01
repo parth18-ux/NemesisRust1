@@ -24,11 +24,14 @@ step functions, so the served bands run slightly above that budget, see the tabl
 ## Training data
 
 Cascade: IBM AMLworld HI-Small and LI-Small training weeks (synthetic, CDLA-Sharing-1.0; `cascade_config.json` `trained_on`).
-The format-free second opinion uses chronological training partitions from 13 datasets, including IEEE-CIS
-real card-not-present fraud labels. The bank-transfer laundering labels used for training are synthetic.
+The format-free second opinion uses chronological training partitions from 13 datasets. IEEE-CIS contains real,
+anonymised Vesta card-not-present transactions and fraud labels. Bank-transfer training data is simulated and contains
+no real bank customer transfer records.
 The pooled protocol uses a 60/20/20 chronological split per dataset. Validation informs model adoption, calibration and thresholds.
-The [ML-01 baseline registry](../research/out/payment_baseline.json) pins the shipped payment artifacts and records
-dataset roles and outstanding provenance checks. See [the dataset audit](DATASET_AUDIT.md) for label scope.
+The [ML-01 artifact baseline and historical source inventory](../research/out/payment_baseline.json) pins shipped payment
+artifacts and records historical counts and row cutoffs. Exact input files and their access terms remain unverified.
+Run `python3 -I research/verify_payment_baseline.py` to check the inventory against the pinned Git revision.
+See [the dataset audit](DATASET_AUDIT.md) for label scope.
 
 ## Performance (HI-Small test, 1,015,669 payments, 1,797 laundering)
 

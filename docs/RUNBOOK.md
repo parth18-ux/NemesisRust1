@@ -111,6 +111,20 @@ Steps:
 5. Redis needs no rollback: keys are compatible across these versions. If a release changed key layouts, its entry in
    `docs/decision.md` says so.
 
+### Indexed Redis alert pages
+
+With Redis configured, paged `GET /api/v2/alerts` reads the authoritative alert hash by default. This preserves
+visibility of updates from older writers during a rolling deployment. Indexed steady-state performance requires
+`RUSETECT_ALERT_INDEX=1` on the reader instances.
+
+1. Deploy with the flag unset or set to `0`. Upgrade every process that writes the namespace's `live:alerts` hash
+   and drain older instances and in-flight writes. Current writers record alert changes while the flag is off.
+2. Once all writers record the revision and history together with the alert, set the flag to `1` and redeploy the
+   readers. Confirm that a new alert and an updated alert from another instance appear in the paged list.
+3. Before reintroducing an older writer, redeploy every indexed reader with the flag unset or set to `0` and drain
+   the indexed instances. Keep the Redis alert hash and metadata. If restoring alert data from backup, restore
+   `live:alerts`, `live:alerts_rev`, `live:alerts_n` and `live:alerts_history` together from the same snapshot.
+
 ## 6. Incident checklist
 
 1. **Detect**: a signal from section 0. Note the start time, the deployment (`vercel ls`) and the first error text.
