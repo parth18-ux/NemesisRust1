@@ -170,8 +170,12 @@ Without a store, decisions live in the memory of one function instance and are l
 
 1. Vercel dashboard → the RuseTect project → **Storage** (or **Marketplace**) → **Upstash** → **Redis** → create a
    database on the **Free** plan, in the region closest to the function.
-2. **Connect** it to the project (all environments). This sets `KV_URL` / `REDIS_URL` (a `rediss://` URL) and the
-   `KV_REST_API_*` variables. RuseTect uses the `rediss://` URL; the REST variables alone are not enough.
+2. **Connect** it to the project for one environment only (Production, say). This sets `KV_URL` / `REDIS_URL` (a
+   `rediss://` URL) and the `KV_REST_API_*` variables. RuseTect uses the `rediss://` URL; the REST variables alone are
+   not enough. Each other environment that needs Redis (Preview, a demo) gets its own database, or, on the same
+   database, its own `RUSETECT_REDIS_PREFIX` (for example `rusetect-preview:`) set for that environment only. A demo
+   (`RUSETECT_DEMO=1`) never shares a database and prefix with a deployment that holds real data: everything a demo
+   reads is public (`docs/RUNBOOK.md`).
 3. Redeploy. `/api/health` should now show `"durable": true, "store": {"kind": "redis"}`. `store.configured` says a
    Redis URL is set and `store.reachable` the result of this instance's last command (null before the first);
    `durable` turns `false` when that command could not reach Redis. `ready` is `true` when the engine is loaded and a

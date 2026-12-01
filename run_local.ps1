@@ -19,6 +19,8 @@ if ($HistoryGlob) {
 }
 
 $env:RUSETECT_ROOT = $PSScriptRoot
-$env:RUSETECT_DEMO = "1"  # local demo: published demo keys; set RUSETECT_ANALYST_KEYS for real use
+# Demo (published keys; refuses the payment webhook and batch upload) only when the operator chose no mode: with
+# RUSETECT_ANALYST_KEYS set this is a real deployment, and the server checks its keys and secrets at start-up.
+if (-not $env:RUSETECT_DEMO -and -not $env:RUSETECT_ANALYST_KEYS) { $env:RUSETECT_DEMO = "1" }
 Start-Job -ScriptBlock { param($p) Start-Sleep 3; Start-Process "http://localhost:$p/" } -ArgumentList $Port | Out-Null
 & .\target\release\rusetect-server.exe --host 127.0.0.1 --port $Port

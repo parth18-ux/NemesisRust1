@@ -112,7 +112,7 @@ RUSETECT_DEMO=1 cargo run --release -p rusetect-server -- --port 8001
 Open `http://localhost:8001`. The site has four pages: the overview (`/`), the investigator (`/investigate`) where you
 can replay scam scenarios and review alerts, a live console (`/console`) that replays test period payments through the
 engine, and the benchmark report (`/report`). The interactive API reference is at `/docs`. On Windows you can also run
-`.\run_local.ps1`.
+`.\run_local.ps1` (demo mode unless you set `RUSETECT_ANALYST_KEYS` first).
 
 Score a payment:
 
@@ -203,7 +203,8 @@ the scripts that produced `results/` are in the Python edition, [Nemesis1](https
 
 `rusetect-server` is a single binary; it reads the models and pages from the repository folder (`RUSETECT_ROOT`).
 `deploy/Dockerfile` builds an image with the server and the streaming workers, and `deploy/docker-compose.yml` runs
-the API with Redis and two scoring workers (`rusetect-worker`, `rusetect-replay`); see [scaling](docs/SCALING.md).
+the API with Redis and two scoring workers (`rusetect-worker`, `rusetect-replay`); see [scaling](docs/SCALING.md). Its API
+takes `RUSETECT_DEMO` and the keys from your shell: `RUSETECT_DEMO=1` for a local demo, analyst keys and secrets for real use.
 **Vercel.** `api/rusetect.rs` wraps the same server for Vercel's Rust runtime (beta), and `vercel.json` routes every
 path to it. Import the repository in Vercel (or run `npx vercel deploy --prod`) and set `RUSETECT_DEMO=1` for the public demo. The models and
 pages are embedded in the function binary. Serverless instances do not share memory, so demo state such as the console
