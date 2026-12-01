@@ -1234,6 +1234,11 @@ One run of the 8as schedule with the original indexed build and harness at `6490
     160.49 ms). The indexed head is no faster than the original build and its tail is somewhat slower; with one run
     per build on a different host clock, no difference is claimed either way. The harness does not compute the
     per-order paired differences that 8ar specifies; they are missing from both 8as files.
+  - Paired list p50 (`research/paired_bench.py`, `research/out/read_bench_paired.json`), candidate trial k minus main
+    trial k at 200, 2,000 and 10,000 alerts: original build medians -8.53, -36.23, -401.15 ms (ranges -9.03 to -7.82,
+    -37.9 to -33.59, -432.02 to -395.36); indexed head -6.86, -32.62, -374.91 ms (-7.34 to -6.52, -33.3 to -31.04,
+    -399.17 to -365.37); every pair favours the candidate. 8ar, main minus baseline: 0.35, 1.61, 6.25 ms (-0.18 to 0.81,
+    0.56 to 3.87, -9.06 to 11.86). Not computable at 50,000: main has no valid trial.
 
 **8as-rollout. Indexed mode is opt-in.** The reported 8as performance is for the indexed path. Redis deployments now
 default to authoritative reads so pages see changes made by older writers during a rollout. Enable
