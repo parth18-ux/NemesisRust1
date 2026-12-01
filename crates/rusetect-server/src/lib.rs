@@ -566,6 +566,7 @@ pub fn bad_redis_url(env: impl Fn(&str) -> Option<String>) -> Option<String> {
 }
 
 /// Git commit of this build: VERCEL_GIT_COMMIT_SHA or GITHUB_SHA at build time, else at run time, else "unknown".
+/// On GitHub `pull_request` CI runs GITHUB_SHA is the merge commit, not the PR head.
 pub fn build_commit(runtime: impl Fn(&str) -> Option<String>) -> String {
     [option_env!("VERCEL_GIT_COMMIT_SHA"), option_env!("GITHUB_SHA")].into_iter().flatten().map(str::to_string)
         .chain(["VERCEL_GIT_COMMIT_SHA", "GITHUB_SHA"].into_iter().filter_map(runtime))
