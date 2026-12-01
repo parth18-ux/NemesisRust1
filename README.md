@@ -213,8 +213,12 @@ All requests are applied one at a time behind a single lock, the same order the 
 state behaves as before; scoring takes microseconds, so this is not the bottleneck.
 
 The server refuses to start unless it is told which mode it is in. `RUSETECT_DEMO=1` is the public demo, which
-publishes its analyst keys so the review desk can be tried. For anything real set `RUSETECT_ANALYST_KEYS`; the server
-then also requires `RUSETECT_SIGNING_KEY`, `RUSETECT_CONSORTIUM_SECRET` and `RUSETECT_HASH_SALT`.
+publishes its analyst keys so the review desk can be tried, and refuses the payment webhook and `POST
+/api/v2/payments/batch` (`403`, code `demo_mode_ingress_refused`), which blocks bank feeds and bulk uploads. The interactive
+routes (`/api/v2/payment`, `/assess` and the like) still store and publicly show whatever a visitor types, so the demo must
+never receive real data (remaining risk of T-02, which has no technical control). For anything real set `RUSETECT_ANALYST_KEYS`; the server
+then also requires `RUSETECT_SIGNING_KEY`, `RUSETECT_CONSORTIUM_SECRET` and `RUSETECT_HASH_SALT`. Every environment variable, with its
+default and purpose, is listed in [the runbook](docs/RUNBOOK.md#9-environment-variables).
 
 ## Project layout
 
