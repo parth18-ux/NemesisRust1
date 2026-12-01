@@ -24,6 +24,8 @@ services:
       RUSETECT_CONSORTIUM_SECRET:
       RUSETECT_HASH_SALT:
       RUSETECT_WEBHOOK_SECRET:
+      RUSETECT_WEBHOOK_SECRET_PREVIOUS:
+      RUSETECT_TRUST_PROXY:
       RUSETECT_REDIS_PREFIX:  # give a demo and a real deployment sharing one Redis different prefixes
       REDIS_URL: "${REDIS_URL:-}"
       RUSETECT_ALERT_INDEX: "${RUSETECT_ALERT_INDEX:-0}"  # authoritative Redis reads during mixed-version rollouts
