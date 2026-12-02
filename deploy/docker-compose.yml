@@ -1,7 +1,10 @@
 # Local bank style deployment: Redis holds account state and the payment streams; workers are stateless and
 # each owns one partition (payer hash mod PARTITIONS). Add workers by adding services with the next PARTITION
 # and raising --partitions for the replay. Run from the repo root:
-#   docker compose -f deploy/docker-compose.yml up --build
+#   RUSETECT_DEMO=1 docker compose -f deploy/docker-compose.yml up --build    # local demo
+# The API takes its mode from the shell and refuses to start without one. RUSETECT_DEMO=1 is the public demo: published
+# analyst keys, payment webhook and batch upload refused. For real data leave RUSETECT_DEMO unset and export
+# RUSETECT_ANALYST_KEYS and the secrets in docs/RUNBOOK.md section 9 (docs/PILOT_ONBOARDING.md).
 #   docker compose -f deploy/docker-compose.yml run --rm replay      # streams a payments CSV through the workers
 # Redis-backed indexed alert pages, after every live alert writer has been upgraded:
 #   REDIS_URL=redis://redis:6379/0 RUSETECT_ALERT_INDEX=1 docker compose -f deploy/docker-compose.yml up --build
@@ -14,7 +17,16 @@ services:
     build: {context: .., dockerfile: deploy/Dockerfile}
     ports: ["8000:8000"]
     environment:
-      RUSETECT_DEMO: "1"  # local demo; for real use set RUSETECT_ANALYST_KEYS and the production secrets
+      # passed through from the shell; unset there means unset here
+      RUSETECT_DEMO:
+      RUSETECT_ANALYST_KEYS:
+      RUSETECT_SIGNING_KEY:
+      RUSETECT_CONSORTIUM_SECRET:
+      RUSETECT_HASH_SALT:
+      RUSETECT_WEBHOOK_SECRET:
+      RUSETECT_WEBHOOK_SECRET_PREVIOUS:
+      RUSETECT_TRUST_PROXY:
+      RUSETECT_REDIS_PREFIX:  # give a demo and a real deployment sharing one Redis different prefixes
       REDIS_URL: "${REDIS_URL:-}"
       RUSETECT_ALERT_INDEX: "${RUSETECT_ALERT_INDEX:-0}"  # authoritative Redis reads during mixed-version rollouts
   worker-0:
