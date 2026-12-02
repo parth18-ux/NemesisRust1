@@ -84,8 +84,8 @@ python service/scale/worker.py --partition 0 &
 python service/scale/worker.py --partition 1 &
 python service/scale/replay.py --csv path/to/HI-Small_Trans.csv --partitions 2 --limit 200000
 
-# Docker (Redis + API + two workers)
-docker compose -f deploy/docker-compose.yml up --build
+# Docker (Redis + API + two workers); the API needs a mode: RUSETECT_DEMO=1 here, analyst keys for real data
+RUSETECT_DEMO=1 docker compose -f deploy/docker-compose.yml up --build
 ```
 
 `deploy/docker-compose.yml` was written for a machine with Docker; this workspace has no Docker daemon, so the

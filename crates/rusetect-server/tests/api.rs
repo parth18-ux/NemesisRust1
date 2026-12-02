@@ -970,3 +970,12 @@ async fn message_history_is_redacted_filtered_and_bounded() {
     assert_eq!(full["stored"].as_u64(), Some(rusetect_server::MSG_LOG_MAX as u64));
     assert_eq!(full["messages"].as_array().unwrap().len(), rusetect_server::MSG_LOG_MAX);
 }
+
+/// The compose API takes its mode from the shell: pinning RUSETECT_DEMO=1 there would refuse a real deployment's
+/// payment webhook and batch upload (T-02).
+#[test]
+fn compose_api_does_not_pin_demo_mode() {
+    let f = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/docker-compose.yml")).unwrap();
+    let line = f.lines().find(|l| l.trim_start().starts_with("RUSETECT_DEMO:")).expect("api passes RUSETECT_DEMO through");
+    assert_eq!(line.trim(), "RUSETECT_DEMO:", "RUSETECT_DEMO must come from the shell, not be set in the compose file");
+}

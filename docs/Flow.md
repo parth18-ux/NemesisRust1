@@ -108,4 +108,4 @@ Adoption scripts write served model files only when their pre-registered rule pa
 | Tests | `crates/rusetect-server/tests/api.rs` | fail-closed config, hardened risk ignores format, pair risk adds up, validation lists |
 | Research | `research/*.py` | full HI-Small, transfer, unified training, other datasets, hardening, pooled hardening, structuring, evasion suite |
 | Docs | `docs/MODEL_CARD.md`, `docs/PILOT.md`, `docs/decision.md`, `docs/Flow.md`, README | generated or new |
-| Deploy | `deploy/docker-compose.yml`, `run_local.ps1`, Vercel env `RUSETECT_DEMO=1` | explicit demo mode |
+| Deploy | `deploy/docker-compose.yml`, `run_local.ps1`, Vercel env `RUSETECT_DEMO=1` | mode chosen by the operator: compose passes `RUSETECT_DEMO` and the keys through from the shell; `run_local.ps1` defaults to demo only when neither `RUSETECT_DEMO` nor `RUSETECT_ANALYST_KEYS` is set |
