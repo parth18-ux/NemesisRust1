@@ -175,8 +175,9 @@ SLA computation, audit chain.
 
 **W1f Narrative and verification.** `GET /api/v2/alerts/{id}/narrative` and
 `GET /api/v2/investigations/{id}/narrative` (see "AI-assisted investigation" above).
-`POST /api/v2/verify` recomputes an evidence pack's `pack_hash` and checks its signature against the public
-key, returning which check passed. There is no server report route: the website builds the printable investigation
+`POST /api/v2/verify` takes `signed_fields` and a `signature`, checks the Ed25519 signature over those fields against
+the server's public key and returns `{"valid": bool}`; it does not recompute `pack_hash`. The website sends the pack's
+`pack_hash` and `alert_id` as the signed fields. There is no server report route: the website builds the printable investigation
 report in the browser at `#/reports/{id}` (`service/static/assets/js/reports.js`, see [API.md](API.md), "Investigation
 report (website)") from the investigation, narrative, `/api/v2/verify` and `/api/v2/audit` responses. Tests: determinism, every statement sourced, tamper detection.
 
