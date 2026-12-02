@@ -6,7 +6,8 @@ evidence, and a reconciliation of `docs/SECURITY_REVIEW.md` findings F1 to F11 a
 
 - **Basis.** Code on branch `ccr-a05856fa-mavodd` at `eea942c` (PR #52 head, since merged to main as `4b73bc3`), read on
   29 November 2026, with the changes of PR #54 (T-02 demo ingress guard, build commit in `/api/health`, Redis URL
-  check; merged to main as `2ca94e6` on 1 December 2026) noted where they apply. Line numbers refer to main at `2ca94e6`.
+  check; merged to main as `2ca94e6` on 1 December 2026) noted where they apply. Line numbers refer to main at `2ca94e6` and were checked
+  unchanged at `99cc2d7` (PR #53 and PR #56 merged on 2 December 2026; neither changes server source).
   No test was run for this document; "test evidence" names a test that exists in the tree and is run by CI
   (`.github/workflows/ci.yml`), whose checks were green at `eea942c`.
 - **Limits.** This is an internal review by the team that wrote the code. There has been **no external penetration
@@ -34,7 +35,7 @@ evidence, and a reconciliation of `docs/SECURITY_REVIEW.md` findings F1 to F11 a
 
 | Variant | Description | Configuration | Data allowed |
 |---|---|---|---|
-| V1 Public demo | Vercel function `api/rusetect.rs`, same `build_app` as the binary | `RUSETECT_DEMO=1`, no analyst keys, in-memory store, ephemeral signing key, CORS `*`; the webhook and `/api/v2/payments/batch` answer `403` `demo_mode_ingress_refused` (PR #54) | Synthetic only. Remaining risk (T-02): Redis is not refused in demo mode, so a Redis database or key prefix shared with a real deployment would be public |
+| V1 Public demo | Vercel function `api/rusetect.rs`, same `build_app` as the binary | `RUSETECT_DEMO=1`, no analyst keys, in-memory store, ephemeral signing key, CORS `*`; the webhook and `/api/v2/payments/batch` answer `403` `demo_mode_ingress_refused` (PR #54); PR #56 keeps the compose and `run_local.ps1` paths from pinning demo mode | Synthetic only. Remaining risk (T-02): Redis is not refused in demo mode, so a Redis database or key prefix shared with a real deployment would be public |
 | V2 Shadow pilot | One `rusetect-server` binary inside the bank's network (`docs/PILOT.md`) | Analyst keys and all production secrets set; memory or bank Redis | Bank data under a written agreement |
 | V3 Scaled mode | API plus one `rusetect-worker` per partition on Redis (`deploy/`, `docs/live.md` section 6) | As V2, plus `REDIS_URL`, `PARTITION` | As V2 |
 
@@ -62,7 +63,7 @@ Values are never recorded here. Read sites are in `crates/rusetect-server/src` u
 | Name | Kind | Read at | Effect, and behaviour when missing |
 |---|---|---|---|
 | `RUSETECT_ANALYST_KEYS` | Secret | `crates/rusetect/src/security.rs:63`; checked by `check_config` (`lib.rs:577`) | Keys and roles. Missing: refuses to start unless `RUSETECT_DEMO=1` |
-| `RUSETECT_DEMO` | Flag | `lib.rs:530` (via `missing_production_secrets`) | Only the exact value `1` opens demo mode, and only without analyst keys |
+| `RUSETECT_DEMO` | Flag | `lib.rs:530` (via `missing_production_secrets`) | Only the exact value `1` opens demo mode, and only without analyst keys. PR #56: `deploy/docker-compose.yml` takes it from the shell (`compose_api_does_not_pin_demo_mode`, `tests/api.rs`); `run_local.ps1` sets it only when neither it nor `RUSETECT_ANALYST_KEYS` is set |
 | `RUSETECT_SIGNING_KEY` | Secret | `crates/rusetect/src/security.rs:237` | Ed25519 seed. Required with analyst keys; demo: ephemeral key per process. A malformed value panics at start-up |
 | `RUSETECT_CONSORTIUM_SECRET` | Secret | `crates/rusetect/src/consortium.rs:44` | HMAC for identifiers. Required with analyst keys; demo: built-in demo secret |
 | `RUSETECT_HASH_SALT` | Secret | `crates/rusetect/src/context_rules.rs:37` | Salt for hashed identifiers. Required with analyst keys; demo: published demo salt |
@@ -70,7 +71,7 @@ Values are never recorded here. Read sites are in `crates/rusetect-server/src` u
 | `RUSETECT_WEBHOOK_SECRET_PREVIOUS` | Secret | `live.rs:1065` | Accepted next to the current secret during rotation; ignored if short |
 | `REDIS_URL`, `KV_URL` | Secret (holds credentials) | `live.rs:452`; `bin/worker.rs:6`, `bin/replay.rs:34` | Durable store. Missing: in memory. Rejected URL: in memory with `store.note` at `eea942c`; PR #54 makes `check_config` refuse to start on a URL that does not parse or has an unsupported scheme (`bad_redis_url_refuses_start`, `tests/api.rs`). Worker and replay default to a local `redis://` URL |
 | `UPSTASH_REDIS_REST_URL`, `KV_REST_API_URL` | Config | `live.rs:460` | Only produce a `store.note` telling the operator to connect the Redis URL |
-| `RUSETECT_REDIS_PREFIX` | Config | `live.rs:454` | Key namespace, default prefix in code |
+| `RUSETECT_REDIS_PREFIX` | Config | `live.rs:454` | Key namespace, default prefix in code. PR #56: one database or prefix per environment, never shared between a demo and real data (`docs/live.md`); passed through by `deploy/docker-compose.yml` |
 | `RUSETECT_ALERT_INDEX` | Config | `live.rs:455` | `1` enables the indexed paged alert list (PR #52); cutover in `docs/RUNBOOK.md` section 5 |
 | `CORS_ORIGINS` | Config | `lib.rs:412` | Allowed origins. Missing: `*` |
 | `RUSETECT_RATE_LIMIT` | Config | `lib.rs:606` | Requests per 10 s per client, default in code |
@@ -181,7 +182,7 @@ gate itself is checked for every route and role by `route_role_table_is_current`
 | ID | Asset | Threat (STRIDE) | Mitigation in code (file:line) | Test evidence | Severity | Residual risk | Owner |
 |---|---|---|---|---|---|---|---|
 | T-01 | Every `/api` asset on V1 | E, I, T: public demo exposes every route and publishes the supervisor key (F8) | None in code by design; demo mode needs an explicit `RUSETECT_DEMO=1` (`lib.rs:528`) | `production_mode_requires_secrets` (`tests/api.rs`) covers the explicit flag only | High (as deployed) | Anyone can read, act, publish and reset on the demo; acceptable only while it holds synthetic data | Parth (O1 to O3) |
-| T-02 | Bank data | I: demo mode accepts real-data ingress (webhook secret or Redis attached to a demo deployment) | PR #54: `refuse_in_demo` (`lib.rs:551`, called at `live.rs:1059` and `lib.rs:1512`) answers `403` `demo_mode_ingress_refused` on the webhook and `/api/v2/payments/batch` while `RUSETECT_DEMO=1`; documented in `SECURITY_REVIEW.md` section 12 | `demo_mode_refuses_real_ingress_and_keeps_demo_data` (`tests/demo_ingress.rs`, PR #54) | High | Status: mitigated in #54 (webhook + batch refused in demo). Remaining risk of T-02, with no technical control: the interactive routes (`/api/v2/payment`, `/assess` and the like) still store and publicly show whatever a visitor types, so the demo must never receive real data. Remaining risk of T-02: Redis is not refused in demo mode (a demo that survives cold starts needs it, `SECURITY_REVIEW.md` O3), so a Redis database or key prefix shared with a real deployment would show its accounts and amounts to anyone | Claude (code guard); Parth |
+| T-02 | Bank data | I: demo mode accepts real-data ingress (webhook secret or Redis attached to a demo deployment) | PR #54: `refuse_in_demo` (`lib.rs:551`, called at `live.rs:1059` and `lib.rs:1512`) answers `403` `demo_mode_ingress_refused` on the webhook and `/api/v2/payments/batch` while `RUSETECT_DEMO=1`; documented in `SECURITY_REVIEW.md` section 12. PR #56: demo deployment paths no longer pin demo mode, and Redis is scoped per environment (`docs/live.md`) | `demo_mode_refuses_real_ingress_and_keeps_demo_data` (`tests/demo_ingress.rs`, PR #54); `compose_api_does_not_pin_demo_mode` (`tests/api.rs`, PR #56) | High | Status: mitigated in #54 (webhook + batch refused in demo). Remaining risk of T-02, with no technical control: the interactive routes (`/api/v2/payment`, `/assess` and the like) still store and publicly show whatever a visitor types, so the demo must never receive real data. Remaining risk of T-02: Redis is not refused in demo mode (a demo that survives cold starts needs it, `SECURITY_REVIEW.md` O3), so a Redis database or key prefix shared with a real deployment would show its accounts and amounts to anyone | Claude (code guard); Parth |
 | T-03 | Configured deployment | S: server runs with demo keys or demo secrets by mistake | Fail closed: `missing_production_secrets` and `check_config` (`lib.rs:528-584`), `parse_keys` (`security.rs:40`) | `production_mode_requires_secrets` (`tests/api.rs`), `production_gate_and_key_validation` (`security.rs`) | High | Malformed `RUSETECT_SIGNING_KEY` panics at start-up rather than giving the check's message (still fails closed) | Claude |
 | T-04 | API access | S, E: static analyst keys never expire, cannot be revoked without a redeploy, no SSO or MFA (S-01, S-02) | Keys of 16+ characters, constant-time lookup (`security.rs:79`), refused keys logged by fingerprint (`auth_failure_line`, `lib.rs:627`) | `key_lookup_is_exact` (`security.rs`), `auth_failure_line_never_holds_the_key` (`lib.rs`) | High (for a pilot) | A leaked key works until the environment is changed | Claude; Parth |
 | T-05 | Role boundaries | E: a role acts beyond its reach | `gate` (`security.rs:117`), `REVIEW_ROUTES` (`security.rs:97`), `allowed` (`security.rs:138`), `require_reader` (`lib.rs:1025`), handler role checks (`lib.rs:1057`, `lib.rs:1321`) | `route_role_table_is_current` (gate only), `configured_keys_gate_reads_and_case_work_by_role` (HTTP, configured keys), `nonce_rate_limit_roles` (`security.rs`) | High | Review, consortium publish (bank pinned outside demo, `lib.rs:1325`), demo reset/next and `/v2/demo/analysts` have no HTTP test with configured keys (gap G-14) | Claude |
@@ -221,7 +222,7 @@ No threat is rated Critical. High threats where the mitigation or the test is mi
 | ID | Missing | Next step |
 |---|---|---|
 | T-01 | No code mitigation (configuration only) | Parth actions O1 to O3 of `SECURITY_REVIEW.md` |
-| T-02 | Code guard and test merged with PR #54 (`2ca94e6`); the interactive-route and shared-Redis residuals have no code control | Never send real data to the demo; give every demo its own Redis database or key prefix (`docs/RUNBOOK.md`, PR #54) (S-05) |
+| T-02 | Code guard and test merged with PR #54 (`2ca94e6`); deployment paths and per-environment Redis scoping with PR #56 (`99cc2d7`); the interactive-route and shared-Redis residuals have no code control | Never send real data to the demo; give every demo its own Redis database or key prefix (`docs/RUNBOOK.md`, PR #54) (S-05) |
 | T-04 | No expiry, revocation or SSO; tests cover lookup only | S-01, S-02 |
 | T-05 | HTTP tests with configured keys missing for review, consortium publish, demo reset/next and `/v2/demo/analysts` | Extend `tests/intel_auth.rs` (G-14) |
 | T-24 | No tenant control or test | Record the single-tenant deployment decision under S-03, or build tenant ids with negative tests |

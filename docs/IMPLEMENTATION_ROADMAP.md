@@ -175,10 +175,10 @@ SLA computation, audit chain.
 
 **W1f Narrative and verification.** `GET /api/v2/alerts/{id}/narrative` and
 `GET /api/v2/investigations/{id}/narrative` (see "AI-assisted investigation" above).
-`POST /api/v2/evidence/verify` recomputes an evidence pack's `pack_hash` and checks its signature against the public
-key, returning which check passed. `GET /api/v2/investigations/{id}/report` returns a printable HTML report
-(case details, transactions, relationships, model outputs, signals, provenance, notes, timestamps, audit) with the
-verification result embedded only if it succeeded. Tests: determinism, every statement sourced, tamper detection.
+`POST /api/v2/verify` recomputes an evidence pack's `pack_hash` and checks its signature against the public
+key, returning which check passed. There is no server report route: the website builds the printable investigation
+report in the browser at `#/reports/{id}` (`service/static/assets/js/reports.js`, see [API.md](API.md), "Investigation
+report (website)") from the investigation, narrative, `/api/v2/verify` and `/api/v2/audit` responses. Tests: determinism, every statement sourced, tamper detection.
 
 **W1g Messages and behaviour summaries.** A bounded log of scored messages (redacted text, band, workflow, tactics,
 entities, linked alerts) with `GET /api/v2/messages?q=&band=&limit=`; `GET /api/v2/behaviour/summary` (typing checks,
