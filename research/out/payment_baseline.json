@@ -1,0 +1,299 @@
+{
+  "task": "ML-01 payment artifact baseline and historical source inventory",
+  "status": "artifact baseline verified; historical dataset provenance in progress",
+  "reference_commit": "8797f37711bd7d520f5ad580ce0257b83fa27717",
+  "scope": "Checked-in payment scoring and drift artifacts, plus historical pooled-source metadata. The artifact fingerprints pin committed model bytes. Source metadata and row cutoffs come from the archived training report and loader. Exact historical input files and their terms remain unverified.",
+  "artifacts": {
+    "service/models/cascade_config.json": {
+      "role": "Cascade feature order, encodings and thresholds",
+      "sha256": "8cda2d5dc59249af415ac0fcad398201f8ae809fe804717acb012c410578e081",
+      "bytes": 2086
+    },
+    "service/models/l1_gatekeeper.json": {
+      "role": "L1 XGBoost gatekeeper",
+      "sha256": "3f36b441ddc305149f08687b231a182188a5bcdd5183f638e24c962a465750c9",
+      "bytes": 37270
+    },
+    "service/models/l2_xgb.json": {
+      "role": "L2 XGBoost scorer",
+      "sha256": "1e34546c727e1cbed76d032151c233f7117ce6ac3409dc9f82f8731c45fbd2e6",
+      "bytes": 2372119
+    },
+    "service/models/l2_lgbm.json": {
+      "role": "L2 LightGBM scorer",
+      "sha256": "e0cce62421a3089aba0f61c00b438db7a9d05f3056c3c5b2634eac8f9005bb96",
+      "bytes": 13746029
+    },
+    "service/models/hardening.json": {
+      "role": "Pooled model feature order, score maps and thresholds",
+      "sha256": "82095beaace714cb3cdebfd4d4eb2c94e2430194a8384f1e5fb75d8d4b1183bc",
+      "bytes": 9155
+    },
+    "service/models/hardening_xgb.json": {
+      "role": "Pooled format-free XGBoost scorer",
+      "sha256": "b553ef1c34a8827fd21ee7288837fe7b621963920a9c8692eca84b28b6e14bb0",
+      "bytes": 5950280
+    },
+    "service/models/drift_reference.json": {
+      "role": "Drift monitoring reference",
+      "sha256": "9dbcf2d0934a4b11077505566af06a17a8c9a6fcd53c2250e87cf62e3a3e4219",
+      "bytes": 1849
+    }
+  },
+  "feature_sets": {
+    "cascade": {
+      "config": "service/models/cascade_config.json",
+      "count": 31
+    },
+    "pooled": {
+      "config": "service/models/hardening.json",
+      "count": 29,
+      "excluded": [
+        "fmt_code",
+        "cur_code"
+      ]
+    }
+  },
+  "historical_split": {
+    "protocol": "The archived loader splits each original chronologically ordered dataset by zero-based row index. Training is [0, train_end), validation is [train_end, validation_end), and test is [validation_end, rows). Cutoffs use the original row count before the loader subsamples genuine rows.",
+    "pooled_training": "The loader retains positives and subsamples genuine rows. The training procedure uses sampling weights and gives equal total weight to each dataset.",
+    "validation": "Previously used for pooled adoption comparisons. HI-Small validation supplied the calibration and threshold reference.",
+    "test": "Historical test results have been accessed. A sealed confirmation cohort is still required."
+  },
+  "datasets": {
+    "hismall": {
+      "source": "IBM AMLworld (Altman et al.), HI-Small",
+      "domain": "bank transfer",
+      "labels": "simulated laundering",
+      "cascade_training": true,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 5078345,
+        "train_positives": 2298,
+        "test_positives": 1797
+      },
+      "additional_use": "Historical calibration, threshold and candidate selection, and descriptive test reports. See decisions 8an and 8ao.",
+      "pooled_row_cutoffs": {
+        "train_end": 3047007,
+        "validation_end": 4062676
+      }
+    },
+    "himed": {
+      "source": "IBM AMLworld (Altman et al.), HI-Medium",
+      "domain": "bank transfer",
+      "labels": "simulated laundering",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 31898238,
+        "train_positives": 15536,
+        "test_positives": 10642
+      },
+      "8an_raw_download_sha256": "3126afb8155e7c8815d62bc5370549a7b5ae6bf7dfe872b3cd7813e66a3d7ff5",
+      "raw_hash_scope": "Published 8an raw download. Identity with the historical pooled input is unverified.",
+      "pooled_row_cutoffs": {
+        "train_end": 19138942,
+        "validation_end": 25518590
+      }
+    },
+    "hi_large": {
+      "source": "IBM AMLworld (Altman et al.), HI-Large",
+      "domain": "bank transfer",
+      "labels": "simulated laundering",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 179702229,
+        "train_positives": 108032,
+        "test_positives": 71304
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 107821337,
+        "validation_end": 143761783
+      }
+    },
+    "li_small": {
+      "source": "IBM AMLworld (Altman et al.), LI-Small",
+      "domain": "bank transfer",
+      "labels": "simulated laundering",
+      "cascade_training": true,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 6924049,
+        "train_positives": 1813,
+        "test_positives": 925
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 4154429,
+        "validation_end": 5539239
+      }
+    },
+    "li_medium": {
+      "source": "IBM AMLworld (Altman et al.), LI-Medium",
+      "domain": "bank transfer",
+      "labels": "simulated laundering",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 31251483,
+        "train_positives": 8137,
+        "test_positives": 3783
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 18750889,
+        "validation_end": 25001186
+      }
+    },
+    "li_large": {
+      "source": "IBM AMLworld (Altman et al.), LI-Large",
+      "domain": "bank transfer",
+      "labels": "simulated laundering",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 176066557,
+        "train_positives": 54557,
+        "test_positives": 25149
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 105639934,
+        "validation_end": 140853245
+      }
+    },
+    "samld": {
+      "source": "SAML-D (Oztas et al.)",
+      "domain": "bank transfer",
+      "labels": "simulated laundering",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 9504852,
+        "train_positives": 5742,
+        "test_positives": 2143
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 5702911,
+        "validation_end": 7603881
+      }
+    },
+    "amlgentex": {
+      "source": "AMLgentex Sweden difficult (\u00d6stman et al.)",
+      "domain": "instant payment",
+      "labels": "simulated suspicious-activity labels",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 7648937,
+        "train_positives": 79731,
+        "test_positives": 26285
+      },
+      "provenance_gap": "The pooled record does not pin the exact source revision. The separate Sweden 100K transfer experiment does not identify these pooled input bytes.",
+      "pooled_row_cutoffs": {
+        "train_end": 4589362,
+        "validation_end": 6119149
+      }
+    },
+    "banksim": {
+      "source": "BankSim (Lopez-Rojas and Axelsson)",
+      "domain": "card payment",
+      "labels": "simulated card fraud",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 594643,
+        "train_positives": 4596,
+        "test_positives": 1280
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 356785,
+        "validation_end": 475714
+      }
+    },
+    "sparkov": {
+      "source": "Sparkov fraud detection dataset",
+      "domain": "card payment",
+      "labels": "simulated card fraud",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 1852394,
+        "train_positives": 6401,
+        "test_positives": 1349
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 1111436,
+        "validation_end": 1481915
+      }
+    },
+    "paysim": {
+      "source": "PaySim (Lopez-Rojas et al.)",
+      "domain": "mobile money",
+      "labels": "simulated mobile-money fraud",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 6362620,
+        "train_positives": 3189,
+        "test_positives": 4254
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 3817572,
+        "validation_end": 5090096
+      }
+    },
+    "tabformer": {
+      "source": "IBM TabFormer (Padhi et al.)",
+      "domain": "card payment",
+      "labels": "simulated card fraud",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 24386900,
+        "train_positives": 18064,
+        "test_positives": 4833
+      },
+      "pooled_row_cutoffs": {
+        "train_end": 14632140,
+        "validation_end": 19509520
+      }
+    },
+    "ieee": {
+      "source": "IEEE-CIS Fraud Detection (Vesta, labelled competition training partition)",
+      "domain": "card-not-present payment",
+      "labels": "observed card fraud",
+      "cascade_training": false,
+      "pooled_training": true,
+      "pooled_historical_counts": {
+        "rows": 590540,
+        "train_positives": 11988,
+        "test_positives": 4064
+      },
+      "entity_id_scope": "The converter builds payer and payee proxies. Cross-split proxy collisions and real-entity overlap remain unverified.",
+      "pooled_row_cutoffs": {
+        "train_end": 354324,
+        "validation_end": 472432
+      }
+    }
+  },
+  "prior_use_evidence": [
+    "service/models/cascade_config.json",
+    "research/unified_train.py",
+    "research/out/unified_train.json",
+    "research/pooled_hardening.py",
+    "research/out/pooled_hardening.json",
+    "research/card_convert.py",
+    "research/hardened_transfer.py",
+    "docs/DATASET_AUDIT.md",
+    "research/out/retrain_data_manifest.json",
+    "research/out/retrain_cohorts.json",
+    "docs/decision.md (8an, 8ao and 8ao-decision)",
+    "research/out/holdout_amlsim.json"
+  ],
+  "open_checks": [
+    "Pin exact historical raw and derived data revisions and hashes and verify lineage from source to model input.",
+    "Verify licences and access terms for the exact historical input files. This inventory records source identities and counts from the training report.",
+    "Audit duplicates and cross-split entity or proxy overlap, including across sibling generator datasets. Existing unseen-account tests cover selected positive training accounts.",
+    "Record label timing and maturity for any future partner cohort before evaluating it."
+  ],
+  "promotion_gate": "8ao defers 8an. Retain the incumbent until an eligible sealed confirmation cohort and independent review support a change."
+}
