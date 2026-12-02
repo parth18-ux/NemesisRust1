@@ -6,7 +6,8 @@ The harness (`e2e_bench read`) reports per-trial p50s but not the per-order pair
 This script pairs trial k of one revision with trial k of the other, per stage and endpoint (in the 8ar order
 M B B M M B B M, trial k of each revision are adjacent runs), and reports each difference with their median, min and
 max. A trial is the in-place rerun when the first attempt was invalid. A stage is "not computable" when either side has
-fewer than 2 valid trials, or when the file holds no per-trial p50. Stdlib only.
+fewer than 2 valid trials, or when the file holds no per-trial p50. A trial (revision, index) that appears twice in
+one stage is an error, not a silent overwrite. Stdlib only.
 
 Inputs: results/read_bench.json (8ar), results/read_bench_8ar*.json and results/read_bench_8as*.json.
 Roles: 8ar is main minus baseline (8ar report rule); 8as puts the candidate in the harness slot `baseline`, so it is
@@ -34,7 +35,13 @@ def pair_stage(trials, stage, cand, ref, endpoint):
     """trials: effective trials in run order. Returns the paired summary of one stage and endpoint."""
     side = {cand: {}, ref: {}}
     pos = {cand: {}, ref: {}}
+    seen = set()
     for i, t in enumerate(trials):
+        key = (t.get("revision"), t.get("trial"))
+        if t.get("stage") == stage and key in seen:
+            raise ValueError(f"stage {stage}: effective trial {key} appears twice; refusing to pick one")
+        if t.get("stage") == stage:
+            seen.add(key)
         if t.get("stage") == stage and t.get("revision") in side and t.get("valid") is True:
             v = p50(t, endpoint)
             if v is not None:
@@ -80,6 +87,11 @@ def self_check():
     assert effective({"valid": True, "trial": 1}) == {"valid": True, "trial": 1}
     r = pair_stage([{"revision": "m", "stage": 1, "trial": 1, "valid": True, "endpoints": {}}], 1, "b", "m", "E")
     assert not r["computable"] and "no per-trial p50" in r["reason"], r
+    try:
+        pair_stage(order + [t("m", 2, 99)], 1, "b", "m", "E")
+        raise AssertionError("a repeated effective trial was accepted")
+    except ValueError:
+        pass
 
 
 def main():
