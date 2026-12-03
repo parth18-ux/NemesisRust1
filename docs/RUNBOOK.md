@@ -12,7 +12,7 @@ database or key prefix (`RUSETECT_REDIS_PREFIX`), never one a real deployment wr
 
 | Signal | Where |
 |---|---|
-| `GET /api/health`: `ready`, `durable`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth` | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
+| `GET /api/health`: `ready`, `durable`, `store.kind`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth`. `ready` needs a loaded engine and, when Redis is configured, a reachable one; `store.kind` is `"memory"` in memory mode and `"redis"` otherwise | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
 | `GET /api/v2/drift` (any key): `status`, `reasons`, `score_psi`, `features`, `bands`; `/api/health` `drift` | the service itself (`crates/rusetect/src/drift.rs`) |
 | Webhook status codes (`401`, `403`, `409`, `429`, `503`) and their `detail`; `403` with `detail.code` `demo_mode_ingress_refused` means the deployment runs in demo mode (`RUSETECT_DEMO=1`), which refuses real payments | the sender's logs; the request log in Vercel |
 | Process log (stderr): start-up failures, `live store: ...`, refused API keys (`auth_failure_line`, key fingerprint only) | Vercel dashboard → project → Logs, or `vercel logs <deployment-url>`; under `deploy/`, `docker compose logs api` |
