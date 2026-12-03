@@ -57,6 +57,7 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
     assert_eq!((t["transaction"]["source"].as_str(), &t["transaction"]["risk"], &t["transaction"]["reasons"]), (Some("assess"), &fwd["payment"]["risk"], &fwd["payment"]["reasons"]));
 
     // consortium check is a write: channel and above; outside demo mode no demo key is listed, to anyone
+    // runs before the review below publishes 0200:MULE, so `flagged` is still false here
     let check = json!({"identifier": "0200:MULE"});
     assert_eq!(call(&app, "POST", "/api/v2/consortium/check", None, Some(check.clone())).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(call(&app, "POST", "/api/v2/consortium/check", Some("viewer-key-0123456789"), Some(check.clone())).await.0, StatusCode::FORBIDDEN);

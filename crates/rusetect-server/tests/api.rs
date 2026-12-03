@@ -1067,11 +1067,20 @@ async fn untested_routes_answer_over_http() {
     assert_eq!(t.post("/api/v2/verify", json!({"signed_fields": edited, "signature": sig})).await["valid"], false);
     assert_eq!(t.post("/api/v2/verify", json!({"signed_fields": fields, "signature": "AAAA"})).await["valid"], false);
     assert_eq!(t.req("POST", "/api/v2/verify", Some(json!({"signed_fields": fields})), &[]).await.0, StatusCode::UNPROCESSABLE_ENTITY);
-    // demo mode lists the demo keys; the campaigns and cases reads answer lists
+    // demo mode lists the demo keys; the campaigns and cases reads answer what the demo stream and a mule's forwards left
     let keys = t.get("/api/v2/demo/analysts").await;
     assert!(keys.as_array().unwrap().iter().any(|k| k["key"] == "demo-analyst-1"), "{keys}");
-    for path in ["/api/v2/campaigns", "/api/v2/cases?limit=5"] {
-        let (s, v, _) = t.req("GET", path, None, &[]).await;
-        assert!(s == StatusCode::OK && v.is_array(), "{path} {s} {v}");
+    t.post("/api/v2/demo/reset?warm=false", json!({})).await;
+    t.post("/api/v2/demo/next?n=2000", json!({})).await;
+    let pay = |from: &str, to: &str, min: usize, amount: f64| json!({"timestamp": format!("2022-09-09 {:02}:{:02}", 10 + min / 60, min % 60),
+        "from_bank": if from == "MULE" { "0200" } else { "0100" }, "from_account": from, "to_bank": if to == "MULE" { "0200" } else { "0300" },
+        "to_account": to, "amount_paid": amount, "payment_currency": "Rupee", "payment_format": "ACH"});
+    for (i, amt) in [9500.0, 12000.0, 18000.0, 14500.0, 9900.0, 16500.0].into_iter().enumerate() {
+        t.post("/api/v2/assess", pay(&format!("V{i}"), "MULE", i * 7, amt)).await;
+        t.post("/api/v2/assess", pay("MULE", "COLL", i * 7 + 1, (amt * 98.0f64).round() / 100.0)).await;
     }
+    let (s, v, _) = t.req("GET", "/api/v2/campaigns", None, &[]).await;
+    assert!(s == StatusCode::OK && v.as_array().unwrap().iter().any(|c| c["payees"] == json!(["0300:COLL"])), "campaigns {s} {v}");
+    let (s, v, _) = t.req("GET", "/api/v2/cases?limit=5", None, &[]).await;
+    assert!(s == StatusCode::OK && v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|c| c["case_id"].is_string())), "cases {s} {v}");
 }
