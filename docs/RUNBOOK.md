@@ -119,7 +119,7 @@ Steps:
 
 ### Indexed Redis alert pages
 
-With Redis configured, paged `GET /api/v2/alerts` reads the authoritative alert hash by default. This preserves
+With Redis configured, `GET /api/v2/alerts` (every call returns one page) reads the authoritative alert hash by default. This preserves
 visibility of updates from older writers during a rolling deployment. Indexed steady-state performance requires
 `RUSETECT_ALERT_INDEX=1` on the reader instances.
 

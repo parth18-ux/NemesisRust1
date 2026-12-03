@@ -3,7 +3,7 @@
 // network excerpt, a merged timeline, comments, evidence packs, the ledger history and every case action
 // (POST /api/v2/investigations/{id}/actions, a fresh X-Nonce each). Closing takes two people (four-eyes): the server
 // enforces it; the page shows the rule and disables Approve for the requester when it knows who is acting (demo keys).
-import {api, demoKeys, currentAnalyst, getKey} from "./api.js";
+import {api, apiAll, demoKeys, currentAnalyst, getKey} from "./api.js";
 import {$, html, num, money, fixed, words, bandPill, prioPill, toast, applyWidths} from "./util.js";
 import {evidenceRow, wireEvidence} from "./evidence.js";
 import {miniNetwork} from "./network.js";
@@ -141,7 +141,7 @@ async function renderCase(main, ctx, id) {
   }
   const inv = d.investigation, alerts = d.alerts || [];
   const [me, keys, alertList, audit, txList] = await Promise.all([
-    currentAnalyst(), demoKeys(), api("/v2/alerts").catch(() => []), api("/v2/audit").catch(() => null),
+    currentAnalyst(), demoKeys(), apiAll("/v2/alerts", "alerts", "offset").then((p) => p.alerts).catch(() => []), apiAll("/v2/audit", "entries", "before").catch(() => null),
     Promise.allSettled(alerts.map((a) => api("/v2/transactions/" + enc(a.event_id || a.alert_id)))),
   ]);
   if (!ctx.isCurrent()) return;

@@ -90,6 +90,17 @@ def fixed_budget(rows, log, d, budget):
     }
 
 
+def get_all(base, path, key, items, cursor):
+    """Every page of a paged list (GET /api/v2/alerts by offset, /api/v2/audit by before): the first answer, with
+    `items` holding the rows of all pages."""
+    _, first = get(base, path, key)
+    p, rows = first, first[items]
+    while p.get("next") is not None:
+        _, p = get(base, f"{path}?{cursor}={p['next']}", key)
+        rows = p[items] + rows if cursor == "before" else rows + p[items]
+    return {**first, items: rows}
+
+
 def get(base, path, key=None):
     req = urllib.request.Request(base + path, headers={"X-Analyst-Key": key} if key else {})
     try:
@@ -146,13 +157,13 @@ def main():
             first = sender(fx, url, env, log1)
             live_no_key = get(base, "/api/v2/live")[0]
             _, live = get(base, "/api/v2/live", key)
-            _, alerts = get(base, "/api/v2/alerts", key)
-            _, audit = get(base, "/api/v2/audit", key)
+            alerts = get_all(base, "/api/v2/alerts", key, "alerts", "offset")["alerts"]
+            audit = get_all(base, "/api/v2/audit", key, "entries", "before")
             drift_code, drift = get(base, "/api/v2/drift", key)
             _, health = get(base, "/api/health")
             second = sender(fx, url, env, log2)
-            _, alerts2 = get(base, "/api/v2/alerts", key)
-            _, audit2 = get(base, "/api/v2/audit", key)
+            alerts2 = get_all(base, "/api/v2/alerts", key, "alerts", "offset")["alerts"]
+            audit2 = get_all(base, "/api/v2/audit", key, "entries", "before")
             budget = fixed_budget(rows, log1, d, a.reviews_per_day)
             rows = [json.loads(x) for x in open(log1)]
             rows2 = [json.loads(x) for x in open(log2)]

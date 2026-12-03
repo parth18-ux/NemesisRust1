@@ -106,12 +106,12 @@ Query: `account` (required), `bank`, `depth` (1 to 3, default 1), `from`, `to`, 
 
 ## GET /api/v2/alerts
 
-Without a query (or with `status` only) the answer is what it always was: a plain array of alerts, newest first. Each
-alert now also carries `demo`: `true` for an alert opened by `POST /api/v2/assess` on a demo-mode instance (public demo
+Every answer is one page, newest first; without parameters it is the newest 200 alerts and a `next` cursor (until
+P-01 it was a plain array of every alert). Each alert carries `demo`: `true` for an alert opened by `POST /api/v2/assess` on a demo-mode instance (public demo
 keys, replays and fictional fixtures), `false` for every alert from the signed webhook and on an instance with
 configured keys. The website labels only the `demo: true` rows as demonstration data.
 
-Any of these parameters returns one page, searched, filtered and sorted by the server:
+The page is searched, filtered and sorted by the server:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -120,10 +120,11 @@ Any of these parameters returns one page, searched, filtered and sorted by the s
 | `band` | `allow`, `verify`, `hold`, `block` |
 | `state`, `priority`, `assigned_to` | the triage fields; `priority=none` and `assigned_to=unassigned` find the unset ones |
 | `demo` | `true` or `false` |
-| `sort`, `order` | `time` (payment time, the default), `score`, `id`, `priority`, `assignee`, `status`, `source`, `typology`, `entity`, `txn`; `asc` or `desc` (default `desc` for time, score and priority) |
-| `limit`, `offset` | page size 1 to 200 (default 50) and start |
+| `sort`, `order` | none (arrival order, newest first, the default), `time` (payment time), `score`, `id`, `priority`, `assignee`, `status`, `source`, `typology`, `entity`, `txn`; `asc` or `desc` (default `desc` for time, score and priority; with no `sort`, `order=asc` returns the oldest-arrived first) |
+| `limit`, `offset` | page size 1 to 200 (default 200) and start |
 
-Answer: `alerts` (the page), `total` (matching), `all` (before the filters), `offset`, `limit`, `sort`, `order`,
+Answer: `alerts` (the page), `total` (matching), `all` (before the filters), `offset`, `limit`, `next` (the `offset`
+of the following page, or `null` on the last), `sort`, `order`,
 `assignees` (every assignee, for a filter list) and `demo` (how many matching alerts are demo). A bad `sort`, `order`,
 `demo` or a non-number `limit` or `offset` is a `422`.
 
@@ -259,6 +260,14 @@ Every triage and every investigation action appends an entry to the hash-chained
 `chain_valid`): `alert_triage` (alert, analyst, changes) and `case_event` (investigation, analyst, action, status,
 detail). Comment and reason texts stay in the alert or investigation; the ledger holds their SHA-256. An
 investigation's `history` rows carry the `ledger_seq` and `ledger_hash` of their entries.
+
+`GET /api/v2/audit` answers one page: the newest `limit` entries (1 to 200, default 200) with `seq` below `before`
+(default: all), oldest first, plus `total`, `limit`, `next` (the `before` of the preceding page, or `null` at the
+first entry) and `chain_valid`: entries appended since the last check verified; full chain verified by tests and
+`verify_chain`. Pass `before=next` until `next` is `null` to read every entry.
+The server re-hashes only the entries added since its last check (it remembers the length and last hash of the
+checked prefix and starts again from the first entry after a truncate or reset); a full check of every entry runs in
+the tests (`ReviewDesk::verify_chain`). A bad `limit` or `before` is a `422`.
 
 ## Memory and Redis
 

@@ -478,7 +478,7 @@ async fn the_narrative_draft_is_typed_sourced_deterministic_and_decides_nothing(
     let audit = ok(&app, "/api/v2/audit").await;
     let seqs: BTreeSet<u64> = audit["entries"].as_array().unwrap().iter().filter_map(|e| e["seq"].as_u64()).collect();
     let inv = ok(&app, &format!("/api/v2/investigations/{case}")).await;
-    let known: BTreeSet<String> = alerts_before.as_array().unwrap().iter().filter_map(|a| a["alert_id"].as_str().map(String::from)).collect();
+    let known: BTreeSet<String> = alerts_before["alerts"].as_array().unwrap().iter().filter_map(|a| a["alert_id"].as_str().map(String::from)).collect();
     let items = st.iter().chain(n["suggested_checks"].as_array().unwrap()).chain(n["open_questions"].as_array().unwrap());
     let mut checked = 0;
     for s in items {

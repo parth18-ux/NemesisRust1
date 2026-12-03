@@ -202,7 +202,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     }
     const api = await (await page.request.get(BASE + "/api/v2/alerts?q=COLL01&limit=1")).json();
     assert(api.alerts.length === 1 && api.total >= 1 && typeof api.all === "number", "paged API form");
-    assert(Array.isArray(await (await page.request.get(BASE + "/api/v2/alerts")).json()), "no parameter: the plain array as before");
+    const first = await (await page.request.get(BASE + "/api/v2/alerts")).json();
+    assert(Array.isArray(first.alerts) && first.limit === 200 && first.offset === 0 && "next" in first, "no parameter: the newest page and next");
   });
 
   await check("alerts: sort by every column, risk both ways, server-side", async () => {
@@ -229,7 +230,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const rows = await page.locator("#al-table tbody tr[data-id]").count();
     assert(rows > 0 && await page.locator("#al-table tbody tr[data-id] .p-demo").count() === rows, "every demo row has its Demo label");
     assert(/marked Demo/.test(await page.textContent("#al-demo")) && await page.locator("#al-demo").isVisible(), "banner");
-    const all = await (await page.request.get(BASE + "/api/v2/alerts")).json();
+    const all = (await (await page.request.get(BASE + "/api/v2/alerts")).json()).alerts;
     assert(all.every((a) => a.demo === true), "/assess alerts on a demo instance carry demo: true");
     // the signed webhook's alerts are a bank's events; tests/intel.rs checks they carry demo: false
     await alertsReq(() => page.click("#al-refresh"));
@@ -301,7 +302,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("#al-triage [type=submit]");
     await page.waitForSelector("#al-tmsg .msg.ok", {timeout: 10000});
     assert(await page.locator("#al-drawer .log b", {hasText: "escaped"}).count() === 0, "comment HTML was not escaped");
-    const a = (await (await page.request.get(BASE + "/api/v2/alerts")).json()).find((x) => x.alert_id === triaged);
+    const a = (await (await page.request.get(BASE + "/api/v2/alerts?q=" + triaged)).json()).alerts.find((x) => x.alert_id === triaged);
     assert(a.workflow.priority === "critical" && a.workflow.assignee === me && a.workflow.state === "in_progress", JSON.stringify(a.workflow));
     await page.keyboard.press("Escape");
     const row = page.locator(`#al-table tr[data-id="${triaged}"]`);
@@ -311,7 +312,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   await check("alerts: review decisions in the drawer: two analysts for a block, the same analyst cannot approve twice", async () => {
     const pick = async (role, n = 0) => { const o = page.locator("#who-key option", {hasText: `(${role})`}).nth(n);
       await page.selectOption("#who-key", await o.getAttribute("value")); await page.waitForSelector("#al-table tbody [data-open]"); return (await o.textContent()).split(" ")[0]; };
-    const all = await (await page.request.get(BASE + "/api/v2/alerts?status=open")).json();
+    const all = (await (await page.request.get(BASE + "/api/v2/alerts?status=open")).json()).alerts;
     const [blockId, holdId] = [all.at(-1).alert_id, all.at(-2).alert_id];
     const open = async (id) => { await page.goto(BASE + "/app#/alerts/" + id); await page.waitForSelector(`#al-drawer h2:has-text("${id}")`); };
     await pick("viewer");
@@ -475,6 +476,18 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const t = await page.textContent(".ws");
     for (const s of ["due in", "case: opened", "payment", "ledger chain valid", "file upload is not supported", "four-eyes"]) assert(t.includes(s), "missing: " + s);
     assert(await page.locator('.ws a[href^="#/transactions/"]').count() > 0, "transaction links");
+    // every ledger entry of the case's alerts is listed, not only the first one per alert
+    const ids = new Set((await (await page.request.get(BASE + "/api/v2/investigations/" + caseId)).json()).alerts.map((a) => a.alert_id));
+    const t1 = await page.request.post(BASE + `/api/v2/alerts/${[...ids][0]}/triage`, {headers: {"X-Analyst-Key": (await who("analyst")).key, "X-Nonce": "smoke-" + Date.now(), "content-type": "application/json"},
+      data: {comment: "Smoke: second ledger entry for this alert"}});
+    assert(t1.ok(), "triage: " + t1.status());
+    await ws(caseId);
+    let entries = [], p = await (await page.request.get(BASE + "/api/v2/audit")).json();
+    for (entries = p.entries; p.next != null; entries = p.entries.concat(entries)) p = await (await page.request.get(BASE + "/api/v2/audit?before=" + p.next)).json();
+    const want = entries.filter((e) => e.case_id === caseId || ids.has(e.alert_id)).map((e) => String(e.seq));
+    assert(entries.filter((e) => ids.has(e.alert_id)).length > ids.size, "need an alert with more than one ledger entry");
+    const shown = await page.locator('.ws tr[data-focus^="ledger-"]').evaluateAll((trs) => trs.map((t) => t.dataset.focus.slice(7)));
+    assert(JSON.stringify(shown) === JSON.stringify(want), `audit history shows ${shown.length} of ${want.length} entries`);
   });
 
   await check("investigations: an analyst adds a comment (escaped) and takes the case", async () => {
@@ -605,7 +618,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector(`tr[data-focus="ledger-${acceptedSeq}"]`);
     assert((await page.textContent(`tr[data-focus="ledger-${acceptedSeq}"]`)).includes("comment"), "audit row is the comment");
     assert((await page.textContent("#ws-comments")).includes("<script>x</script>"), "comment shown escaped");
-    const audit = await (await page.request.get(BASE + "/api/v2/audit")).json();
+    const audit = await (await page.request.get(BASE + `/api/v2/audit?before=${acceptedSeq + 1}&limit=1`)).json();
     const e = audit.entries.find((x) => x.seq === acceptedSeq);
     assert(e && e.case_id === caseId && e.action === "comment" && e.detail.comment_hash, "ledger entry: " + JSON.stringify(e));
     await genDraft();
