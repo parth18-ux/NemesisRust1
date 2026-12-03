@@ -3,7 +3,7 @@
 // occur in the text; nothing here keeps its own phrase list), the lure-fusion outcome, the redacted message history
 // (GET /api/v2/messages), payments the lure memory raised (stored alerts whose reasons carry its two lure features),
 // scam campaigns (GET /api/v2/campaigns) and the model card (GET /api/v2/message-model).
-import {api} from "./api.js";
+import {api, apiAll} from "./api.js";
 import {$, html, raw, esc, fixed, num, pct, words} from "./util.js";
 
 const enc = encodeURIComponent;
@@ -96,7 +96,7 @@ async function drawHistory(box) {
 async function drawLinks(box) {
   const out = $("#sc-links", box);
   try {
-    const [alerts, camps] = await Promise.all([api("/v2/alerts"), api("/v2/campaigns")]);
+    const [alerts, camps] = await Promise.all([apiAll("/v2/alerts", "alerts", "offset").then((p) => p.alerts), api("/v2/campaigns")]);
     const lured = alerts.map((a) => [a, (a.assessed?.payment?.reasons || []).filter((r) => LURE_FEATURES.includes(r.feature))]).filter(([, r]) => r.length);
     const msgCamps = camps.filter((c) => (c.linked_by || []).length);
     out.innerHTML = html`<div class="sect"><h3>Payments raised by the lure memory</h3>

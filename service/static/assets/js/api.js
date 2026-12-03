@@ -56,6 +56,20 @@ export async function api(path, {method = "GET", body} = {}) {
   return data;
 }
 
+/** Every page of a paged list (GET /v2/alerts by `offset`, GET /v2/audit by `before`): follows `next` and returns the
+ * first answer with `items` holding the rows of all pages in the server's order (the ledger oldest first). */
+export async function apiAll(path, items, cursor) {
+  const first = await api(path), sep = path.includes("?") ? "&" : "?";
+  let p = first, rows = first[items];
+  while (p.next != null) {
+    p = await api(`${path}${sep}${cursor}=${p.next}`);
+    rows = cursor === "before" ? p[items].concat(rows) : rows.concat(p[items]);
+  }
+  if (cursor === "before") return {...first, [items]: rows}; // a `before` cursor never repeats a row
+  const seen = new Set(); // offset paging during new arrivals can repeat a row
+  return {...first, [items]: rows.filter((r) => !seen.has(r.alert_id) && seen.add(r.alert_id))};
+}
+
 /** The demo analysts the server offers (an empty list unless it runs in demo mode). */
 export async function demoKeys() {
   if (demoAnalysts === null) {

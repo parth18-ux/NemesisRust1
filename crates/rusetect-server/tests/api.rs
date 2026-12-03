@@ -337,6 +337,61 @@ async fn alert_review_audit_evidence() {
     assert!(!s.contains("9876543210") && !s.contains("vendor.new@ybl"));
 }
 
+/// Follows `next` from the default page to the first: returns every page's ids (alerts: by offset, audit: by before).
+async fn walk(t: &T, path: &str, items: &str, id: &str, cursor: &str) -> Vec<Vec<Value>> {
+    let mut pages = vec![];
+    let mut p = t.get(path).await;
+    loop {
+        pages.push(p[items].as_array().unwrap().iter().map(|e| e[id].clone()).collect());
+        let Some(n) = p["next"].as_u64() else { break };
+        let sep = if path.contains('?') { '&' } else { '?' };
+        p = t.get(&format!("{path}{sep}{cursor}={n}")).await;
+    }
+    pages
+}
+
+#[tokio::test]
+async fn alerts_and_audit_page_by_default_and_follow_next_without_gaps() {
+    let shared = rusetect_server::new_shared();
+    let t = T { app: rusetect_server::build_app(shared.clone()) };
+    t.post("/api/v2/demo/reset?warm=false", json!({})).await;
+    {
+        let mut st = shared.state.lock().unwrap();
+        let hold = json!({"final_decision": "Hold"});
+        for i in 0..205 {
+            let j = 204 - i; // payment time runs against arrival: the newest-arrived alert paid first
+            let p = json!({"timestamp": format!("2022-09-09 10:{:02}:{:02}", j / 60, j % 60)});
+            st.desk.open_alert(p.as_object().unwrap(), &hold);
+        }
+    }
+    // the default page is the newest 200; next continues; pages join with no duplicate and no gap
+    let pages = walk(&t, "/api/v2/alerts", "alerts", "alert_id", "offset").await;
+    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [200, 5]);
+    let ids: Vec<String> = pages.concat().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+    assert_eq!(ids, (1..=205).rev().map(|i| format!("A{i:05}")).collect::<Vec<_>>(), "newest arrival first, each once");
+    assert_eq!(pages[0][0], "A00205", "the newest-arrived alert is on page 1");
+    assert_eq!(t.get("/api/v2/alerts?sort=time").await["alerts"][0]["alert_id"], "A00001", "sort=time orders by payment time");
+    let small = walk(&t, "/api/v2/alerts?limit=50", "alerts", "alert_id", "offset").await;
+    assert_eq!(small.iter().map(Vec::len).collect::<Vec<_>>(), [50, 50, 50, 50, 5]);
+    assert_eq!(small.concat(), pages.concat());
+    // the ledger: the newest 200 entries, oldest first within a page; before walks back to seq 1
+    let au = t.get("/api/v2/audit").await;
+    assert_eq!((au["total"].as_u64(), au["limit"].as_u64(), au["next"].as_u64(), au["chain_valid"].clone()), (Some(205), Some(200), Some(6), json!(true)));
+    let pages = walk(&t, "/api/v2/audit", "entries", "seq", "before").await;
+    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [200, 5]);
+    let seqs: Vec<u64> = pages.iter().rev().flatten().map(|v| v.as_u64().unwrap()).collect();
+    assert_eq!(seqs, (1..=205).collect::<Vec<_>>(), "every entry once, in order");
+    assert_eq!(walk(&t, "/api/v2/audit?limit=7", "entries", "seq", "before").await.iter().rev().flatten().count(), 205);
+    assert_eq!(t.get("/api/v2/audit?before=1").await["entries"], json!([]));
+    for bad in ["limit=x", "before=x"] {
+        assert_eq!(t.req("GET", &format!("/api/v2/audit?{bad}"), None, &[]).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    // a changed entry appended after the last check is found by the incremental check
+    shared.state.lock().unwrap().desk.append(json!({"type": "x"}));
+    shared.state.lock().unwrap().desk.log[205]["type"] = json!("edited");
+    assert_eq!(t.get("/api/v2/audit").await["chain_valid"], false);
+}
+
 #[tokio::test]
 async fn block_and_release_are_final() {
     let t = T::new();
@@ -369,12 +424,13 @@ async fn alert_queue_searches_sorts_and_pages_on_the_server() {
                                                "to_account": format!("QM{i}"), "amount_paid": 9300, "payment_format": "ACH", "message": S09, "consent": true})).await;
         ids.push(r["alert_id"].as_str().unwrap().to_string());
     }
-    // no parameter: today's plain array, newest first, each alert flagged demo (an /assess alert on a demo instance)
+    // no parameter: the newest page, newest first, each alert flagged demo (an /assess alert on a demo instance)
     let plain = t.get("/api/v2/alerts").await;
-    let arr = plain.as_array().unwrap();
+    let arr = plain["alerts"].as_array().unwrap();
     assert_eq!(arr.iter().map(|a| a["alert_id"].as_str().unwrap()).collect::<Vec<_>>(), ids.iter().rev().map(String::as_str).collect::<Vec<_>>());
     assert!(arr.iter().all(|a| a["demo"] == true));
-    assert_eq!(t.get("/api/v2/alerts?status=released").await, json!([]));
+    assert_eq!((plain["limit"].as_u64(), plain["next"].clone()), (Some(200), Value::Null), "one page holds them all");
+    assert_eq!(t.get("/api/v2/alerts?status=released").await["alerts"], json!([]));
     // search, paging and sort
     let p = t.get("/api/v2/alerts?q=qs2").await;
     assert_eq!((p["total"].as_u64(), p["all"].as_u64(), p["alerts"][0]["alert_id"].as_str()), (Some(1), Some(3), Some(ids[1].as_str())), "{p}");

@@ -544,7 +544,7 @@ impl Attempt {
         }
         let tail = s.desk.log.len() == self.end;
         if tail {
-            s.desk.log.truncate(self.mark);
+            s.desk.truncate_log(self.mark);
         } else {
             let v = self.void(s, ev_id, "commit not applied");
             s.desk.append(v);
