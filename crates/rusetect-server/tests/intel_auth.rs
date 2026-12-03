@@ -42,7 +42,8 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
 
     // reads name accounts: no key and an unknown key are refused, every role reads
     let reads = ["/api/v2/dashboard".to_string(), "/api/v2/transactions".into(), format!("/api/v2/transactions/{alert}"), "/api/v2/graph?account=MULE".into(),
-                 "/api/v2/investigations".into()];
+                 "/api/v2/investigations".into(), "/api/v2/cases?limit=5".into(), "/api/v2/campaigns".into(), "/api/v2/fixtures/mule".into(),
+                 "/api/v2/message-model".into()];
     for path in &reads {
         assert_eq!(call(&app, "GET", path, None, None).await.0, StatusCode::UNAUTHORIZED, "{path}");
         assert_eq!(call(&app, "GET", path, Some("wrong-key-0123456789"), None).await.0, StatusCode::UNAUTHORIZED, "{path}");
@@ -53,6 +54,14 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
     // the stored alert is what /assess answered: an assess alert is a transaction of source `assess`
     let (_, t) = call(&app, "GET", &format!("/api/v2/transactions/{alert}"), Some("viewer-key-0123456789"), None).await;
     assert_eq!((t["transaction"]["source"].as_str(), &t["transaction"]["risk"], &t["transaction"]["reasons"]), (Some("assess"), &fwd["payment"]["risk"], &fwd["payment"]["reasons"]));
+
+    // consortium check is a write: channel and above; outside demo mode no demo key is listed, to anyone
+    let check = json!({"identifier": "0200:MULE"});
+    assert_eq!(call(&app, "POST", "/api/v2/consortium/check", None, Some(check.clone())).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "POST", "/api/v2/consortium/check", Some("viewer-key-0123456789"), Some(check.clone())).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, "POST", "/api/v2/consortium/check", Some("channel-key-0123456789"), Some(check)).await.1["flagged"], false);
+    assert_eq!(call(&app, "GET", "/api/v2/demo/analysts", None, None).await, (StatusCode::OK, json!([])));
+    assert_eq!(call(&app, "GET", "/api/v2/demo/analysts", Some("supervisor-key-0123456789"), None).await, (StatusCode::OK, json!([])));
 
     // whoami: the key's analyst and role; alerts from a configured-key instance are not demo
     assert_eq!(call(&app, "GET", "/api/v2/whoami", None, None).await.0, StatusCode::UNAUTHORIZED);
