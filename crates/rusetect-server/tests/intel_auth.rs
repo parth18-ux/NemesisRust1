@@ -104,4 +104,45 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
     let (s, n) = call(&app, "GET", &narrative, Some("viewer-key-0123456789"), None).await;
     assert_eq!((s, n["requires_human_review"].as_bool()), (StatusCode::OK, Some(true)), "{n}");
     assert_eq!(call(&app, "POST", &actions, Some("viewer-key-0123456789"), Some(json!({"action": "comment", "text": "accepted draft"}))).await.0, StatusCode::FORBIDDEN);
+
+    // G-14: the reads the handlers guard with require_reader need a key over HTTP too
+    let guarded = [format!("/api/v2/alerts/{alert}/evidence"), format!("/api/v2/alerts/{alert}/str"), "/api/v2/audit".into(),
+                   "/api/v2/messages".into(), "/api/v2/live".into()];
+    for path in &guarded {
+        assert_eq!(call(&app, "GET", path, None, None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(call(&app, "GET", path, Some("wrong-key-0123456789"), None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(call(&app, "GET", path, Some("viewer-key-0123456789"), None).await.0, StatusCode::OK, "{path}");
+    }
+
+    // review: analysts and supervisors only; two analysts block, and the block publishes as this bank
+    let review = format!("/api/v2/alerts/{alert}/review");
+    for (key, want) in [(None, StatusCode::UNAUTHORIZED), (Some("wrong-key-0123456789"), StatusCode::UNAUTHORIZED),
+                        (Some("viewer-key-0123456789"), StatusCode::FORBIDDEN), (Some("channel-key-0123456789"), StatusCode::FORBIDDEN)] {
+        assert_eq!(call(&app, "POST", &review, key, Some(json!({"action": "approve_block"}))).await.0, want, "{key:?}");
+    }
+    assert_eq!(call(&app, "POST", &review, Some("analyst-key-0123456789"), Some(json!({"action": "approve_block"}))).await.0, StatusCode::OK);
+    let (s, a) = call(&app, "POST", &review, Some("second-key-0123456789"), Some(json!({"action": "approve_block"}))).await;
+    assert_eq!((s, a["status"].as_str(), a["published"].is_u64()), (StatusCode::OK, Some("blocked"), true), "{a}");
+
+    // consortium publish: analysts and supervisors only, and outside demo mode always signed as this bank
+    let publish = json!({"bank": "BANK-B", "identifier": "0200:OTHER"});
+    for (key, want) in [(None, StatusCode::UNAUTHORIZED), (Some("wrong-key-0123456789"), StatusCode::UNAUTHORIZED),
+                        (Some("viewer-key-0123456789"), StatusCode::FORBIDDEN), (Some("channel-key-0123456789"), StatusCode::FORBIDDEN)] {
+        assert_eq!(call(&app, "POST", "/api/v2/consortium/publish", key, Some(publish.clone())).await.0, want, "{key:?}");
+    }
+    for key in ["analyst-key-0123456789", "supervisor-key-0123456789"] {
+        let (s, e) = call(&app, "POST", "/api/v2/consortium/publish", Some(key), Some(publish.clone())).await;
+        assert_eq!((s, e["bank"].as_str()), (StatusCode::OK, Some(rusetect_server::THIS_BANK)), "{key} {e}");
+    }
+
+    // demo reset and next wipe or replay state: supervisor only (last, since reset clears the desk)
+    for path in ["/api/v2/demo/reset?warm=false", "/api/v2/demo/next?n=5"] {
+        for (key, want) in [(None, StatusCode::UNAUTHORIZED), (Some("wrong-key-0123456789"), StatusCode::UNAUTHORIZED),
+                            (Some("viewer-key-0123456789"), StatusCode::FORBIDDEN), (Some("channel-key-0123456789"), StatusCode::FORBIDDEN),
+                            (Some("analyst-key-0123456789"), StatusCode::FORBIDDEN)] {
+            assert_eq!(call(&app, "POST", path, key, None).await.0, want, "{path} {key:?}");
+        }
+        let (s, r) = call(&app, "POST", path, Some("supervisor-key-0123456789"), None).await;
+        assert_eq!(s, StatusCode::OK, "{path} {r}");
+    }
 }
