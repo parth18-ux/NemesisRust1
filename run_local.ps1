@@ -24,12 +24,12 @@ $env:RUSETECT_ROOT = $PSScriptRoot
 # $env: changes outlive this script in the calling session, so the script removes a demo flag it set itself.
 $demoSetHere = $false
 if (-not $env:RUSETECT_DEMO -and -not $env:RUSETECT_ANALYST_KEYS) { $env:RUSETECT_DEMO = "1"; $demoSetHere = $true }
-if ($env:RUSETECT_ANALYST_KEYS -and $env:RUSETECT_DEMO -eq "1") {
-    Write-Warning ("RUSETECT_DEMO=1 is set (perhaps left from an earlier demo run), so the server runs the demo and " +
-        "refuses the payment webhook and batch upload. To use RUSETECT_ANALYST_KEYS, run: Remove-Item Env:RUSETECT_DEMO")
-}
-Start-Job -ScriptBlock { param($p) Start-Sleep 3; Start-Process "http://localhost:$p/" } -ArgumentList $Port | Out-Null
 try {
+    if ($env:RUSETECT_ANALYST_KEYS -and $env:RUSETECT_DEMO -eq "1") {
+        Write-Warning ("RUSETECT_DEMO=1 is set (perhaps left from an earlier demo run), so the server runs the demo and " +
+            "refuses the payment webhook and batch upload. To use RUSETECT_ANALYST_KEYS, run: Remove-Item Env:RUSETECT_DEMO")
+    }
+    Start-Job -ScriptBlock { param($p) Start-Sleep 3; Start-Process "http://localhost:$p/" } -ArgumentList $Port | Out-Null
     & .\target\release\rusetect-server.exe --host 127.0.0.1 --port $Port
 } finally {
     if ($demoSetHere) { Remove-Item Env:RUSETECT_DEMO -ErrorAction SilentlyContinue }
