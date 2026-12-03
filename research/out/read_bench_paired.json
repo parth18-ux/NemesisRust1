@@ -1,0 +1,1841 @@
+{
+ "what": "Paired p50 request-latency differences, candidate minus reference, trial k with trial k (docs/decision.md 8ar report rule; the harness does not compute them)",
+ "generated_by": "research/paired_bench.py",
+ "unit": "ms",
+ "min_valid_trials_per_side": 2,
+ "files": {
+  "results/read_bench.json": {
+   "candidate_role": "main",
+   "candidate_revision": "2597c5b",
+   "reference_role": "baseline",
+   "reference_revision": "015bd0e",
+   "stages": {
+    "200": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 0.41,
+        "reference_p50_ms": 0.41,
+        "diff_ms": 0.0
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 0.4,
+        "reference_p50_ms": 0.4,
+        "diff_ms": 0.0
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 0.42,
+        "reference_p50_ms": 0.41,
+        "diff_ms": 0.01
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 0.44,
+        "reference_p50_ms": 0.43,
+        "diff_ms": 0.01
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.01,
+      "min_diff_ms": 0.0,
+      "max_diff_ms": 0.01
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 2.73,
+        "reference_p50_ms": 2.55,
+        "diff_ms": 0.18
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 2.79,
+        "reference_p50_ms": 2.65,
+        "diff_ms": 0.14
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 2.93,
+        "reference_p50_ms": 2.52,
+        "diff_ms": 0.41
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 2.8,
+        "reference_p50_ms": 2.74,
+        "diff_ms": 0.06
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.16,
+      "min_diff_ms": 0.06,
+      "max_diff_ms": 0.41
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 10.04,
+        "reference_p50_ms": 10.22,
+        "diff_ms": -0.18
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 9.99,
+        "reference_p50_ms": 9.35,
+        "diff_ms": 0.64
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 9.81,
+        "reference_p50_ms": 9.76,
+        "diff_ms": 0.05
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 10.52,
+        "reference_p50_ms": 9.71,
+        "diff_ms": 0.81
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.35,
+      "min_diff_ms": -0.18,
+      "max_diff_ms": 0.81
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.44,
+        "reference_p50_ms": 1.46,
+        "diff_ms": -0.02
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.47,
+        "reference_p50_ms": 1.38,
+        "diff_ms": 0.09
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.55,
+        "reference_p50_ms": 1.57,
+        "diff_ms": -0.02
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.58,
+        "reference_p50_ms": 1.6,
+        "diff_ms": -0.02
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.02,
+      "min_diff_ms": -0.02,
+      "max_diff_ms": 0.09
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.72,
+        "reference_p50_ms": 1.62,
+        "diff_ms": 0.1
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.68,
+        "reference_p50_ms": 1.58,
+        "diff_ms": 0.1
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.77,
+        "reference_p50_ms": 1.67,
+        "diff_ms": 0.1
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.82,
+        "reference_p50_ms": 1.81,
+        "diff_ms": 0.01
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.1,
+      "min_diff_ms": 0.01,
+      "max_diff_ms": 0.1
+     }
+    },
+    "2000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 0.44,
+        "reference_p50_ms": 0.44,
+        "diff_ms": 0.0
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 0.44,
+        "reference_p50_ms": 0.43,
+        "diff_ms": 0.01
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 0.45,
+        "reference_p50_ms": 0.45,
+        "diff_ms": 0.0
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 0.45,
+        "reference_p50_ms": 0.47,
+        "diff_ms": -0.02
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.0,
+      "min_diff_ms": -0.02,
+      "max_diff_ms": 0.01
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 6.63,
+        "reference_p50_ms": 6.13,
+        "diff_ms": 0.5
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 6.59,
+        "reference_p50_ms": 5.86,
+        "diff_ms": 0.73
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 6.41,
+        "reference_p50_ms": 5.67,
+        "diff_ms": 0.74
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 6.25,
+        "reference_p50_ms": 6.07,
+        "diff_ms": 0.18
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.61,
+      "min_diff_ms": 0.18,
+      "max_diff_ms": 0.74
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 39.1,
+        "reference_p50_ms": 38.07,
+        "diff_ms": 1.03
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 38.2,
+        "reference_p50_ms": 37.64,
+        "diff_ms": 0.56
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 39.48,
+        "reference_p50_ms": 35.61,
+        "diff_ms": 3.87
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 38.9,
+        "reference_p50_ms": 36.71,
+        "diff_ms": 2.19
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 1.61,
+      "min_diff_ms": 0.56,
+      "max_diff_ms": 3.87
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.52,
+        "reference_p50_ms": 1.48,
+        "diff_ms": 0.04
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.55,
+        "reference_p50_ms": 1.5,
+        "diff_ms": 0.05
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.58,
+        "reference_p50_ms": 1.47,
+        "diff_ms": 0.11
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.62,
+        "reference_p50_ms": 1.64,
+        "diff_ms": -0.02
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.04,
+      "min_diff_ms": -0.02,
+      "max_diff_ms": 0.11
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.84,
+        "reference_p50_ms": 1.81,
+        "diff_ms": 0.03
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.83,
+        "reference_p50_ms": 1.74,
+        "diff_ms": 0.09
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.87,
+        "reference_p50_ms": 1.79,
+        "diff_ms": 0.08
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 2.1,
+        "reference_p50_ms": 2.06,
+        "diff_ms": 0.04
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.06,
+      "min_diff_ms": 0.03,
+      "max_diff_ms": 0.09
+     }
+    },
+    "10000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 34.13,
+        "reference_p50_ms": 26.79,
+        "diff_ms": 7.34
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 33.65,
+        "reference_p50_ms": 27.0,
+        "diff_ms": 6.65
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 30.61,
+        "reference_p50_ms": 32.99,
+        "diff_ms": -2.38
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 33.2,
+        "reference_p50_ms": 22.23,
+        "diff_ms": 10.97
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 7.0,
+      "min_diff_ms": -2.38,
+      "max_diff_ms": 10.97
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 23.69,
+        "reference_p50_ms": 22.83,
+        "diff_ms": 0.86
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 23.4,
+        "reference_p50_ms": 22.24,
+        "diff_ms": 1.16
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 24.61,
+        "reference_p50_ms": 22.24,
+        "diff_ms": 2.37
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 23.56,
+        "reference_p50_ms": 22.36,
+        "diff_ms": 1.2
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 1.18,
+      "min_diff_ms": 0.86,
+      "max_diff_ms": 2.37
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 379.91,
+        "reference_p50_ms": 376.59,
+        "diff_ms": 3.32
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 380.14,
+        "reference_p50_ms": 370.96,
+        "diff_ms": 9.18
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 369.17,
+        "reference_p50_ms": 378.23,
+        "diff_ms": -9.06
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 376.48,
+        "reference_p50_ms": 364.62,
+        "diff_ms": 11.86
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 6.25,
+      "min_diff_ms": -9.06,
+      "max_diff_ms": 11.86
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.63,
+        "reference_p50_ms": 1.47,
+        "diff_ms": 0.16
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.48,
+        "reference_p50_ms": 1.56,
+        "diff_ms": -0.08
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.63,
+        "reference_p50_ms": 1.5,
+        "diff_ms": 0.13
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.49,
+        "reference_p50_ms": 1.46,
+        "diff_ms": 0.03
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.08,
+      "min_diff_ms": -0.08,
+      "max_diff_ms": 0.16
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 2.13,
+        "reference_p50_ms": 2.1,
+        "diff_ms": 0.03
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.99,
+        "reference_p50_ms": 1.95,
+        "diff_ms": 0.04
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 2.04,
+        "reference_p50_ms": 1.97,
+        "diff_ms": 0.07
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.88,
+        "reference_p50_ms": 1.84,
+        "diff_ms": 0.04
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.04,
+      "min_diff_ms": 0.03,
+      "max_diff_ms": 0.07
+     }
+    },
+    "50000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 0,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 0, reference 0)"
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 0,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 0, reference 0)"
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 0,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 0, reference 0)"
+     },
+     "GET /api/v2/live": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 0,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 0, reference 0)"
+     },
+     "POST /api/v2/events/payment": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 0,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 0, reference 0)"
+     }
+    }
+   }
+  },
+  "results/read_bench_8as.json": {
+   "candidate_role": "baseline",
+   "candidate_revision": "6490ff5 (candidate, 8as)",
+   "reference_role": "main",
+   "reference_revision": "8797f37 (origin/main)",
+   "stages": {
+    "200": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 0.53,
+        "reference_p50_ms": 0.57,
+        "diff_ms": -0.04
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 0.5,
+        "reference_p50_ms": 0.51,
+        "diff_ms": -0.01
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 0.5,
+        "reference_p50_ms": 0.51,
+        "diff_ms": -0.01
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 0.52,
+        "reference_p50_ms": 0.52,
+        "diff_ms": 0.0
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.01,
+      "min_diff_ms": -0.04,
+      "max_diff_ms": 0.0
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 3.16,
+        "reference_p50_ms": 3.23,
+        "diff_ms": -0.07
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 2.94,
+        "reference_p50_ms": 3.08,
+        "diff_ms": -0.14
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 3.14,
+        "reference_p50_ms": 2.94,
+        "diff_ms": 0.2
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 3.13,
+        "reference_p50_ms": 3.41,
+        "diff_ms": -0.28
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.11,
+      "min_diff_ms": -0.28,
+      "max_diff_ms": 0.2
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 3.16,
+        "reference_p50_ms": 12.19,
+        "diff_ms": -9.03
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 3.21,
+        "reference_p50_ms": 11.69,
+        "diff_ms": -8.48
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 3.18,
+        "reference_p50_ms": 11.0,
+        "diff_ms": -7.82
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 3.3,
+        "reference_p50_ms": 11.87,
+        "diff_ms": -8.57
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -8.53,
+      "min_diff_ms": -9.03,
+      "max_diff_ms": -7.82
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.83,
+        "reference_p50_ms": 1.82,
+        "diff_ms": 0.01
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.81,
+        "reference_p50_ms": 1.72,
+        "diff_ms": 0.09
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.78,
+        "reference_p50_ms": 1.7,
+        "diff_ms": 0.08
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.81,
+        "reference_p50_ms": 1.72,
+        "diff_ms": 0.09
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.08,
+      "min_diff_ms": 0.01,
+      "max_diff_ms": 0.09
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 2.49,
+        "reference_p50_ms": 2.55,
+        "diff_ms": -0.06
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 2.33,
+        "reference_p50_ms": 2.28,
+        "diff_ms": 0.05
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 2.35,
+        "reference_p50_ms": 2.25,
+        "diff_ms": 0.1
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 2.39,
+        "reference_p50_ms": 2.41,
+        "diff_ms": -0.02
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.02,
+      "min_diff_ms": -0.06,
+      "max_diff_ms": 0.1
+     }
+    },
+    "2000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 0.56,
+        "reference_p50_ms": 0.52,
+        "diff_ms": 0.04
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 0.52,
+        "reference_p50_ms": 0.56,
+        "diff_ms": -0.04
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 0.53,
+        "reference_p50_ms": 0.55,
+        "diff_ms": -0.02
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 0.55,
+        "reference_p50_ms": 0.52,
+        "diff_ms": 0.03
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.0,
+      "min_diff_ms": -0.04,
+      "max_diff_ms": 0.04
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 6.85,
+        "reference_p50_ms": 6.94,
+        "diff_ms": -0.09
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 6.84,
+        "reference_p50_ms": 7.06,
+        "diff_ms": -0.22
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 6.78,
+        "reference_p50_ms": 6.47,
+        "diff_ms": 0.31
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 6.57,
+        "reference_p50_ms": 6.62,
+        "diff_ms": -0.05
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.07,
+      "min_diff_ms": -0.22,
+      "max_diff_ms": 0.31
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 7.25,
+        "reference_p50_ms": 41.86,
+        "diff_ms": -34.61
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 6.77,
+        "reference_p50_ms": 44.67,
+        "diff_ms": -37.9
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 6.43,
+        "reference_p50_ms": 44.28,
+        "diff_ms": -37.85
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 6.57,
+        "reference_p50_ms": 40.16,
+        "diff_ms": -33.59
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -36.23,
+      "min_diff_ms": -37.9,
+      "max_diff_ms": -33.59
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.79,
+        "reference_p50_ms": 1.78,
+        "diff_ms": 0.01
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.84,
+        "reference_p50_ms": 1.77,
+        "diff_ms": 0.07
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.8,
+        "reference_p50_ms": 1.79,
+        "diff_ms": 0.01
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.76,
+        "reference_p50_ms": 1.73,
+        "diff_ms": 0.03
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.02,
+      "min_diff_ms": 0.01,
+      "max_diff_ms": 0.07
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 2.62,
+        "reference_p50_ms": 2.47,
+        "diff_ms": 0.15
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 2.5,
+        "reference_p50_ms": 2.54,
+        "diff_ms": -0.04
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 2.5,
+        "reference_p50_ms": 2.55,
+        "diff_ms": -0.05
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 2.46,
+        "reference_p50_ms": 2.29,
+        "diff_ms": 0.17
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.05,
+      "min_diff_ms": -0.05,
+      "max_diff_ms": 0.17
+     }
+    },
+    "10000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 0.53,
+        "reference_p50_ms": 61.58,
+        "diff_ms": -61.05
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 0.52,
+        "reference_p50_ms": 82.46,
+        "diff_ms": -81.94
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 0.48,
+        "reference_p50_ms": 71.46,
+        "diff_ms": -70.98
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 0.53,
+        "reference_p50_ms": 57.59,
+        "diff_ms": -57.06
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -66.02,
+      "min_diff_ms": -81.94,
+      "max_diff_ms": -57.06
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 27.24,
+        "reference_p50_ms": 26.95,
+        "diff_ms": 0.29
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 25.25,
+        "reference_p50_ms": 27.97,
+        "diff_ms": -2.72
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 25.86,
+        "reference_p50_ms": 25.39,
+        "diff_ms": 0.47
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 26.65,
+        "reference_p50_ms": 25.92,
+        "diff_ms": 0.73
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.38,
+      "min_diff_ms": -2.72,
+      "max_diff_ms": 0.73
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 29.6,
+        "reference_p50_ms": 425.81,
+        "diff_ms": -396.21
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 27.98,
+        "reference_p50_ms": 460.0,
+        "diff_ms": -432.02
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 28.77,
+        "reference_p50_ms": 434.86,
+        "diff_ms": -406.09
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 28.91,
+        "reference_p50_ms": 424.27,
+        "diff_ms": -395.36
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -401.15,
+      "min_diff_ms": -432.02,
+      "max_diff_ms": -395.36
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.83,
+        "reference_p50_ms": 1.76,
+        "diff_ms": 0.07
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.71,
+        "reference_p50_ms": 1.9,
+        "diff_ms": -0.19
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.85,
+        "reference_p50_ms": 1.82,
+        "diff_ms": 0.03
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.84,
+        "reference_p50_ms": 1.75,
+        "diff_ms": 0.09
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.05,
+      "min_diff_ms": -0.19,
+      "max_diff_ms": 0.09
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 2.54,
+        "reference_p50_ms": 2.73,
+        "diff_ms": -0.19
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 2.47,
+        "reference_p50_ms": 3.1,
+        "diff_ms": -0.63
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 2.61,
+        "reference_p50_ms": 2.84,
+        "diff_ms": -0.23
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 2.49,
+        "reference_p50_ms": 2.66,
+        "diff_ms": -0.17
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.21,
+      "min_diff_ms": -0.63,
+      "max_diff_ms": -0.17
+     }
+    },
+    "50000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     },
+     "GET /api/v2/live": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     },
+     "POST /api/v2/events/payment": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     }
+    }
+   }
+  },
+  "results/read_bench_8as_indexed.json": {
+   "candidate_role": "baseline",
+   "candidate_revision": "eea942cc5a453f939eccafd65fcbe275435539d4",
+   "reference_role": "main",
+   "reference_revision": "8797f37711bd7d520f5ad580ce0257b83fa27717",
+   "stages": {
+    "200": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 0.35,
+        "reference_p50_ms": 0.39,
+        "diff_ms": -0.04
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 0.37,
+        "reference_p50_ms": 0.39,
+        "diff_ms": -0.02
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 0.38,
+        "reference_p50_ms": 0.36,
+        "diff_ms": 0.02
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 0.4,
+        "reference_p50_ms": 0.41,
+        "diff_ms": -0.01
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.01,
+      "min_diff_ms": -0.04,
+      "max_diff_ms": 0.02
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 2.57,
+        "reference_p50_ms": 2.83,
+        "diff_ms": -0.26
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 2.73,
+        "reference_p50_ms": 2.73,
+        "diff_ms": 0.0
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 2.88,
+        "reference_p50_ms": 2.72,
+        "diff_ms": 0.16
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 2.94,
+        "reference_p50_ms": 2.98,
+        "diff_ms": -0.04
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.02,
+      "min_diff_ms": -0.26,
+      "max_diff_ms": 0.16
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 2.66,
+        "reference_p50_ms": 9.68,
+        "diff_ms": -7.02
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 2.97,
+        "reference_p50_ms": 10.31,
+        "diff_ms": -7.34
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 3.06,
+        "reference_p50_ms": 9.75,
+        "diff_ms": -6.69
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 3.16,
+        "reference_p50_ms": 9.68,
+        "diff_ms": -6.52
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -6.86,
+      "min_diff_ms": -7.34,
+      "max_diff_ms": -6.52
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.35,
+        "reference_p50_ms": 1.34,
+        "diff_ms": 0.01
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.53,
+        "reference_p50_ms": 1.37,
+        "diff_ms": 0.16
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.49,
+        "reference_p50_ms": 1.45,
+        "diff_ms": 0.04
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.57,
+        "reference_p50_ms": 1.55,
+        "diff_ms": 0.02
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.03,
+      "min_diff_ms": 0.01,
+      "max_diff_ms": 0.16
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.68,
+        "reference_p50_ms": 1.88,
+        "diff_ms": -0.2
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.89,
+        "reference_p50_ms": 1.86,
+        "diff_ms": 0.03
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.95,
+        "reference_p50_ms": 1.78,
+        "diff_ms": 0.17
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.98,
+        "reference_p50_ms": 2.04,
+        "diff_ms": -0.06
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.01,
+      "min_diff_ms": -0.2,
+      "max_diff_ms": 0.17
+     }
+    },
+    "2000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 0.43,
+        "reference_p50_ms": 0.47,
+        "diff_ms": -0.04
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 0.38,
+        "reference_p50_ms": 0.37,
+        "diff_ms": 0.01
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 0.41,
+        "reference_p50_ms": 0.35,
+        "diff_ms": 0.06
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 0.43,
+        "reference_p50_ms": 0.41,
+        "diff_ms": 0.02
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.01,
+      "min_diff_ms": -0.04,
+      "max_diff_ms": 0.06
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 6.94,
+        "reference_p50_ms": 6.98,
+        "diff_ms": -0.04
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 6.34,
+        "reference_p50_ms": 6.17,
+        "diff_ms": 0.17
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 6.33,
+        "reference_p50_ms": 6.07,
+        "diff_ms": 0.26
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 6.78,
+        "reference_p50_ms": 6.95,
+        "diff_ms": -0.17
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.07,
+      "min_diff_ms": -0.17,
+      "max_diff_ms": 0.26
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 6.47,
+        "reference_p50_ms": 39.77,
+        "diff_ms": -33.3
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 6.01,
+        "reference_p50_ms": 38.25,
+        "diff_ms": -32.24
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 6.33,
+        "reference_p50_ms": 37.37,
+        "diff_ms": -31.04
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 6.84,
+        "reference_p50_ms": 39.85,
+        "diff_ms": -33.01
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -32.62,
+      "min_diff_ms": -33.3,
+      "max_diff_ms": -31.04
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.58,
+        "reference_p50_ms": 1.59,
+        "diff_ms": -0.01
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.44,
+        "reference_p50_ms": 1.38,
+        "diff_ms": 0.06
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.52,
+        "reference_p50_ms": 1.31,
+        "diff_ms": 0.21
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.55,
+        "reference_p50_ms": 1.51,
+        "diff_ms": 0.04
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.05,
+      "min_diff_ms": -0.01,
+      "max_diff_ms": 0.21
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 2.11,
+        "reference_p50_ms": 2.18,
+        "diff_ms": -0.07
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.91,
+        "reference_p50_ms": 1.66,
+        "diff_ms": 0.25
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.95,
+        "reference_p50_ms": 1.77,
+        "diff_ms": 0.18
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 2.06,
+        "reference_p50_ms": 2.09,
+        "diff_ms": -0.03
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.07,
+      "min_diff_ms": -0.07,
+      "max_diff_ms": 0.25
+     }
+    },
+    "10000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 0.41,
+        "reference_p50_ms": 21.34,
+        "diff_ms": -20.93
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 0.44,
+        "reference_p50_ms": 29.14,
+        "diff_ms": -28.7
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 0.41,
+        "reference_p50_ms": 26.74,
+        "diff_ms": -26.33
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 0.41,
+        "reference_p50_ms": 17.99,
+        "diff_ms": -17.58
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -23.63,
+      "min_diff_ms": -28.7,
+      "max_diff_ms": -17.58
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 27.23,
+        "reference_p50_ms": 29.66,
+        "diff_ms": -2.43
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 24.89,
+        "reference_p50_ms": 28.57,
+        "diff_ms": -3.68
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 28.93,
+        "reference_p50_ms": 30.88,
+        "diff_ms": -1.95
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 27.67,
+        "reference_p50_ms": 30.97,
+        "diff_ms": -3.3
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -2.87,
+      "min_diff_ms": -3.68,
+      "max_diff_ms": -1.95
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 28.91,
+        "reference_p50_ms": 394.28,
+        "diff_ms": -365.37
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 28.81,
+        "reference_p50_ms": 427.98,
+        "diff_ms": -399.17
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 28.46,
+        "reference_p50_ms": 410.85,
+        "diff_ms": -382.39
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 30.09,
+        "reference_p50_ms": 397.52,
+        "diff_ms": -367.43
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -374.91,
+      "min_diff_ms": -399.17,
+      "max_diff_ms": -365.37
+     },
+     "GET /api/v2/live": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.6,
+        "reference_p50_ms": 1.53,
+        "diff_ms": 0.07
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.5,
+        "reference_p50_ms": 1.48,
+        "diff_ms": 0.02
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 1.52,
+        "reference_p50_ms": 1.49,
+        "diff_ms": 0.03
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.5,
+        "reference_p50_ms": 1.49,
+        "diff_ms": 0.01
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": 0.03,
+      "min_diff_ms": 0.01,
+      "max_diff_ms": 0.07
+     },
+     "POST /api/v2/events/payment": {
+      "computable": true,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 4
+      },
+      "pairs": [
+       {
+        "trial": 1,
+        "candidate_p50_ms": 1.98,
+        "reference_p50_ms": 2.38,
+        "diff_ms": -0.4
+       },
+       {
+        "trial": 2,
+        "candidate_p50_ms": 1.99,
+        "reference_p50_ms": 2.34,
+        "diff_ms": -0.35
+       },
+       {
+        "trial": 3,
+        "candidate_p50_ms": 2.04,
+        "reference_p50_ms": 2.4,
+        "diff_ms": -0.36
+       },
+       {
+        "trial": 4,
+        "candidate_p50_ms": 1.98,
+        "reference_p50_ms": 2.39,
+        "diff_ms": -0.41
+       }
+      ],
+      "pairs_adjacent_in_run_order": true,
+      "median_diff_ms": -0.38,
+      "min_diff_ms": -0.41,
+      "max_diff_ms": -0.35
+     }
+    },
+    "50000": {
+     "GET /api/v2/alerts/summary": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     },
+     "GET /api/v2/alerts/{id}/evidence": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     },
+     "GET /api/v2/alerts?limit=20": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     },
+     "GET /api/v2/live": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     },
+     "POST /api/v2/events/payment": {
+      "computable": false,
+      "valid_trials": {
+       "candidate": 4,
+       "reference": 0
+      },
+      "reason": "fewer than 2 valid trials on a side (candidate 4, reference 0)"
+     }
+    }
+   }
+  }
+ }
+}
