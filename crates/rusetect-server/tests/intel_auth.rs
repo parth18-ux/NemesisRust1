@@ -24,7 +24,8 @@ async fn call(app: &axum::Router, method: &str, path: &str, key: Option<&str>, b
 async fn configured_keys_gate_reads_and_case_work_by_role() {
     std::env::set_var("RUSETECT_ANALYST_KEYS", KEYS);
     std::env::set_var("RUSETECT_RATE_LIMIT", "1000000");
-    let app = rusetect_server::build_app(rusetect_server::new_shared());
+    let shared = rusetect_server::new_shared();
+    let app = rusetect_server::build_app(shared.clone());
     // the mule fixture through the channel key: the first forward the engine flags opens an alert
     let pay = |from: &str, to: &str, min: usize, amount: f64| json!({"timestamp": format!("2022-09-09 {:02}:{:02}", 10 + min / 60, min % 60),
         "from_bank": if from == "MULE" { "0200" } else { "0100" }, "from_account": from, "to_bank": if to == "MULE" { "0200" } else { "0300" }, "to_account": to,
@@ -135,7 +136,10 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
         assert_eq!((s, e["bank"].as_str()), (StatusCode::OK, Some(rusetect_server::THIS_BANK)), "{key} {e}");
     }
 
-    // demo reset and next wipe or replay state: supervisor only (last, since reset clears the desk)
+    // demo reset and next wipe or replay state: outside demo mode refused to every role, a supervisor included (T-05),
+    // and the audit log and desk are left as they were
+    let ledger = || { let st = shared.state.lock().unwrap(); let n = st.desk.alerts.iter().len(); (st.desk.log.clone(), n) };
+    let before = ledger();
     for path in ["/api/v2/demo/reset?warm=false", "/api/v2/demo/next?n=5"] {
         for (key, want) in [(None, StatusCode::UNAUTHORIZED), (Some("wrong-key-0123456789"), StatusCode::UNAUTHORIZED),
                             (Some("viewer-key-0123456789"), StatusCode::FORBIDDEN), (Some("channel-key-0123456789"), StatusCode::FORBIDDEN),
@@ -143,6 +147,8 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
             assert_eq!(call(&app, "POST", path, key, None).await.0, want, "{path} {key:?}");
         }
         let (s, r) = call(&app, "POST", path, Some("supervisor-key-0123456789"), None).await;
-        assert_eq!(s, StatusCode::OK, "{path} {r}");
+        assert_eq!((s, r["detail"]["code"].as_str()), (StatusCode::FORBIDDEN, Some(rusetect_server::DEMO_ROUTE_REFUSED)), "{path} {r}");
     }
+    assert!(!before.0.is_empty());
+    assert_eq!(ledger(), before, "a refused demo route leaves the ledger unchanged");
 }

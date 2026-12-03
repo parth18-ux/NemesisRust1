@@ -79,8 +79,8 @@ static files, which need no key.
 | POST | `/api/v2/onboard` | 401 | 403 | yes | yes | yes |  |
 | GET | `/api/v2/model-card` | yes | yes | yes | yes | yes |  |
 | GET | `/api/v2/stats` | 401 | yes | yes | yes | yes |  |
-| POST | `/api/v2/demo/reset` | 401 | 403 | 403 | 403 | yes | refused (`409`) once a live decision is in the ledger |
-| POST | `/api/v2/demo/next` | 401 | 403 | 403 | 403 | yes |  |
+| POST | `/api/v2/demo/reset` | 401 | 403 | 403 | 403 | yes | demo mode only (`403 demo_route_refused` with configured keys); refused (`409`) once a live decision is in the ledger |
+| POST | `/api/v2/demo/next` | 401 | 403 | 403 | 403 | yes | demo mode only (`403 demo_route_refused` with configured keys) |
 | GET | `/` | open | open | open | open | open | page or file, no key |
 | GET | `/console` | open | open | open | open | open | page or file, no key |
 | GET | `/investigate` | open | open | open | open | open | page or file, no key |
