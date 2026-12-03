@@ -76,6 +76,8 @@ fn table() -> String {
             // a concrete value for each `{param}` segment
             let concrete: Vec<&str> = path.split('/').map(|s| if s.starts_with('{') { "X1" } else { s }).collect();
             match gate(&keys, method, &concrete.join("/"), key) {
+                // the handler refuses the demo reset and replay to every role outside demo mode (`refuse_outside_demo`)
+                Ok(()) if ["/v2/demo/reset", "/v2/demo/next"].contains(&path.as_str()) => "403".into(),
                 Ok(()) => "yes".into(),
                 Err((code, _)) => code.to_string(),
             }

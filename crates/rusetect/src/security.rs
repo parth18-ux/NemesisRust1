@@ -56,7 +56,7 @@ pub fn parse_keys(raw: &str) -> Result<IndexMap<String, Analyst>, String> {
 }
 
 /// viewer: read alerts and evidence; channel: a bank system calling the scoring and customer routes; analyst and
-/// supervisor: review decisions (supervisor also resets demo state)
+/// supervisor: review decisions (supervisor also runs demo reset and next, in demo mode only)
 pub const ROLES: [&str; 4] = ["viewer", "channel", "analyst", "supervisor"];
 
 pub fn load_keys() -> Keys {
