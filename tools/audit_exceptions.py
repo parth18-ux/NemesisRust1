@@ -3,9 +3,9 @@
     cargo audit -D warnings $(python3 -I tools/audit_exceptions.py)
     python3 -I tools/audit_exceptions.py --self-test
 
-A row is accepted unless its "Why accepted" cell starts with "Not accepted". Every accepted row needs an Owner and an
-Expires date (YYYY-MM-DD, extra words allowed after it); a missing owner, a missing date or a date before today exits 1,
-so CI fails and the exception must be reviewed. Standard library only.
+A row is accepted unless its "Why accepted" cell starts with "Not accepted". Every accepted row needs a nonblank
+"Why accepted", an Owner and an Expires date (YYYY-MM-DD, extra words allowed after it); a missing column, rationale,
+owner or date, or a date before today exits 1, so CI fails and the exception must be reviewed. Standard library only.
 """
 import datetime, pathlib, re, sys
 
@@ -23,12 +23,16 @@ def exceptions(text, today):
     head = [h.lower() for h in rows[0]]
     if "owner" not in head or "expires" not in head:
         return [], ["section 6 table has no Owner or Expires column"]
+    if "why accepted" not in head:
+        return [], ["section 6 table has no Why accepted column"]
     ids, errors = [], []
     for row in rows[1:]:
         cell = dict(zip(head, row))
-        adv = cell.get("advisory", "")
-        if not re.fullmatch(r"RUSTSEC-\d{4}-\d{4}", adv) or cell.get("why accepted", "").strip("*_ ").lower().startswith("not accepted"):
+        adv, why = cell.get("advisory", ""), cell.get("why accepted", "").strip("*_ \t")
+        if not re.fullmatch(r"RUSTSEC-\d{4}-\d{4}", adv) or why.lower().startswith("not accepted"):
             continue
+        if not why:
+            errors.append(f"{adv}: no rationale")
         date = re.match(r"\d{4}-\d{2}-\d{2}", cell.get("expires", ""))
         if not cell.get("owner"):
             errors.append(f"{adv}: no owner")
@@ -51,6 +55,9 @@ def self_test():
     assert exceptions("## 6. x\n| Advisory | Why accepted |\n|---|---|\n", d)[1] == ["section 6 table has no Owner or Expires column"]
     assert exceptions("## 6. x\nno table\n", d)[1] == ["section 6 has no table"]
     assert exceptions(t + "| RUSTSEC-2026-0002 | **not accepted**: fixed | Parth | 2027-03-01 |\n", d) == ([], [])
+    assert exceptions(t + "| RUSTSEC-2026-0001 | ** | Parth | 2027-03-01 |\n", d)[1] == ["RUSTSEC-2026-0001: no rationale"]
+    no_why = "## 6. x\n| Advisory | Owner | Expires |\n|---|---|---|\n| RUSTSEC-2026-0001 | Parth | 2027-03-01 |\n"
+    assert exceptions(no_why, d) == ([], ["section 6 table has no Why accepted column"])
     assert exceptions(t.replace("## 6.", "## 5."), d) == ([], ["no section 6"])
     print("audit_exceptions self-test passed")
 
