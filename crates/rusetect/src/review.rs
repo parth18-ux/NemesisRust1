@@ -311,8 +311,14 @@ impl ReviewDesk {
         let linked: Vec<Value> = self.alerts.iter().filter(|(k, _)| k.as_str() != alert_id)
             .filter(|(_, b)| accts(b).iter().any(|x| mine.contains(x))).map(|(k, _)| json!(k)).collect();
         let audit: Vec<Value> = self.log.iter().filter(|e| e.get("alert_id").and_then(|v| v.as_str()) == Some(alert_id)).cloned().collect();
+        // entries a later void entry names (by hash) did not stand: the pack lists their seqs (signed with it), entries stay as hashed
+        let voided: Vec<&Value> = audit.iter().filter_map(|e| e["voids"].as_array()).flatten().collect();
+        let voided_seqs: Vec<Value> = audit.iter().filter(|e| voided.contains(&&e["hash"])).map(|e| e["seq"].clone()).collect();
         let mut pack = json!({"alert": a, "linked_alerts": linked, "audit_entries": audit,
                               "disclaimer": "Draft for compliance review. Risk points are rule outputs, not fraud probabilities."});
+        if !voided_seqs.is_empty() {
+            pack["voided_seqs"] = json!(voided_seqs);
+        }
         let h = hash_obj(&pack);
         pack["pack_hash"] = json!(h);
         Some(pack)
@@ -334,6 +340,16 @@ fn entry_ok(e: &Value, prev: &mut String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evidence_lists_voided_entries() {
+        let mut d = ReviewDesk::new();
+        d.alerts.insert("A1".into(), json!({"alert_id": "A1", "payment": {}, "actions": []}));
+        let lost = d.append(json!({"type": "analyst_action", "alert_id": "A1"}));
+        d.append(json!({"type": "alert_action_void", "alert_id": "A1", "voids": [lost["hash"]]}));
+        assert_eq!(d.evidence("A1").unwrap()["voided_seqs"], json!([1]));
+        assert_eq!(d.log.len(), 2, "nothing is removed");
+    }
 
     #[test]
     fn tampering_breaks_the_chain() {

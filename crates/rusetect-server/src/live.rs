@@ -450,6 +450,10 @@ pub struct Live {
     /// Redis mode: attempts whose commit outcome was unknown (store unreachable), by event id, with the void entry that
     /// settles their desk-chain entries if a later attempt finds the event uncommitted (`settle_unknown`)
     unsettled: IndexMap<String, Value>,
+    /// Tests: runs once in `act_on_alert` after the action and before the Redis compare-and-set, without the state lock,
+    /// so a test can make another write land first and lose the race deterministically.
+    #[doc(hidden)]
+    pub before_cas: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Live {
@@ -846,7 +850,7 @@ fn check_version(s: &AppState, id: &str, expected: Option<usize>) -> Result<(), 
 /// the state lock; one instance's actions on live alerts are applied one at a time (alert_io). `expected` is the alert
 /// version the client saw: a stale one is refused (409) before `act`, so nothing reaches the ledger. In Redis mode the
 /// write-back is a compare-and-set on the stored alert, so a concurrent action on another instance cannot be lost: the
-/// later one is refused (409) and its ledger entries are taken back.
+/// later one is refused (409) and its ledger entries stay, named by an `alert_action_void` entry.
 pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
                        act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<T, ApiError> {
     let d = {
@@ -862,7 +866,7 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
     };
     let _io = d.alert_io.write().unwrap_or_else(|p| p.into_inner());
     let prev = d.get_alert_raw(id)?;
-    let (out, save, mark, end) = {
+    let (out, save, added, hook) = {
         let mut s = lock(&app.state);
         if let Some(a) = prev.as_deref().and_then(|v| serde_json::from_str(v).ok()) {
             s.desk.alerts.insert(id.to_string(), a);
@@ -870,8 +874,13 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
         check_version(&s, id, expected)?;
         let mark = s.desk.log.len();
         let out = act(&mut s)?;
-        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()), mark, s.desk.log.len())
+        // the desk-chain entries this action added, by seq and hash: they are voided by name if the write-back loses
+        let added: Vec<(Value, Value)> = s.desk.log[mark..].iter().map(|e| (e["seq"].clone(), e["hash"].clone())).collect();
+        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()), added, s.live.before_cas.take())
     };
+    if let Some(h) = hook {
+        h();
+    }
     if let Some(a) = save {
         let keys = [d.key("alerts"), d.key("alerts_rev"), d.key("alerts_n"), d.key("alerts_history")];
         let marker = alert_marker();
@@ -881,11 +890,13 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
             let mut s = lock(&app.state);
             // the stored alert is the authority; the next read loads it again
             s.desk.alerts.remove(id);
-            if s.desk.log.len() == end {
-                s.desk.truncate_log(mark);
-            } else if end > mark {
-                let voids: Vec<Value> = s.desk.log[mark..end].iter().map(|e| e["hash"].clone()).collect();
-                s.desk.append(json!({"type": "alert_action_void", "alert_id": id, "voids": voids, "reason": STALE_ALERT_VERSION}));
+            // the audit log is never truncated: a void entry names the losing entries still in the log (a demo reset
+            // meanwhile may have dropped them)
+            let (seqs, voids): (Vec<Value>, Vec<Value>) = added.into_iter()
+                .filter(|(q, h)| q.as_u64().and_then(|q| s.desk.log.get((q as usize).checked_sub(1)?)).is_some_and(|e| &e["hash"] == h)).unzip();
+            if !voids.is_empty() {
+                s.desk.append(json!({"type": "alert_action_void", "alert_id": id, "voided_seqs": seqs, "voids": voids,
+                                     "reason": STALE_ALERT_VERSION}));
             }
             return Err(stale(None));
         }
