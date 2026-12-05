@@ -3,7 +3,7 @@
 // GET /api/v2/audit. The verification section asks the server: POST /api/v2/verify for each pack's signature and GET
 // /api/v2/audit for the ledger chain. "Verified" and "Chain valid" are shown only when those calls succeed and say so;
 // otherwise "Not verified" with the reason. "Download JSON" saves exactly the data the report shows.
-import {api} from "./api.js";
+import {api, apiAll} from "./api.js";
 import {$, html, money, fixed, words, bandPill, prioPill} from "./util.js";
 import {evidenceRow, wireEvidence, save} from "./evidence.js";
 import {narrativeBody, legend, NOTICE} from "./assistant.js";
@@ -41,7 +41,7 @@ async function gather(id) {
     settle(alerts.map((a) => api("/v2/transactions/" + enc(a.event_id || a.alert_id)))),
     settle(alerts.map((a) => api(`/v2/alerts/${enc(a.alert_id)}/evidence`))),
     settle([api(`/v2/investigations/${enc(id)}/narrative`)]),
-    settle([api("/v2/audit")]),
+    settle([apiAll("/v2/audit", "entries", "before")]),
   ]);
   // verification: the server checks each pack's Ed25519 signature over {pack_hash, alert_id}
   const verify = await settle(packs.map((p, i) => (p.ok
@@ -56,7 +56,7 @@ function packVerdict(p, v) {
   return {ok: false, text: `Not verified: ${v.err}`};
 }
 function chainVerdict(audit) {
-  if (audit.ok?.chain_valid === true) return {ok: true, text: `Chain valid: GET /api/v2/audit re-hashed ${audit.ok.entries.length} ledger entries and found the chain intact.`};
+  if (audit.ok?.chain_valid === true) return {ok: true, text: `Chain valid: GET /api/v2/audit verified the entries appended since its last check (the full chain of ${audit.ok.total} entries is verified by tests and verify_chain).`};
   if (audit.ok) return {ok: false, text: "Not verified: GET /api/v2/audit answered chain_valid: false (an entry was changed or removed)."};
   return {ok: false, text: `Not verified: ${audit.err}`};
 }

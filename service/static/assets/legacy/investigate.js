@@ -112,8 +112,8 @@ function phone(r) {
 document.querySelectorAll("[data-lang]").forEach(b => b.onclick = () => { LANG = b.dataset.lang; if (LAST) phone(LAST.identity ? {intervention: LAST.identity.intervention} : LAST); });
 
 async function refresh() {
-  const al = await api("/api/v2/alerts");
-  $("nAlerts").textContent = al.length;
+  const page = await api("/api/v2/alerts"), al = page.alerts; // the newest page (200)
+  $("nAlerts").textContent = page.total;
   $("alerts").innerHTML = al.length ? al.map(a => `<div class="al ${a.alert_id === SEL ? "sel" : ""}" data-id="${a.alert_id}">
       <div><div class="mono">${a.alert_id} · ${esc(a.payment.from_account)} → ${esc(a.payment.to_account)}</div>
       <div style="font-size:12px;color:var(--ink-2)">${esc(a.payment.timestamp)} · ₹${(+a.payment.amount_paid).toLocaleString("en-IN")} · ${esc(a.status.replace(/_/g, " "))}</div></div>
@@ -138,7 +138,7 @@ function ring(sel, al) {
 }
 
 async function show(id) {
-  SEL = id; const a = (window._alerts || await api("/api/v2/alerts")).find(x => x.alert_id === id); if (!a) return;
+  SEL = id; const a = (window._alerts || (await api("/api/v2/alerts")).alerts).find(x => x.alert_id === id); if (!a) return;
   const x = a.assessed, c = x.context, P = x.payment;
   const bar = (name, v, max) => `<span>${name}</span><div class="bar"><div style="width:${100 * (v || 0) / max}%"></div></div><span class="mono">${v || 0} / ${max}</span>`;
   $("card").innerHTML = `

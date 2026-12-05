@@ -99,8 +99,8 @@ static files, which need no key.
   a missing field or an out-of-range value is a `422` listing every bad field, never a panic. An error keeps at most 1 KiB of the input it echoes, a 422 lists at most 100 errors
   (12 KiB), and an error body is at most `MAX_ERROR_BYTES` (16 KiB); anything left out is marked `"truncated": true` (F7).
 * Queries: integers through `int_query` (`422` when not a number). Paging is clamped: `/v2/transactions` at most 200 a
-  page with a bounded offset; `/v2/graph` depth 1 to 3 and at most 300 accounts; `/v2/cases` and `/v2/alerts` take a
-  bounded `limit`.
+  page with a bounded offset; `/v2/graph` depth 1 to 3 and at most 300 accounts; `/v2/cases`, `/v2/alerts` and `/v2/audit` take a
+  bounded `limit` (`/v2/alerts` and `/v2/audit` page by default, at most 200).
 * Webhook: HMAC-SHA256 over `{timestamp}.{raw body}`, checked in constant time, 5 minute window, idempotent `event_id`
   (`docs/live.md`).
 * Static files: `/assets/{*path}` serves only names in the embedded list (`ASSETS` in `lib.rs`); `..`, encoded `..` and
@@ -138,7 +138,8 @@ static files, which need no key.
 ## 5. The audit log
 
 Every review, triage and case action is appended to a hash-chained log (`crates/rusetect/src/review.rs`);
-`verify_chain` detects an edited entry, and `GET /v2/audit` returns the entries with `chain_valid`. Live decisions also
+`verify_chain` detects an edited entry, and `GET /v2/audit` returns a page of entries with `chain_valid`: entries appended since the last check
+verified (plus the checked prefix's last hash); the full chain is verified by tests and `verify_chain`. Live decisions also
 append to a hash-chained ledger, and assess results are signed with Ed25519 (`/v2/keys/public`, `/v2/verify`).
 Residual: the chain is unsigned SHA-256 and not anchored outside the server, so someone who can write the store can
 rewrite it and recompute every hash; with Redis, `allow` ledger entries are not chained (`docs/THREAT_MODEL.md`).
