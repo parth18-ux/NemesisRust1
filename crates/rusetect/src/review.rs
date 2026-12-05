@@ -123,6 +123,8 @@ pub struct ReviewDesk {
     pub alerts: ReviewAlerts,
     pub log: Vec<Value>,
     next_id: u64,
+    /// Length and last hash of the log prefix [`verify_new`](Self::verify_new) has already checked.
+    verified: (usize, String),
 }
 
 impl ReviewDesk {
@@ -271,17 +273,35 @@ impl ReviewDesk {
         }
     }
 
+    /// Full check of the chain from its first entry (tests, and any caller that must see an edit to an old entry).
     pub fn verify_chain(&self) -> bool {
         let mut prev = "0".repeat(64);
-        for e in &self.log {
-            let mut body = e.as_object().cloned().unwrap_or_default();
-            let h = body.shift_remove("hash");
-            if e["prev"].as_str() != Some(prev.as_str()) || h.as_ref().and_then(|x| x.as_str()) != Some(hash_obj(&Value::Object(body)).as_str()) {
-                return false;
-            }
-            prev = h.and_then(|x| x.as_str().map(String::from)).unwrap_or_default();
+        self.log.iter().all(|e| entry_ok(e, &mut prev))
+    }
+
+    /// The chain check of GET /v2/audit: re-hashes only the entries appended since the last successful call. The checked
+    /// prefix is remembered by its length and last hash; when the log no longer holds that hash there (a truncate, a
+    /// reset, an edit of that entry) the check starts again from the first entry. An edit inside the checked prefix is
+    /// found by the full [`verify_chain`](Self::verify_chain).
+    pub fn verify_new(&mut self) -> bool {
+        let (n, h) = &self.verified;
+        let (n, mut prev) = match n.checked_sub(1).map(|i| self.log.get(i).and_then(|e| e["hash"].as_str())) {
+            Some(Some(x)) if x == h => (*n, h.clone()),
+            _ => (0, "0".repeat(64)),
+        };
+        if !self.log[n..].iter().all(|e| entry_ok(e, &mut prev)) {
+            return false;
         }
+        self.verified = (self.log.len(), prev);
         true
+    }
+
+    /// Drop the chain's tail from `len` on (an attempt whose commit did not land); the checked prefix shrinks with it.
+    pub fn truncate_log(&mut self, len: usize) {
+        self.log.truncate(len);
+        if self.verified.0 > len {
+            self.verified = (len, self.log.last().and_then(|e| e["hash"].as_str()).unwrap_or_default().to_string());
+        }
     }
 
     pub fn evidence(&self, alert_id: &str) -> Option<Value> {
@@ -299,6 +319,18 @@ impl ReviewDesk {
     }
 }
 
+/// True when `e` chains to `prev` and its hash matches its body; `prev` becomes its hash.
+fn entry_ok(e: &Value, prev: &mut String) -> bool {
+    let mut body = e.as_object().cloned().unwrap_or_default();
+    let h = body.shift_remove("hash");
+    let h = h.as_ref().and_then(|x| x.as_str()).unwrap_or_default();
+    if e["prev"].as_str() != Some(prev.as_str()) || h != hash_obj(&Value::Object(body)) {
+        return false;
+    }
+    *prev = h.to_string();
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +343,35 @@ mod tests {
         assert!(d.verify_chain());
         d.log[0]["type"] = json!("edited");
         assert!(!d.verify_chain());
+    }
+
+    #[test]
+    fn verify_new_checks_new_entries_and_restarts_after_truncate_and_reset() {
+        let mut d = ReviewDesk::new();
+        d.append(json!({"type": "x"}));
+        d.append(json!({"type": "y"}));
+        assert!(d.verify_new());
+        assert_eq!(d.verified.0, 2, "the checked prefix is cached");
+        d.append(json!({"type": "z"}));
+        d.log[2]["type"] = json!("edited");
+        assert!(!d.verify_new(), "a changed new entry is found");
+        assert!(!d.verify_new(), "and stays found");
+        d.truncate_log(2);
+        assert_eq!(d.verified.0, 2);
+        assert!(d.verify_new(), "the tail is gone");
+        d.truncate_log(1);
+        assert_eq!(d.verified.0, 1, "the cache shrinks with the log");
+        d.append(json!({"type": "w"}));
+        assert!(d.verify_new());
+        // a raw truncate and re-append under the cached length: the cached hash no longer sits there, so it starts over
+        d.log.truncate(1);
+        d.append(json!({"type": "v"}));
+        d.log[0]["type"] = json!("edited");
+        assert!(!d.verify_new(), "the restart re-checks from the first entry");
+        d.reset();
+        assert_eq!(d.verified.0, 0);
+        d.append(json!({"type": "x"}));
+        assert!(d.verify_new() && d.verify_chain());
     }
 
     #[test]

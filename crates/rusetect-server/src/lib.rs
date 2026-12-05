@@ -380,7 +380,7 @@ where
     tokio::task::spawn_blocking(f).await.unwrap_or_else(|e| Err(ApiError::new(500, format!("internal error: {e}"))))
 }
 
-/// Reads that copy every stored alert (`live::all_alerts`: the dashboard, transactions, graph and the unpaged alert list). Each one
+/// Reads that copy every stored alert (`live::all_alerts`: the dashboard, transactions, graph and the alert list without RUSETECT_ALERT_INDEX). Each one
 /// holds a full copy while it runs, so without a bound, concurrent reads multiplied that memory until the process was
 /// killed (docs/PERFORMANCE_REPORT.md). At most this many run at once; the rest wait their turn without holding memory.
 pub(crate) static HEAVY_READS: std::sync::LazyLock<tokio::sync::Semaphore> =
@@ -871,9 +871,8 @@ fn assess(s: &mut AppState, a: &AssessIn, d: &Payment) -> ApiResult {
 
 // ---------------------------------------------------------------- review desk
 
-/// Query keys that switch GET /v2/alerts to its searched, sorted and paged form. Without them (or with `status` only)
-/// the route answers as before: a plain array, newest first.
-const ALERT_PAGE_KEYS: [&str; 10] = ["q", "band", "state", "priority", "assigned_to", "demo", "sort", "order", "limit", "offset"];
+/// Largest page of GET /v2/alerts and GET /v2/audit, and their default page size.
+const PAGE_MAX: i64 = 200;
 const ALERT_SORTS: [&str; 10] = ["time", "score", "id", "priority", "assignee", "status", "source", "typology", "entity", "txn"];
 
 /// True when an alert came from /api/v2/assess on a demo-mode instance (demo keys, public replay and fixtures); alerts
@@ -922,16 +921,16 @@ fn alert_key(a: &Value, sort: &str) -> (f64, String) {
     }
 }
 
-/// Alerts awaiting or after human review, newest first. Each carries `demo`. With any of ALERT_PAGE_KEYS the answer
-/// is `{alerts, total, all, offset, limit, sort, order, assignees, demo}`: `q` searches the alert id, accounts, event
+/// Alerts awaiting or after human review, newest first (without `sort`: in arrival order). Each carries `demo`. The answer is one page,
+/// `{alerts, total, all, offset, limit, next, sort, order, assignees, demo}` (`next`: the offset of the next page, or null): `q` searches the alert id, accounts, event
 /// id, typology, assignee, case id and decision; `band`, `state`, `priority` (or `none`), `assigned_to` (or
-/// `unassigned`), `demo` (true / false) filter; `sort` is one of ALERT_SORTS, `order` asc or desc; `limit` 1 to 200
-/// (default 50) and `offset` page.
+/// `unassigned`), `demo` (true / false) filter; `sort` is one of ALERT_SORTS, `order` asc or desc; `limit` 1 to PAGE_MAX
+/// (default PAGE_MAX) and `offset` page.
 async fn v2_alerts(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> ApiResult {
     require_reader(&h)?;
-    let paged = ALERT_PAGE_KEYS.iter().any(|k| q.contains_key(*k));
-    let limit = int_query(&q.get("limit").cloned(), "limit", 50)?.clamp(1, 200) as usize;
+    let limit = int_query(&q.get("limit").cloned(), "limit", PAGE_MAX)?.clamp(1, PAGE_MAX) as usize;
     let offset = int_query(&q.get("offset").cloned(), "offset", 0)?.max(0) as usize;
+    let arrival = !q.contains_key("sort"); // no sort: the desk's arrival order, newest first
     let sort = q.get("sort").map(String::as_str).unwrap_or("time").to_string();
     let order = q.get("order").map(String::as_str).unwrap_or(if matches!(sort.as_str(), "time" | "score" | "priority") { "desc" } else { "asc" }).to_string();
     if !ALERT_SORTS.contains(&sort.as_str()) {
@@ -953,13 +952,6 @@ async fn v2_alerts(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Hash
     blocking_read(move || {
         let st = q.get("status");
         let st_ok = |a: &Value| st.map(|st| a["status"] == st.as_str()).unwrap_or(true);
-        if !paged {
-            let mut al: Vec<Value> = live::all_alerts(&app)?.into_iter().filter(st_ok).collect();
-            for a in &mut al {
-                a["demo"] = json!(alert_is_demo(a));
-            }
-            return ok(Value::Array(al));
-        }
         let select_page = |rows: Vec<(Arc<Value>, bool)>| {
             let al: Vec<_> = rows.into_iter().filter(|r| st_ok(&r.0)).collect();
             let all = al.len();
@@ -984,7 +976,10 @@ async fn v2_alerts(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Hash
                     && demo_f.is_none_or(|d| alert_is_demo(a) == d)
             });
             // stable sort, each key computed once; ties keep the newest-first order of the desk
-            let mut hits: Vec<((f64, String), (Arc<Value>, bool))> = hits.map(|h| (alert_key(&h.0, &sort), h)).collect();
+            let mut hits: Vec<((f64, String), (Arc<Value>, bool))> = hits.map(|h| (if arrival { (0.0, String::new()) } else { alert_key(&h.0, &sort) }, h)).collect();
+            if arrival && order == "asc" {
+                hits.reverse();
+            }
             hits.sort_by(|(a, _), (b, _)| {
                 let o = a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(&b.1));
                 if order == "desc" { o.reverse() } else { o }
@@ -1008,7 +1003,8 @@ async fn v2_alerts(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Hash
         for a in &mut page {
             a["demo"] = json!(alert_is_demo(a));
         }
-        ok(json!({"alerts": page, "total": total, "all": all, "offset": offset, "limit": limit, "sort": sort, "order": order,
+        let next = (offset + limit < total).then_some(offset + limit);
+        ok(json!({"alerts": page, "total": total, "all": all, "offset": offset, "limit": limit, "next": next, "sort": (!arrival).then_some(sort), "order": order,
                   "assignees": assignees, "demo": demo_n}))
     }).await
 }
@@ -1363,9 +1359,21 @@ async fn v2_fixture_mule(State(app): State<AppRef>) -> ApiResult {
     with_state(app, |s| ok(read_json(s.root.join("fixtures/mule_replay.json"))?)).await
 }
 
-async fn v2_audit(State(app): State<AppRef>, h: HeaderMap) -> ApiResult {
+/// The newest `limit` ledger entries (1 to PAGE_MAX, default PAGE_MAX) before seq `before`, oldest first, with `next`
+/// (the `before` of the page that precedes this one, or null at the first entry), `total` and `chain_valid`: the
+/// entries appended since the last check verified (ReviewDesk::verify_new: those entries plus the checked prefix's last
+/// hash); the full chain is verified by the tests and `verify_chain`.
+async fn v2_audit(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> ApiResult {
     require_reader(&h)?;
-    with_state(app, |s| ok(json!({"entries": s.desk.log, "chain_valid": s.desk.verify_chain()}))).await
+    let limit = int_query(&q.get("limit").cloned(), "limit", PAGE_MAX)?.clamp(1, PAGE_MAX) as usize;
+    let before = int_query(&q.get("before").cloned(), "before", i64::MAX)?;
+    with_state(app, move |s| {
+        let n = s.desk.log.len();
+        let end = (before.max(1) as u64 - 1).min(n as u64) as usize; // entry seq is its position + 1
+        let start = end.saturating_sub(limit);
+        ok(json!({"entries": &s.desk.log[start..end], "total": n, "limit": limit, "next": (start > 0).then_some(start + 1),
+                  "chain_valid": s.desk.verify_new()}))
+    }).await
 }
 
 /// L-1 lure detector. Scores the text, explains which scam workflow and tactics it matches, and applies the

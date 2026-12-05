@@ -289,7 +289,7 @@ async fn redis_store_commits_durably_and_dedupes_across_instances() {
     assert!(n_ledger as usize <= rusetect_server::live::LEDGER_MAX);
     // another instance lists the durable alert and reviews it; the action is written back to Redis
     let listed = get(&b, "/api/v2/alerts").await;
-    assert!(listed.as_array().unwrap().iter().any(|x| x["alert_id"] == aid), "{listed}");
+    assert!(listed["alerts"].as_array().unwrap().iter().any(|x| x["alert_id"] == aid), "{listed}");
     let (s, acted) = status_of(&b, review(aid, "demo-analyst-1", "approve_block", "nonce-redis-1")).await;
     assert_eq!((s, acted["status"].as_str()), (StatusCode::OK, Some("block_pending_second_approval")), "{acted}");
     let stored: String = redis::cmd("HGET").arg("t:live:alerts").arg(aid).query(&mut con).unwrap();

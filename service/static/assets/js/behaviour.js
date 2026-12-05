@@ -5,7 +5,7 @@
 //   PRAMAAN           POST /api/v2/authenticate and /api/v2/challenge/verify
 //   duress PIN        POST /api/v2/duress/register and /api/v2/payments/confirm
 // Mouse dynamics has a module and an offline evaluation but no route, and is shown as not available.
-import {api} from "./api.js";
+import {api, apiAll} from "./api.js";
 import {$, $$, html, fixed, words} from "./util.js";
 
 const enc = encodeURIComponent;
@@ -88,7 +88,7 @@ function wireTyping(box) {
 async function drawSessions(box) {
   const out = $("#bh-sess", box);
   try {
-    const alerts = await api("/v2/alerts");
+    const alerts = (await apiAll("/v2/alerts", "alerts", "offset")).alerts;
     const rows = alerts.filter((a) => a.assessed?.context?.session_detail);
     out.innerHTML = rows.length ? html`<div class="table-wrap"><table id="bh-stable"><thead><tr><th>Alert</th><th>Payer</th><th class="r">Points</th><th>Cues</th><th class="r">Coercion index</th><th>Identity</th><th>Decision</th></tr></thead><tbody>
       ${rows.slice(0, 25).map((a) => { const d = a.assessed.context.session_detail; return html`<tr><td><a class="mono" href="#/alerts/${enc(a.alert_id)}">${a.alert_id}</a></td>
