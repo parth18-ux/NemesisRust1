@@ -1273,6 +1273,20 @@ env -u RUSETECT_BENCH_STAGES \
   "$bench_build/candidate-target/release/examples/e2e_bench" read --candidate-alert-index=baseline
 ```
 
+**8at. PR #41 (`codex/standalone-v1`) accounted for (G-17, 2026-12-05).** PR #41 stays open on HOLD (Parth's call) and
+none of its code is imported. Compared with main at `4185a17` (merge base `015bd0e`):
+- Only on #41: `research/reproduce_amlsim.py` with `results/standalone_amlsim.json`, an exact reproduction of the archived
+  AMLSim holdout from its pinned generator whose recorded verdict is "does not transfer"; it re-scores an archived
+  holdout and is not a new evaluation. `results/standalone_verification.json` (the standalone candidate's check list).
+  The `mixed` mode added to `crates/rusetect-server/examples/e2e_bench.rs` (populated-desk mixed reads and writes,
+  with `results/standalone_mixed.json`). Also `docs/STANDALONE.md`, `tools/standalone_restore.py`,
+  `results/standalone_restore.json` and `results/standalone_models.sha256`.
+- Superseded by P-01: #41's `review.rs` arrival index with final-alert eviction and its `redis_state.rs`/`worker.rs`
+  pair-score snapshot for live retries. Main has its own versions from PR #52 (`b8cae61`, `a0a7921`), which the P-01
+  paging builds on; #41's copies differ from main and are not needed.
+- Already on main: 8aj and the pilot tools (`tools/pilot_*.py`, `docs/PILOT.md`, in later versions); #41's
+  `intel.rs`, `workflow.rs`, `campaigns.rs` and `tools/pilot_sender.py` match main.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).
