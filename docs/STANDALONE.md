@@ -39,8 +39,10 @@ python3 -B tools/standalone_restore.py --out results/standalone_restore.json
 python3 -B tools/standalone_restore.py --self-test
 ```
 
-The drill refuses a binary outside `target/release` unless `--allow-debug` is passed, and records the server
-revision, the Rust profile and that flag in its output.
+The drill refuses a binary whose parent directory is not named `release` unless `--allow-debug` is passed, and
+records the server revision, the Rust profile and that flag in its output. `server_revision` is `git rev-parse HEAD`
+of the checkout the drill ran from; the binary is not checked against it. `pass` means every `require()` check in
+the drill passed; audit continuity is not one of those checks and remains the known gap below.
 
 The drill starts private services on loopback, ingests the bundled payment fixture, records an analyst hold,
 copies a Redis snapshot into a fresh store, then starts a fresh application process with the same signing seed.
