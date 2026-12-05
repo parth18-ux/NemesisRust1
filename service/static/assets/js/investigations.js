@@ -4,7 +4,7 @@
 // (POST /api/v2/investigations/{id}/actions, a fresh X-Nonce each). Closing takes two people (four-eyes): the server
 // enforces it; the page shows the rule and disables Approve for the requester when it knows who is acting (demo keys).
 import {api, apiAll, demoKeys, currentAnalyst, getKey} from "./api.js";
-import {$, html, num, money, fixed, words, bandPill, prioPill, toast, applyWidths} from "./util.js";
+import {$, html, num, money, fixed, words, bandPill, prioPill, toast, applyWidths, voidedSeqs} from "./util.js";
 import {evidenceRow, wireEvidence} from "./evidence.js";
 import {miniNetwork} from "./network.js";
 import {narrativePanel, wireNarrative, focusEl} from "./assistant.js";
@@ -155,6 +155,7 @@ async function renderCase(main, ctx, id) {
   // the ledger entries of the case and of its alerts (the chain check needs GET /api/v2/audit; without it, the case's own)
   const mine = new Set(alerts.map((a) => a.alert_id));
   const ledger = audit ? audit.entries.filter((e) => e.case_id === inv.case_id || mine.has(e.alert_id)) : d.audit_entries || [];
+  const voided = voidedSeqs(ledger);
 
   // listeners go on this wrapper, which the next render replaces (#main itself outlives every view)
   main.innerHTML = html`<div class="ws">
@@ -201,7 +202,7 @@ async function renderCase(main, ctx, id) {
             <th scope="col">Status</th><th scope="col">Hash</th></tr></thead>
             <tbody>${ledger.map((e) => html`<tr data-focus="ledger-${e.seq}"><td class="r num">${e.seq}</td><td class="mono small">${shortTime(e.at)}</td><td>${e.analyst ?? html`<span class="muted">system</span>`}</td>
               <td>${words(e.action || e.type)}${e.case_id ? "" : html` <span class="small muted mono">${e.alert_id}</span>`}</td>
-              <td>${words(e.status ?? e.decision ?? "")}</td><td class="mono small" title="${e.hash}">${String(e.hash).slice(0, 16)}…</td></tr>`)}</tbody></table></div>
+              <td>${words(e.status ?? e.decision ?? "")}${voided.has(e.seq) ? html` <span class="pill p-bad">voided (${voided.get(e.seq)})</span>` : ""}</td><td class="mono small" title="${e.hash}">${String(e.hash).slice(0, 16)}…</td></tr>`)}</tbody></table></div>
           <p class="src">${d.audit_source ?? ""}${audit ? "; the case's entries and its alerts' entries, chain check from GET /api/v2/audit" : ""}. Comment and reason texts enter the ledger as SHA-256 hashes.</p></section>
       </div>
       <div class="ws-col">

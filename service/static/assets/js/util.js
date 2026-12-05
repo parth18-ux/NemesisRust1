@@ -28,6 +28,8 @@ export const pct = (v, d = 1) => (typeof v === "number" ? (v * 100).toFixed(d) +
 export const money = (v, cur) => (typeof v === "number" ? NF.format(Math.round(v * 100) / 100) + (cur ? " " + cur : "") : "n/a");
 export const sum = (o) => Object.values(o || {}).reduce((a, b) => a + (typeof b === "number" ? b : 0), 0);
 export const words = (s) => String(s ?? "").replace(/_/g, " ");
+// ledger seq -> reason, for the entries an alert_action_void entry names: they stay in the chain but did not stand
+export const voidedSeqs = (entries) => new Map(entries.flatMap((e) => (e.type === "alert_action_void" ? e.voided_seqs || [] : []).map((q) => [q, e.reason])));
 
 /** The band of a final decision (allow, verify, hold, block), as the backend names them. */
 export function bandOf(decision) {

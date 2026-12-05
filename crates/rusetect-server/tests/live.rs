@@ -1171,3 +1171,39 @@ async fn a_lost_race_after_a_desk_reset_does_not_panic() {
     assert_eq!(won.recv().unwrap().0, StatusCode::OK);
     assert!(sb.state.lock().unwrap().desk.log.is_empty(), "no void for entries the reset dropped");
 }
+
+/// From `loser`'s next compare-and-set on, every one after the first `skip` loses: `winner` triages the alert first.
+fn lose_cas_after(loser: rusetect_server::AppRef, winner: axum::Router, aid: String, skip: usize) {
+    let l = loser.clone();
+    loser.state.lock().unwrap().live.before_cas = Some(Box::new(move || {
+        if skip == 0 {
+            let req = Request::builder().method("POST").uri(format!("/api/v2/alerts/{aid}/triage")).header("content-type", "application/json")
+                .header("x-analyst-key", "demo-analyst-1").header("x-nonce", format!("nonce-wb-{}", uuid_ish()))
+                .body(Body::from(json!({"comment": "concurrent triage"}).to_string())).unwrap();
+            let (st, body) = tokio::runtime::Handle::current().block_on(status_of(&winner, req));
+            assert_eq!(st, StatusCode::OK, "{body}");
+        }
+        lose_cas_after(l, winner, aid, skip.saturating_sub(1));
+    }));
+}
+
+fn uuid_ish() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+}
+
+/// The block stands and is published but every write-back of the published record loses: the client is told the block
+/// went through (200 with a warning), not to decide again (409 stale_alert_version).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_published_write_back_still_reports_the_block() {
+    let Some(r) = redis_server() else { return };
+    let ((a, _), (b, sb)) = cas_pair(&r, "casw:");
+    let aid = blocked_event(&a, "casw").await["alert_id"].as_str().unwrap().to_string();
+    let (st, first) = status_of(&a, review_at(&aid, "demo-analyst-1", "approve_block", "nonce-casw-1", 0)).await;
+    assert_eq!(st, StatusCode::OK, "{first}");
+    let before = sb.state.lock().unwrap().consortium.ledger.len();
+    lose_cas_after(sb.clone(), a.clone(), aid.clone(), 1);
+    let (st, body) = status_of(&b, review_at(&aid, "demo-analyst-2", "approve_block", "nonce-casw-2", 1)).await;
+    assert_eq!((st, body["status"].as_str(), body["warning"].as_str()), (StatusCode::OK, Some("blocked"), Some("published_record_not_saved")), "{body}");
+    assert_eq!(sb.state.lock().unwrap().consortium.ledger.len(), before + 1, "the block was published");
+    sb.state.lock().unwrap().live.before_cas = None;
+}

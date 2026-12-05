@@ -452,6 +452,7 @@ pub struct Live {
     unsettled: IndexMap<String, Value>,
     /// Tests: runs once in `act_on_alert` after the action and before the Redis compare-and-set, without the state lock,
     /// so a test can make another write land first and lose the race deterministically.
+    /// Public in production builds: `cfg(test)` would hide it from the integration tests (a separate crate); it is always None there.
     #[doc(hidden)]
     pub before_cas: Option<Box<dyn FnOnce() + Send>>,
 }

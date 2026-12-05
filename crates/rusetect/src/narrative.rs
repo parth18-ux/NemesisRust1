@@ -234,6 +234,9 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
             ledger.insert(n, (json!({"seq": n, "at": h["at"], "type": "case_event", "analyst": h["analyst"], "action": h["action"]}), None));
         }
     }
+    // entries an alert_action_void names stay in the chain but did not stand: the timeline says so
+    let voided: BTreeMap<u64, String> = als.iter().flat_map(|a| &a.audit).filter(|e| e["type"] == "alert_action_void")
+        .flat_map(|e| e["voided_seqs"].as_array().into_iter().flatten().filter_map(|q| Some((q.as_u64()?, py_str(&e["reason"]))))).collect();
     for (n, (e, a)) in &ledger {
         let at = py_str(&e["at"]);
         let text = match (e["type"].as_str().unwrap_or(""), a) {
@@ -246,6 +249,10 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
                                                  if e["comment_hash"].is_string() { " with a comment" } else { "" }),
             ("case_event", _) => format!("{at}: {} recorded case action \"{}\" on {case_id}.", py_str(&e["analyst"]), py_str(&e["action"]).replace('_', " ")),
             (t, a) => format!("{at}: ledger entry \"{}\"{}.", t.replace('_', " "), a.map(|a| format!(" for alert {}", a.id)).unwrap_or_default()),
+        };
+        let text = match voided.get(n) {
+            Some(r) => format!("{} Voided ({r}): this action did not stand.", text),
+            None => text,
         };
         let mut s = vec![json!({"kind": "ledger", "seq": n})];
         if let Some(a) = a {
@@ -534,5 +541,19 @@ mod tests {
         assert!(c["sources"].as_array().unwrap().contains(&json!({"kind": "ledger", "seq": 4})), "the comment links its ledger entry");
         assert!(n["open_questions"].as_array().unwrap().iter().any(|q| q["template_id"] == "question.missing"));
         assert!(n["open_questions"].as_array().unwrap().iter().all(|q| q["template_id"] != "question.no_conclusion"));
+    }
+
+    #[test]
+    fn a_voided_action_is_not_told_as_standing() {
+        let case = json!({"case_id": "INV-00001", "title": "t", "status": "open", "priority": "high", "created_by": "a", "created_at": "t",
+                          "alert_ids": ["A1"], "comments": [], "history": [], "closure": null});
+        let mut a = pack("A1", "V1", "M", "2022-09-09 10:00", json!([]), json!([]));
+        a["pack"]["audit_entries"] = json!([
+            {"seq": 1, "at": "t", "type": "analyst_action", "alert_id": "A1", "analyst": "x", "action": "approve_block", "status": "blocked"},
+            {"seq": 2, "at": "t", "type": "alert_action_void", "alert_id": "A1", "voided_seqs": [1], "voids": ["h"], "reason": "stale_alert_version"}]);
+        let n = build(&case, &[a], &[]);
+        let line = n["statements"].as_array().unwrap().iter().filter(|s| s["section"] == "timeline")
+            .map(|s| s["text"].as_str().unwrap()).find(|t| t.contains("approve_block")).unwrap().to_string();
+        assert!(line.contains("Voided (stale_alert_version)"), "{line}");
     }
 }

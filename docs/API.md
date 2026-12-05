@@ -27,7 +27,7 @@ with `{"detail": {"code": "stale_alert_version", "version": <current, or null wh
 Redis the write-back is a compare-and-set on the stored alert (one Lua script), so of two instances deciding the same
 alert at once one gets the `409`. The loser's ledger entries are never removed: an `alert_action_void` entry names
 them (`voided_seqs`, `voids` by hash, `reason` `stale_alert_version`), and the evidence pack lists them under
-`voided_seqs` (signed with the pack). A block publishes to the consortium only after its compare-and-set succeeds. Without `expected_version` the request is accepted as before, for existing clients;
+`voided_seqs` (signed with the pack). A block publishes to the consortium only after its compare-and-set succeeds. If the block stands and was published but recording `published` on the alert loses three write-backs, the answer is `200` with the alert, `published` and `warning: "published_record_not_saved"`: the block went through, do not decide again. Without `expected_version` the request is accepted as before, for existing clients;
 such a client still overwrites a decision it never saw (last decision wins). Requiring it is S-01 (`TODO(S-01)` in
 `lib.rs` `v2_review`). Triage, case tagging and the other routes do not take a version yet. Within the analyst roles: an analyst can assign work to themselves only, a supervisor to any analyst or
 supervisor (`403` / `400`); reopening a closed investigation needs a supervisor. All routes are rate limited like the
