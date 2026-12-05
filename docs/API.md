@@ -14,6 +14,7 @@ review desk already hold, and each response says where it came from.
 | --- | --- | --- |
 | `GET /api/v2/dashboard`, `/alerts`, `/transactions`, `/transactions/{id}`, `/graph`, `/investigations`, `/investigations/{id}`, `/investigations/{id}/narrative`, `/messages`, `/whoami` | open (`/whoami` needs a key) | `X-Analyst-Key` of any role (viewer, channel, analyst, supervisor); else `401` |
 | `POST /api/v2/alerts/{id}/triage`, `/investigations`, `/investigations/{id}/actions` | a demo analyst or supervisor key | analyst or supervisor key; viewer and channel get `403`, no key `401` |
+| `POST /api/v2/demo/reset`, `/demo/next` | open | refused to every role: `403` with `detail.code` `demo_route_refused` for a supervisor (the reset would clear the audit log), `403` for other roles, no key `401` |
 
 Writes also need a fresh `X-Nonce` (8 to 128 characters, not seen in the last 10 minutes; `409` otherwise), as a review
 does. Within the analyst roles: an analyst can assign work to themselves only, a supervisor to any analyst or

@@ -1035,3 +1035,52 @@ fn compose_api_does_not_pin_demo_mode() {
     let line = f.lines().find(|l| l.trim_start().starts_with("RUSETECT_DEMO:")).expect("api passes RUSETECT_DEMO through");
     assert_eq!(line.trim(), "RUSETECT_DEMO:", "RUSETECT_DEMO must come from the shell, not be set in the compose file");
 }
+
+/// The routes the threat model (section 7, gap G-13) listed with no HTTP test, in demo mode.
+#[tokio::test]
+async fn untested_routes_answer_over_http() {
+    let t = T::new();
+    let (s, h, _) = t.req("GET", "/api", None, &[]).await;
+    assert_eq!((s, &h["engine_loaded"], &h["commit"]), (StatusCode::OK, &json!(true), &t.get("/api/health").await["commit"]), "/api is health");
+    for (path, file) in [("/api/v2/fixtures/mule", "fixtures/mule_replay.json"), ("/api/v2/message-model", "results/message_model_eval.json"),
+                         ("/api/v2/model-card", "service/models/benchmark_results.json")] {
+        let want: Value = serde_json::from_str(&std::fs::read_to_string(paths::repo_root().join(file)).unwrap()).unwrap();
+        let (s, v, _) = t.req("GET", path, None, &[]).await;
+        assert_eq!((s, v), (StatusCode::OK, want), "{path}");
+    }
+    // a flag is found only after a member bank publishes it, and only for that identifier and registry
+    let check = |id: &str, reg: &str| t.post("/api/v2/consortium/check", json!({"identifier": id, "registry": reg}));
+    assert_eq!(check("011:CHK1", "mule_account").await["flagged"], false);
+    let (s, _, _) = t.req("POST", "/api/v2/consortium/publish", Some(json!({"bank": "BANK-C", "identifier": "011:CHK1"})), &[("X-Analyst-Key", "demo-analyst-1")]).await;
+    assert_eq!(s, StatusCode::OK);
+    let c = check("011:CHK1", "mule_account").await;
+    assert_eq!((&c["flagged"], &c["banks"], &c["entries"]), (&json!(true), &json!(["BANK-C"]), &json!(1)), "{c}");
+    assert_eq!(check("011:CHK2", "mule_account").await["flagged"], false);
+    assert_eq!(check("011:CHK1", "other_registry").await["flagged"], false);
+    assert_eq!(t.req("POST", "/api/v2/consortium/check", Some(json!({"registry": "mule_account"})), &[]).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    // a signed decision verifies; an edited field or a wrong signature does not
+    let r = t.post("/api/v2/assess", pay()).await;
+    let (fields, sig) = (r["signature"]["signed_fields"].clone(), r["signature"]["signature"].clone());
+    assert_eq!(t.post("/api/v2/verify", json!({"signed_fields": fields, "signature": sig})).await["valid"], true);
+    let mut edited = fields.clone();
+    edited.as_object_mut().unwrap().insert("tampered".into(), json!(1));
+    assert_eq!(t.post("/api/v2/verify", json!({"signed_fields": edited, "signature": sig})).await["valid"], false);
+    assert_eq!(t.post("/api/v2/verify", json!({"signed_fields": fields, "signature": "AAAA"})).await["valid"], false);
+    assert_eq!(t.req("POST", "/api/v2/verify", Some(json!({"signed_fields": fields})), &[]).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    // demo mode lists the demo keys; the campaigns and cases reads answer what the demo stream and a mule's forwards left
+    let keys = t.get("/api/v2/demo/analysts").await;
+    assert!(keys.as_array().unwrap().iter().any(|k| k["key"] == "demo-analyst-1"), "{keys}");
+    t.post("/api/v2/demo/reset?warm=false", json!({})).await;
+    t.post("/api/v2/demo/next?n=2000", json!({})).await;
+    let pay = |from: &str, to: &str, min: usize, amount: f64| json!({"timestamp": format!("2022-09-09 {:02}:{:02}", 10 + min / 60, min % 60),
+        "from_bank": if from == "MULE" { "0200" } else { "0100" }, "from_account": from, "to_bank": if to == "MULE" { "0200" } else { "0300" },
+        "to_account": to, "amount_paid": amount, "payment_currency": "Rupee", "payment_format": "ACH"});
+    for (i, amt) in [9500.0, 12000.0, 18000.0, 14500.0, 9900.0, 16500.0].into_iter().enumerate() {
+        t.post("/api/v2/assess", pay(&format!("V{i}"), "MULE", i * 7, amt)).await;
+        t.post("/api/v2/assess", pay("MULE", "COLL", i * 7 + 1, (amt * 98.0f64).round() / 100.0)).await;
+    }
+    let (s, v, _) = t.req("GET", "/api/v2/campaigns", None, &[]).await;
+    assert!(s == StatusCode::OK && v.as_array().unwrap().iter().any(|c| c["payees"] == json!(["0300:COLL"])), "campaigns {s} {v}");
+    let (s, v, _) = t.req("GET", "/api/v2/cases?limit=5", None, &[]).await;
+    assert!(s == StatusCode::OK && v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|c| c["case_id"].is_string())), "cases {s} {v}");
+}

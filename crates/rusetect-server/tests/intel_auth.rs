@@ -24,7 +24,8 @@ async fn call(app: &axum::Router, method: &str, path: &str, key: Option<&str>, b
 async fn configured_keys_gate_reads_and_case_work_by_role() {
     std::env::set_var("RUSETECT_ANALYST_KEYS", KEYS);
     std::env::set_var("RUSETECT_RATE_LIMIT", "1000000");
-    let app = rusetect_server::build_app(rusetect_server::new_shared());
+    let shared = rusetect_server::new_shared();
+    let app = rusetect_server::build_app(shared.clone());
     // the mule fixture through the channel key: the first forward the engine flags opens an alert
     let pay = |from: &str, to: &str, min: usize, amount: f64| json!({"timestamp": format!("2022-09-09 {:02}:{:02}", 10 + min / 60, min % 60),
         "from_bank": if from == "MULE" { "0200" } else { "0100" }, "from_account": from, "to_bank": if to == "MULE" { "0200" } else { "0300" }, "to_account": to,
@@ -42,7 +43,8 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
 
     // reads name accounts: no key and an unknown key are refused, every role reads
     let reads = ["/api/v2/dashboard".to_string(), "/api/v2/transactions".into(), format!("/api/v2/transactions/{alert}"), "/api/v2/graph?account=MULE".into(),
-                 "/api/v2/investigations".into()];
+                 "/api/v2/investigations".into(), "/api/v2/cases?limit=5".into(), "/api/v2/campaigns".into(), "/api/v2/fixtures/mule".into(),
+                 "/api/v2/message-model".into()];
     for path in &reads {
         assert_eq!(call(&app, "GET", path, None, None).await.0, StatusCode::UNAUTHORIZED, "{path}");
         assert_eq!(call(&app, "GET", path, Some("wrong-key-0123456789"), None).await.0, StatusCode::UNAUTHORIZED, "{path}");
@@ -53,6 +55,15 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
     // the stored alert is what /assess answered: an assess alert is a transaction of source `assess`
     let (_, t) = call(&app, "GET", &format!("/api/v2/transactions/{alert}"), Some("viewer-key-0123456789"), None).await;
     assert_eq!((t["transaction"]["source"].as_str(), &t["transaction"]["risk"], &t["transaction"]["reasons"]), (Some("assess"), &fwd["payment"]["risk"], &fwd["payment"]["reasons"]));
+
+    // consortium check is a write: channel and above; outside demo mode no demo key is listed, to anyone
+    // runs before the review below publishes 0200:MULE, so `flagged` is still false here
+    let check = json!({"identifier": "0200:MULE"});
+    assert_eq!(call(&app, "POST", "/api/v2/consortium/check", None, Some(check.clone())).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "POST", "/api/v2/consortium/check", Some("viewer-key-0123456789"), Some(check.clone())).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, "POST", "/api/v2/consortium/check", Some("channel-key-0123456789"), Some(check)).await.1["flagged"], false);
+    assert_eq!(call(&app, "GET", "/api/v2/demo/analysts", None, None).await, (StatusCode::OK, json!([])));
+    assert_eq!(call(&app, "GET", "/api/v2/demo/analysts", Some("supervisor-key-0123456789"), None).await, (StatusCode::OK, json!([])));
 
     // whoami: the key's analyst and role; alerts from a configured-key instance are not demo
     assert_eq!(call(&app, "GET", "/api/v2/whoami", None, None).await.0, StatusCode::UNAUTHORIZED);
@@ -95,4 +106,50 @@ async fn configured_keys_gate_reads_and_case_work_by_role() {
     let (s, n) = call(&app, "GET", &narrative, Some("viewer-key-0123456789"), None).await;
     assert_eq!((s, n["requires_human_review"].as_bool()), (StatusCode::OK, Some(true)), "{n}");
     assert_eq!(call(&app, "POST", &actions, Some("viewer-key-0123456789"), Some(json!({"action": "comment", "text": "accepted draft"}))).await.0, StatusCode::FORBIDDEN);
+
+    // G-14: the reads the handlers guard with require_reader need a key over HTTP too
+    let guarded = [format!("/api/v2/alerts/{alert}/evidence"), format!("/api/v2/alerts/{alert}/str"), "/api/v2/audit".into(),
+                   "/api/v2/messages".into(), "/api/v2/live".into()];
+    for path in &guarded {
+        assert_eq!(call(&app, "GET", path, None, None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(call(&app, "GET", path, Some("wrong-key-0123456789"), None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(call(&app, "GET", path, Some("viewer-key-0123456789"), None).await.0, StatusCode::OK, "{path}");
+    }
+
+    // review: analysts and supervisors only; two analysts block, and the block publishes as this bank
+    let review = format!("/api/v2/alerts/{alert}/review");
+    for (key, want) in [(None, StatusCode::UNAUTHORIZED), (Some("wrong-key-0123456789"), StatusCode::UNAUTHORIZED),
+                        (Some("viewer-key-0123456789"), StatusCode::FORBIDDEN), (Some("channel-key-0123456789"), StatusCode::FORBIDDEN)] {
+        assert_eq!(call(&app, "POST", &review, key, Some(json!({"action": "approve_block"}))).await.0, want, "{key:?}");
+    }
+    assert_eq!(call(&app, "POST", &review, Some("analyst-key-0123456789"), Some(json!({"action": "approve_block"}))).await.0, StatusCode::OK);
+    let (s, a) = call(&app, "POST", &review, Some("second-key-0123456789"), Some(json!({"action": "approve_block"}))).await;
+    assert_eq!((s, a["status"].as_str(), a["published"].is_u64()), (StatusCode::OK, Some("blocked"), true), "{a}");
+
+    // consortium publish: analysts and supervisors only, and outside demo mode always signed as this bank
+    let publish = json!({"bank": "BANK-B", "identifier": "0200:OTHER"});
+    for (key, want) in [(None, StatusCode::UNAUTHORIZED), (Some("wrong-key-0123456789"), StatusCode::UNAUTHORIZED),
+                        (Some("viewer-key-0123456789"), StatusCode::FORBIDDEN), (Some("channel-key-0123456789"), StatusCode::FORBIDDEN)] {
+        assert_eq!(call(&app, "POST", "/api/v2/consortium/publish", key, Some(publish.clone())).await.0, want, "{key:?}");
+    }
+    for key in ["analyst-key-0123456789", "supervisor-key-0123456789"] {
+        let (s, e) = call(&app, "POST", "/api/v2/consortium/publish", Some(key), Some(publish.clone())).await;
+        assert_eq!((s, e["bank"].as_str()), (StatusCode::OK, Some(rusetect_server::THIS_BANK)), "{key} {e}");
+    }
+
+    // demo reset and next wipe or replay state: outside demo mode refused to every role, a supervisor included (T-05),
+    // and the audit log and desk are left as they were
+    let ledger = || { let st = shared.state.lock().unwrap(); let n = st.desk.alerts.iter().len(); (st.desk.log.clone(), n) };
+    let before = ledger();
+    for path in ["/api/v2/demo/reset?warm=false", "/api/v2/demo/next?n=5"] {
+        for (key, want) in [(None, StatusCode::UNAUTHORIZED), (Some("wrong-key-0123456789"), StatusCode::UNAUTHORIZED),
+                            (Some("viewer-key-0123456789"), StatusCode::FORBIDDEN), (Some("channel-key-0123456789"), StatusCode::FORBIDDEN),
+                            (Some("analyst-key-0123456789"), StatusCode::FORBIDDEN)] {
+            assert_eq!(call(&app, "POST", path, key, None).await.0, want, "{path} {key:?}");
+        }
+        let (s, r) = call(&app, "POST", path, Some("supervisor-key-0123456789"), None).await;
+        assert_eq!((s, r["detail"]["code"].as_str()), (StatusCode::FORBIDDEN, Some(rusetect_server::DEMO_ROUTE_REFUSED)), "{path} {r}");
+    }
+    assert!(!before.0.is_empty());
+    assert_eq!(ledger(), before, "a refused demo route leaves the ledger unchanged");
 }
