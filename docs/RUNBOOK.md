@@ -12,7 +12,7 @@ database or key prefix (`RUSETECT_REDIS_PREFIX`), never one a real deployment wr
 
 | Signal | Where |
 |---|---|
-| `GET /api/health`: `ready`, `durable`, `store.kind`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth`. `ready` needs a loaded engine and, when Redis is configured, a reachable one; `store.kind` is `"memory"` in memory mode and `"redis"` otherwise | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
+| `GET /api/health`: `ready`, `durable`, `store.kind`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth`, `models_sha256`. `ready` needs a loaded engine and, when Redis is configured, a reachable one; `store.kind` is `"memory"` in memory mode and `"redis"` otherwise | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
 | `GET /api/v2/drift` (any key): `status`, `reasons`, `score_psi`, `features`, `bands`; `/api/health` `drift` | the service itself (`crates/rusetect/src/drift.rs`) |
 | Webhook status codes (`401`, `403`, `409`, `429`, `503`) and their `detail`; `403` with `detail.code` `demo_mode_ingress_refused` means the deployment runs in demo mode (`RUSETECT_DEMO=1`), which refuses real payments | the sender's logs; the request log in Vercel |
 | Process log (stderr): start-up failures, `live store: ...`, refused API keys (`auth_failure_line`, key fingerprint only) | Vercel dashboard → project → Logs, or `vercel logs <deployment-url>`; under `deploy/`, `docker compose logs api` |
@@ -111,7 +111,8 @@ Steps:
 1. `vercel ls` to find the last good production deployment (or Dashboard → Deployments).
 2. `vercel rollback <deployment-url>` (or Dashboard → that deployment → Instant Rollback). It switches the production
    alias back with no rebuild. Environment variables are the ones saved with that deployment.
-3. Check `/api/health` and send one signed test event (`docs/live.md` section 2).
+3. Check `/api/health` and send one signed test event (`docs/live.md` section 2). `models_sha256` must equal the
+   pins of the model you rolled back to (section 10).
 4. Production stays pinned to the rolled-back deployment until you promote another (`vercel promote <url>`). Fix
    forward on a branch, then promote.
 5. Redis needs no rollback: keys are compatible across these versions. If a release changed key layouts, its entry in
@@ -227,3 +228,28 @@ Rerun it after adding a variable. Defaults are named where the code sets them, n
 | `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` | `unknown` | build commit reported as `commit` in `/api/health`; build-time value first, then run time (`build_commit`, `lib.rs`). On GitHub `pull_request` CI runs `GITHUB_SHA` is the merge commit, not the PR head |
 | `RUSETECT_BENCH_*` | none | benchmark harness only (`examples/e2e_bench.rs`), never the server |
 | `UPDATE_ROUTE_TABLE` | off | tests only: `1` rewrites the expected route table (`tests/routes.rs`), never the server |
+
+## 10. Model swap and rollback
+
+No model is promoted by this procedure: a new model needs the gate in `docs/RETRAINING.md` first. This is how a served
+model is swapped and rolled back once one is approved, and how to rehearse it.
+
+`/api/health` reports `models_sha256`: the sha256 of each served payment model file (`SERVED_MODELS` in
+`crates/rusetect-server/src/lib.rs`, the set `research/out/payment_baseline.json` pins), read when the server starts.
+The server does not check them against a manifest on load; the operator does, as below. `models_sha256` hashes a fixed list of files (SERVED_MODELS, crates/rusetect-server/src/lib.rs:113), but the engine chooses some model files from config (`hardening.json`'s `model` field; `l3_xgb.json` when `l2_mode` is `mean3`). If config points to a different file, health does not report the model actually loaded. Follow-up: hash the paths the engine actually loads.
+
+Self-hosted (release binary, `RUSETECT_ROOT`):
+1. Keep each model as its own release folder; `<root>/service/models` is a symlink to the active one.
+2. Record the current `/api/health` `models_sha256` (model A).
+3. Swap: point a new symlink at release B and rename it over `service/models` (atomic), then restart the server.
+4. Check `models_sha256` equals the sha256 of B's files. On any mismatch, stop: do not take traffic, roll back.
+5. Roll back: repoint the symlink to A, restart, and check `models_sha256` equals the record from step 2.
+
+On Vercel the models are compiled into the binary (`ASSETS`, `lib.rs`), so rollback is section 5; check
+`models_sha256` afterwards in the same way.
+
+Rehearsal: `python3 -I tools/model_rollback_rehearsal.py` (after `cargo build --release -p rusetect-server --bin
+rusetect-server`; self-test `python3 -I tools/test_model_rollback_rehearsal.py`). It builds A and B release folders in a
+temporary directory, checks A against the baseline pins, and runs serve A, swap to B, roll back to A, refusing at the
+first hash mismatch. There is no second approved model, so B is A with one marker key added to `cascade_config.json`:
+it rehearses the mechanics, not a model change. Result: [model_rollback_rehearsal.json](../results/model_rollback_rehearsal.json).
