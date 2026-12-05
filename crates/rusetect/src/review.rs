@@ -296,14 +296,6 @@ impl ReviewDesk {
         true
     }
 
-    /// Drop the chain's tail from `len` on (an attempt whose commit did not land); the checked prefix shrinks with it.
-    pub fn truncate_log(&mut self, len: usize) {
-        self.log.truncate(len);
-        if self.verified.0 > len {
-            self.verified = (len, self.log.last().and_then(|e| e["hash"].as_str()).unwrap_or_default().to_string());
-        }
-    }
-
     pub fn evidence(&self, alert_id: &str) -> Option<Value> {
         let a = self.alerts.get(alert_id)?;
         let accts = |x: &Value| [x["payment"]["from_account"].clone(), x["payment"]["to_account"].clone()];
@@ -372,13 +364,6 @@ mod tests {
         d.log[2]["type"] = json!("edited");
         assert!(!d.verify_new(), "a changed new entry is found");
         assert!(!d.verify_new(), "and stays found");
-        d.truncate_log(2);
-        assert_eq!(d.verified.0, 2);
-        assert!(d.verify_new(), "the tail is gone");
-        d.truncate_log(1);
-        assert_eq!(d.verified.0, 1, "the cache shrinks with the log");
-        d.append(json!({"type": "w"}));
-        assert!(d.verify_new());
         // a raw truncate and re-append under the cached length: the cached hash no longer sits there, so it starts over
         d.log.truncate(1);
         d.append(json!({"type": "v"}));
