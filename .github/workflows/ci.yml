@@ -35,11 +35,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      # RustSec advisory scan of Cargo.lock: a vulnerability fails the build; "unmaintained" notices only warn.
+      # RustSec advisory scan of Cargo.lock: any vulnerability or warning fails the build, except the accepted exceptions
+      # in docs/SECURITY_REVIEW.md section 6, which need an owner and an unexpired date (tools/audit_exceptions.py).
       - name: cargo audit
         run: |
+          python3 -I tools/audit_exceptions.py --self-test
           cargo install cargo-audit --locked --version 0.23.0
-          cargo audit
+          ignores=$(python3 -I tools/audit_exceptions.py)
+          cargo audit -D warnings $ignores
 
       # cargo fmt --check is not run: the code base is not rustfmt-clean yet.
       - name: Pilot sender self-test
