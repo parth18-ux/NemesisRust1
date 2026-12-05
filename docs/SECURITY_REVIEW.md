@@ -147,13 +147,15 @@ rewrite it and recompute every hash; with Redis, `allow` ledger entries are not 
 
 `cargo audit` (cargo-audit 0.23.0, RustSec database fetched on the day of this review) finds **no vulnerability** in
 `Cargo.lock`, and CI fails the build on one. It reports two "unmaintained" warnings, accepted as exceptions; the last
-row is a vulnerability fixed since:
+row is a vulnerability fixed since. CI runs `cargo audit -D warnings` with an `--ignore` for each accepted row, printed by
+`tools/audit_exceptions.py`, so any other warning (unmaintained, yanked, unsound) fails the build, and so does an accepted
+row with no owner, no expiry date or a date that has passed. The expiry dates are proposed and need Parth's confirmation:
 
-| Advisory | Crate | Pulled in by | Why accepted |
-|---|---|---|---|
-| RUSTSEC-2026-0543 | `chrono` 0.4.45 | `rusetect`, `rusetect-server` (timestamps) | Unmaintained notice, no vulnerability, no fixed release; replace with `time` or `jiff` when convenient |
-| RUSTSEC-2025-0134 | `rustls-pemfile` 2.2.0 | `redis` 0.27 TLS (`rustls-native-certs`) | Unmaintained notice, no vulnerability; goes away with a `redis` upgrade |
-| RUSTSEC-2026-0620 | `curve25519-dalek` 4.1.3 | `ed25519-dalek` 2 (signing, `rusetect`) | Not accepted: fixed. AVX-512 backend scalar multiplication bug; `ed25519-dalek` bumped to 3.0.0 (PR #52), which pulls in the patched `curve25519-dalek` 5.1.0 |
+| Advisory | Crate | Pulled in by | Why accepted | Owner | Expires |
+|---|---|---|---|---|---|
+| RUSTSEC-2026-0543 | `chrono` 0.4.45 | `rusetect`, `rusetect-server` (timestamps) | Unmaintained notice, no vulnerability, no fixed release; replace with `time` or `jiff` when convenient | Parth | 2027-03-01 (proposed) |
+| RUSTSEC-2025-0134 | `rustls-pemfile` 2.2.0 | `redis` 0.27 TLS (`rustls-native-certs`) | Unmaintained notice, no vulnerability; goes away with a `redis` upgrade | Parth | 2027-03-01 (proposed) |
+| RUSTSEC-2026-0620 | `curve25519-dalek` 4.1.3 | `ed25519-dalek` 2 (signing, `rusetect`) | Not accepted: fixed. AVX-512 backend scalar multiplication bug; `ed25519-dalek` bumped to 3.0.0 (PR #52), which pulls in the patched `curve25519-dalek` 5.1.0 | n/a | n/a |
 
 ## 7. Rate limiting
 

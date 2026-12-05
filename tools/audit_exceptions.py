@@ -1,0 +1,77 @@
+"""Accepted cargo-audit exceptions: read the table in docs/SECURITY_REVIEW.md section 6 and print `--ignore ID` args.
+
+    cargo audit -D warnings $(python3 -I tools/audit_exceptions.py)
+    python3 -I tools/audit_exceptions.py --self-test
+
+A row is accepted unless its "Why accepted" cell starts with "Not accepted". Every accepted row needs a nonblank
+"Why accepted", an Owner and an Expires date (YYYY-MM-DD, extra words allowed after it); a missing column, rationale,
+owner or date, or a date before today exits 1, so CI fails and the exception must be reviewed. Standard library only.
+"""
+import datetime, pathlib, re, sys
+
+DOC = pathlib.Path(__file__).resolve().parent.parent / "docs" / "SECURITY_REVIEW.md"
+
+
+def exceptions(text, today):
+    """(ignore ids, errors) from the section 6 table of `text`."""
+    if "## 6." not in text:
+        return [], ["no section 6"]
+    section = text.split("## 6.", 1)[-1].split("\n## ", 1)[0]
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in section.splitlines() if line.startswith("|")]
+    if not rows:
+        return [], ["section 6 has no table"]
+    head = [h.lower() for h in rows[0]]
+    if "owner" not in head or "expires" not in head:
+        return [], ["section 6 table has no Owner or Expires column"]
+    if "why accepted" not in head:
+        return [], ["section 6 table has no Why accepted column"]
+    ids, errors = [], []
+    for row in rows[1:]:
+        cell = dict(zip(head, row))
+        adv, why = cell.get("advisory", ""), cell.get("why accepted", "").strip("*_ \t")
+        if not re.fullmatch(r"RUSTSEC-\d{4}-\d{4}", adv) or why.lower().startswith("not accepted"):
+            continue
+        if not why:
+            errors.append(f"{adv}: no rationale")
+        date = re.match(r"\d{4}-\d{2}-\d{2}", cell.get("expires", ""))
+        if not cell.get("owner"):
+            errors.append(f"{adv}: no owner")
+        if not date:
+            errors.append(f"{adv}: no expiry date")
+        elif datetime.date.fromisoformat(date.group()) < today:
+            errors.append(f"{adv}: expired on {date.group()}")
+        ids.append(adv)
+    return ids, errors
+
+
+def self_test():
+    d = datetime.date(2026, 12, 3)
+    t = "## 6. x\n\n| Advisory | Why accepted | Owner | Expires |\n|---|---|---|---|\n"
+    ok = t + "| RUSTSEC-2026-0001 | fine | Parth | 2027-03-01 (proposed) |\n| RUSTSEC-2026-0002 | Not accepted: fixed | | |\n"
+    assert exceptions(ok + "\n## 7. y\n| RUSTSEC-2026-0003 | z | | |\n", d) == (["RUSTSEC-2026-0001"], [])
+    assert exceptions(t + "| RUSTSEC-2026-0001 | fine | | 2027-03-01 |\n", d)[1] == ["RUSTSEC-2026-0001: no owner"]
+    assert exceptions(t + "| RUSTSEC-2026-0001 | fine | Parth | soon |\n", d)[1] == ["RUSTSEC-2026-0001: no expiry date"]
+    assert exceptions(t + "| RUSTSEC-2026-0001 | fine | Parth | 2026-12-02 |\n", d)[1] == ["RUSTSEC-2026-0001: expired on 2026-12-02"]
+    assert exceptions("## 6. x\n| Advisory | Why accepted |\n|---|---|\n", d)[1] == ["section 6 table has no Owner or Expires column"]
+    assert exceptions("## 6. x\nno table\n", d)[1] == ["section 6 has no table"]
+    assert exceptions(t + "| RUSTSEC-2026-0002 | **not accepted**: fixed | Parth | 2027-03-01 |\n", d) == ([], [])
+    assert exceptions(t + "| RUSTSEC-2026-0001 | ** | Parth | 2027-03-01 |\n", d)[1] == ["RUSTSEC-2026-0001: no rationale"]
+    no_why = "## 6. x\n| Advisory | Owner | Expires |\n|---|---|---|\n| RUSTSEC-2026-0001 | Parth | 2027-03-01 |\n"
+    assert exceptions(no_why, d) == ([], ["section 6 table has no Why accepted column"])
+    assert exceptions(t.replace("## 6.", "## 5."), d) == ([], ["no section 6"])
+    print("audit_exceptions self-test passed")
+
+
+def main():
+    if sys.argv[1:] == ["--self-test"]:
+        return self_test()
+    ids, errors = exceptions(DOC.read_text(encoding="utf-8"), datetime.date.today())
+    for e in errors:
+        print(f"audit exception: {e} ({DOC.name} section 6)", file=sys.stderr)
+    if errors:
+        sys.exit(1)
+    print(" ".join(f"--ignore {i}" for i in ids))
+
+
+if __name__ == "__main__":
+    main()

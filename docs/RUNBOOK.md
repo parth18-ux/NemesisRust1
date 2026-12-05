@@ -12,7 +12,7 @@ database or key prefix (`RUSETECT_REDIS_PREFIX`), never one a real deployment wr
 
 | Signal | Where |
 |---|---|
-| `GET /api/health`: `ready`, `durable`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth` | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
+| `GET /api/health`: `ready`, `durable`, `store.kind`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth`. `ready` needs a loaded engine and, when Redis is configured, a reachable one; `store.kind` is `"memory"` in memory mode and `"redis"` otherwise | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
 | `GET /api/v2/drift` (any key): `status`, `reasons`, `score_psi`, `features`, `bands`; `/api/health` `drift` | the service itself (`crates/rusetect/src/drift.rs`) |
 | Webhook status codes (`401`, `403`, `409`, `429`, `503`) and their `detail`; `403` with `detail.code` `demo_mode_ingress_refused` means the deployment runs in demo mode (`RUSETECT_DEMO=1`), which refuses real payments | the sender's logs; the request log in Vercel |
 | Process log (stderr): start-up failures, `live store: ...`, refused API keys (`auth_failure_line`, key fingerprint only) | Vercel dashboard → project → Logs, or `vercel logs <deployment-url>`; under `deploy/`, `docker compose logs api` |
@@ -99,6 +99,11 @@ key (`GET /api/v2/keys/public` before the change) with its date range. Changing 
 every hashed identifier, so do it only with every party at once.
 
 ## 5. Deploy rollback on Vercel
+
+Release rule: deploy or promote to production only the exact commit SHA on which every CI job (`rust` and `website`
+in `.github/workflows/ci.yml`) is green. A failing or missing check blocks the release; check with
+`gh api repos/parth18-ux/NemesisRust1/commits/<sha>/check-runs` and compare the deployment's commit (`vercel inspect
+<deployment-url>`). Advisory exceptions are only the dated rows in `docs/SECURITY_REVIEW.md` section 6.
 
 Signals: errors or `"engine_loaded": false` / `"ready": false` right after a deploy; a failing smoke test.
 
