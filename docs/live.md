@@ -213,8 +213,8 @@ full page, the API rebuilds the response from one authoritative snapshot.
 - The ledger is hash chained within one server instance; with Redis, entries from several instances are ordered by
   `event_seq`, not chained to each other, and `allow` entries are not chained at all.
 - Review actions on one live alert are compare-and-set (P-02): the alert is written back to `live:alerts` only if it
-  is still what the action was decided on, else `409 stale_alert_version` and the action's desk-chain entries are taken
-  back; a client that sends `expected_version` (`docs/API.md`) is refused when it decided on an older version. A client
+  is still what the action was decided on, else `409 stale_alert_version`; the action's desk-chain entries stay and an `alert_action_void` entry names them
+  (the audit log is never truncated here), and a block publishes to the consortium only after the write-back lands; a client that sends `expected_version` (`docs/API.md`) is refused when it decided on an older version. A client
   that omits it is still last decision wins. Triage and case work take no version yet. The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
 - With Redis, scoring and Redis calls run outside the server's state lock on a small connection pool
   (`RUSETECT_LIVE_POOL`, default 2 x logical CPUs); payments that share a payer or a payee are scored one at a time
