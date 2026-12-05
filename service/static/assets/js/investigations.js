@@ -82,12 +82,12 @@ const payLine = (p) => (p ? `${money(p.amount_paid, p.payment_currency)} from ${
 const detailText = (d) => Object.entries(d || {}).filter(([, v]) => v != null && v !== "").map(([k, v]) => `${words(k)}: ${Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ");
 
 function timeline(inv, alerts, txns) {
-  const ev = [];
+  const ev = [], voided = voidedSeqs([...txns.values()].flatMap((d) => d.timeline || []));
   for (const a of alerts) {
     if (a.payment) ev.push({t: iso(a.payment.timestamp), kind: "payment", who: "", text: html`${payLine(a.payment)} · <a class="mono" href="#/transactions/${enc(a.event_id || a.alert_id)}">${a.event_id || a.alert_id}</a>`});
   }
   for (const d of txns.values()) for (const e of d.timeline || []) {
-    ev.push({t: e.at, kind: words(e.type), who: e.analyst || "", text: html`${e.alert_id ? html`<a class="mono" href="#/alerts/${enc(e.alert_id)}">${e.alert_id}</a> ` : ""}${e.decision || e.action || ""}`});
+    ev.push({t: e.at, kind: words(e.type), who: e.analyst || "", text: html`${e.alert_id ? html`<a class="mono" href="#/alerts/${enc(e.alert_id)}">${e.alert_id}</a> ` : ""}${e.decision || e.action || ""}${voided.has(e.seq) ? html` <span class="pill p-bad">voided (${voided.get(e.seq)})</span>` : ""}`});
   }
   for (const h of inv.history || []) ev.push({t: h.at, kind: "case: " + words(h.action), who: h.analyst, text: detailText(h.detail)});
   for (const c of inv.comments || []) ev.push({t: c.at, kind: "comment", who: c.analyst, text: c.text});
