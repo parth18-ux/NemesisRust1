@@ -645,6 +645,23 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   });
 
   const report = async () => { await page.goto(BASE + `/app?r=${Date.now()}#/reports/` + caseId); await page.waitForSelector("#rp-verify", {timeout: 20000}); };
+  await check("investigations and reports: an entry an alert_action_void names is labelled voided", async () => {
+    // a lost compare-and-set needs two Redis instances, so the void entry is added to the served ledger here
+    const ids = new Set((await (await page.request.get(BASE + "/api/v2/investigations/" + caseId)).json()).alerts.map((a) => a.alert_id));
+    let lost;
+    await page.route(/\/api\/v2\/audit$/, async (r) => {
+      const res = await r.fetch(), j = await res.json();
+      lost = j.entries.filter((e) => ids.has(e.alert_id)).at(-1);
+      j.entries.push({seq: Math.max(...j.entries.map((e) => e.seq)) + 1, type: "alert_action_void", alert_id: lost.alert_id, voided_seqs: [lost.seq], voids: [lost.hash], reason: "stale_alert_version", hash: "0".repeat(64)});
+      await r.fulfill({response: res, json: j});
+    });
+    try {
+      await ws(caseId);
+      assert((await page.textContent(`.ws tr[data-focus="ledger-${lost.seq}"]`)).includes("voided (stale_alert_version)"), "workspace row not labelled");
+      await report();
+      assert((await page.locator(".rp tr", {hasText: "voided (stale_alert_version)"}).count()) === 1, "report row not labelled");
+    } finally { await page.unroute(/\/api\/v2\/audit$/); }
+  });
   let reportVerified;
   await check("reports: the report renders every section and its verification is the server's real result", async () => {
     await page.goto(BASE + "/app#/reports");

@@ -1094,6 +1094,13 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
             });
             match r {
                 Err(e) if tries < 3 && e.detail["code"] == live::STALE_ALERT_VERSION => continue,
+                // the block stands and went out: a 409 would tell the client to decide again, so say only the record is missing
+                Err(_) => {
+                    let mut a = alert;
+                    a["published"] = res.map(|e| e["seq"].clone()).unwrap_or(json!(false));
+                    a["warning"] = json!("published_record_not_saved");
+                    return ok(a);
+                }
                 r => return r,
             }
         }
