@@ -35,8 +35,12 @@ with persistence enabled. The required environment and signed sender commands ar
 Run the fixture against an isolated server and Redis with configured roles:
 
 ```sh
-python3 -B tools/standalone_restore.py > /tmp/rusetect-restore.json
+python3 -B tools/standalone_restore.py --out results/standalone_restore.json
+python3 -B tools/standalone_restore.py --self-test
 ```
+
+The drill refuses a binary outside `target/release` unless `--allow-debug` is passed, and records the server
+revision, the Rust profile and that flag in its output.
 
 The drill starts private services on loopback, ingests the bundled payment fixture, records an analyst hold,
 copies a Redis snapshot into a fresh store, then starts a fresh application process with the same signing seed.
@@ -48,8 +52,12 @@ For an operational restore, preserve the Redis data and signing seed separately.
 from a consistent snapshot or your provider's supported backup into an isolated destination. Check the stored
 sequence, durable ledger, a sampled alert and an identical replay before switching traffic. Retain the original
 signed evidence pack and signing public key with exported reports. Redis restores the alert data and live
-decision ledger. The application audit endpoint and the audit entries attached to freshly generated evidence
-packs reflect the current server process. Regenerating a pack after a restart can change its hash.
+decision ledger.
+
+Known gap, not a pass: audit continuity does not survive a restore. The audit log lives in the server process,
+not in Redis, so the recorded run shows `app_audit_entries_after` and `evidence_audit_entries_after` at 0 and
+`regenerated_pack_hash_unchanged` false. A pack regenerated after the restore carries no
+audit entries and has a different hash; only the original signed pack keeps that audit record.
 
 ## Understand the measurements
 

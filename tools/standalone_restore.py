@@ -128,6 +128,31 @@ def verify(base, alert_id, pack):
     require(verdict["valid"], "evidence signature failed verification")
 
 
+def rust_profile(binary):
+    # Cargo writes target/<profile>/<binary>; anything else is reported as unknown.
+    return binary.parent.name if binary.parent.name in ("release", "debug") else "unknown"
+
+
+def check_profile(profile, allow_debug):
+    require(profile == "release" or allow_debug,
+            f"refusing a {profile} binary; build with --release or pass --allow-debug")
+
+
+def self_test():
+    check_profile(rust_profile(Path("target/release/rusetect-server")), False)
+    assert rust_profile(Path("target/debug/rusetect-server")) == "debug"
+    assert rust_profile(Path("/usr/bin/rusetect-server")) == "unknown"
+    for profile in ("debug", "unknown"):
+        try:
+            check_profile(profile, False)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(f"{profile} binary was not refused")
+        check_profile(profile, True)
+    print("self-test ok")
+
+
 def drill(binary, number, scratch):
     source, target = scratch / "source", scratch / "restored"
     source.mkdir()
@@ -199,6 +224,7 @@ def drill(binary, number, scratch):
         require(counts(restore_port) == original, "replay changed durable record counts")
 
     return {
+        "server_revision": subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip(),
         "pass": True, "fixture_payments": number, "durable_records": original,
         "snapshot_sha256": snapshot_hash, "store": redis_version(), "replayed": replay["replayed"],
         "authorization": {"anonymous_evidence": 401, "viewer_review": 403},
@@ -219,18 +245,31 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path(ROOT) / "target/release/rusetect-server")
     parser.add_argument("--payments", type=int, default=2_000)
+    parser.add_argument("--allow-debug", action="store_true", help="accept a non-release binary")
+    parser.add_argument("--out", type=Path, help="write the JSON result here instead of stdout")
+    parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+    if args.self_test:
+        return self_test()
     if args.payments < 1 or not args.binary.is_file():
         parser.error("require a positive --payments and a built --binary")
     for binary in ("redis-server", "redis-cli"):
         if shutil.which(binary) is None:
             parser.error(f"{binary} is required on PATH")
+    binary = args.binary.resolve()
+    profile = rust_profile(binary)
     try:
+        check_profile(profile, args.allow_debug)
         with tempfile.TemporaryDirectory(prefix="rusetect-restore-") as directory:
-            result = drill(str(args.binary.resolve()), args.payments, Path(directory))
+            result = drill(str(binary), args.payments, Path(directory))
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"restore drill: {exc}\n")
-    print(json.dumps(result, indent=2))
+    result = {"rust_profile": profile, "allow_debug": args.allow_debug, **result}
+    text = json.dumps(result, indent=2) + "\n"
+    if args.out:
+        args.out.write_text(text)
+    else:
+        print(text, end="")
 
 
 if __name__ == "__main__":
