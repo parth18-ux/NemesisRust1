@@ -584,7 +584,7 @@ fn one_decision(shared: &rusetect_server::AppRef, con: &mut redis::Connection, p
     }
     let st = shared.state.lock().unwrap();
     assert!(st.desk.verify_chain());
-    let voided: Vec<&Value> = st.desk.log.iter().filter(|e| e["type"] == "live_decision_void").flat_map(|e| e["voids"].as_array().unwrap()).collect();
+    let voided: Vec<&Value> = st.desk.log.iter().filter(|e| e["type"] == "alert_action_void").flat_map(|e| e["voids"].as_array().unwrap()).collect();
     let desk_alerts = st.desk.alerts.values().filter(|a| a["event_id"] == id).count();
     let entries: Vec<&Value> = st.desk.log.iter().filter(|e| e["type"] == "live_decision" && e["event_id"] == id && !voided.contains(&&e["hash"])).collect();
     for e in &entries {
@@ -627,12 +627,11 @@ async fn a_commit_failure_then_a_retry_leaves_one_alert_one_entry_and_the_clean_
     // the same two payments, the second one's commit failing once
     let (app, shared, du) = redis_instance(&r, "k:");
     assert_eq!(send(&app, &a, now(), None).await.0, StatusCode::OK);
-    let chain = shared.state.lock().unwrap().desk.log.len();
     du.fail_next_commit(1);
     assert_eq!(send(&app, &b, now(), None).await.0, StatusCode::SERVICE_UNAVAILABLE);
     {
         let st = shared.state.lock().unwrap();
-        assert_eq!(st.desk.log.len(), chain, "the attempt's chain entries are gone");
+        assert_eq!(st.desk.log.last().unwrap()["type"], "alert_action_void", "the attempt's chain entries are voided, not removed");
         assert!(!st.desk.alerts.values().any(|x| x["event_id"] == "CF1-2"), "no orphan alert");
     }
     assert_eq!(redis::cmd("GET").arg("k:live:ev:CF1-2").query::<Option<String>>(&mut con).unwrap(), None, "claim released");
@@ -655,6 +654,39 @@ async fn a_commit_failure_then_a_retry_leaves_one_alert_one_entry_and_the_clean_
     let (s, again, replayed) = send(&app, &b, now(), None).await;
     assert_eq!((s, replayed, &again), (StatusCode::OK, true, &rec));
     assert_eq!(one_decision(&shared, &mut con, "k:", &rec), (1, 1, 1, 1));
+}
+
+/// An ingest whose commit did not land: its desk-chain entries stay, named by a void entry, so no seq is reused with a
+/// different hash, and later entries take strictly greater seqs.
+#[tokio::test]
+async fn an_uncommitted_ingest_is_voided_not_truncated() {
+    let Some(r) = redis_server() else { return };
+    let (a, b) = pair_events("NT1");
+    let (app, shared, du) = redis_instance(&r, "nt:");
+    assert_eq!(send(&app, &a, now(), None).await.0, StatusCode::OK);
+    let mark = shared.state.lock().unwrap().desk.log.len();
+    du.fail_next_commit(1);
+    assert_eq!(send(&app, &b, now(), None).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let attempt: Vec<(Value, Value)> = {
+        let st = shared.state.lock().unwrap();
+        st.desk.log.iter().skip(mark).filter(|e| e["type"] != "alert_action_void").map(|e| (e["seq"].clone(), e["hash"].clone())).collect()
+    };
+    assert!(!attempt.is_empty(), "the failed attempt's chain entries are still in the log");
+    let (s, rec, _) = send(&app, &b, now(), None).await;
+    assert_eq!(s, StatusCode::OK, "{rec}");
+    let st = shared.state.lock().unwrap();
+    assert!(st.desk.verify_chain());
+    let seqs: Vec<u64> = st.desk.log.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]), "no seq is reused: {seqs:?}");
+    let void = st.desk.log.iter().find(|e| e["type"] == "alert_action_void" && e["event_id"] == "NT1-2").expect("a void entry");
+    assert_eq!(void["reason"], "ingest_not_committed");
+    for (q, h) in &attempt {
+        let e = st.desk.log.iter().find(|e| &e["seq"] == q).expect("the entry is still in the log");
+        assert_eq!(&e["hash"], h, "seq {q} keeps its hash");
+        assert!(void["voided_seqs"].as_array().unwrap().contains(q) && void["voids"].as_array().unwrap().contains(h), "{void}");
+    }
+    let last = attempt.iter().filter_map(|(q, _)| q.as_u64()).max().unwrap();
+    assert!(rec["ledger"]["seq"].as_u64().unwrap() > last, "the retry's entry comes after the voided ones: {rec}");
 }
 
 /// A retry after a newer payment to the same pair has landed: the newer payment is already in the pair window, but the
@@ -757,7 +789,7 @@ async fn an_unknown_commit_outcome_is_settled_by_the_retry() {
     assert_eq!((s, replayed), (StatusCode::OK, false), "{rec}");
     assert_eq!(one_decision(&shared, &mut con, "uk:", &rec), (1, 1, 1, 1));
     let st = shared.state.lock().unwrap();
-    let void = st.desk.log.iter().find(|e| e["type"] == "live_decision_void").expect("the earlier attempt is voided");
+    let void = st.desk.log.iter().find(|e| e["type"] == "alert_action_void").expect("the earlier attempt is voided");
     assert_eq!((void["event_id"].as_str(), void["voids"].as_array().unwrap().len()), (Some("UK1-2"), 2), "{void}");
 }
 
