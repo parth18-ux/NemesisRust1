@@ -191,9 +191,11 @@ $("bPublish").onclick = async () => {
 };
 async function audit() {
   const a = await api("/api/v2/audit");
+  // same as voidedSeqs in js/util.js (this page is a classic script, not a module)
+  const voided = new Map(a.entries.flatMap(e => (e.type === "alert_action_void" ? e.voided_seqs || [] : []).map(q => [q, e.reason])));
   $("chain").textContent = a.chain_valid ? "chain valid ✓" : "chain BROKEN";
   $("audit").innerHTML = a.entries.slice(-12).reverse().map(e => `<tr><td>${e.seq}</td><td class="mono">${e.at.slice(11, 19)}</td><td>${esc(e.type.replace("_", " "))}</td><td class="mono">${esc(e.alert_id || "")}</td>
-    <td>${esc(e.action || e.decision || "")} ${e.analyst ? "by " + esc(e.analyst) : e.actor ? "by " + esc(e.actor) : ""}</td><td class="mono">${e.hash.slice(0, 10)}…</td></tr>`).join("");
+    <td>${esc(e.action || e.decision || "")} ${e.analyst ? "by " + esc(e.analyst) : e.actor ? "by " + esc(e.actor) : ""}${voided.has(e.seq) ? ` <b>voided (${esc(voided.get(e.seq))})</b>` : ""}</td><td class="mono">${e.hash.slice(0, 10)}…</td></tr>`).join("");
 }
 (async () => {
   const keys = await api("/api/v2/demo/analysts").catch(() => []);

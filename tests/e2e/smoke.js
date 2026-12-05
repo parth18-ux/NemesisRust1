@@ -655,12 +655,22 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       j.entries.push({seq: Math.max(...j.entries.map((e) => e.seq)) + 1, type: "alert_action_void", alert_id: lost.alert_id, voided_seqs: [lost.seq], voids: [lost.hash], reason: "stale_alert_version", hash: "0".repeat(64)});
       await r.fulfill({response: res, json: j});
     });
+    // the case timeline reads the ledger entries each transaction detail returns
+    const txRe = /\/api\/v2\/transactions\/[^/?]+$/;
+    let tlVoided = 0;
+    await page.route(txRe, async (r) => {
+      const res = await r.fetch(), j = await res.json(), last = (j.timeline || []).at(-1);
+      if (last) { tlVoided++; j.timeline.push({seq: last.seq + 100000, at: last.at, type: "alert_action_void", alert_id: last.alert_id, voided_seqs: [last.seq], voids: [last.hash], reason: "stale_alert_version", hash: "0".repeat(64)}); }
+      await r.fulfill({response: res, json: j});
+    });
     try {
       await ws(caseId);
       assert((await page.textContent(`.ws tr[data-focus="ledger-${lost.seq}"]`)).includes("voided (stale_alert_version)"), "workspace row not labelled");
+      assert(tlVoided > 0, "no ledger entry in any transaction timeline");
+      assert((await page.locator(".ws .tl li", {hasText: "voided (stale_alert_version)"}).count()) === tlVoided, "case timeline rows not labelled");
       await report();
       assert((await page.locator(".rp tr", {hasText: "voided (stale_alert_version)"}).count()) === 1, "report row not labelled");
-    } finally { await page.unroute(/\/api\/v2\/audit$/); }
+    } finally { await page.unroute(/\/api\/v2\/audit$/); await page.unroute(txRe); }
   });
   let reportVerified;
   await check("reports: the report renders every section and its verification is the server's real result", async () => {

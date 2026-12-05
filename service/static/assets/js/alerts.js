@@ -159,7 +159,7 @@ async function review(r, action) {
     if (i >= 0) { st.rows[i] = row; drawTable(); }
     toast(`Alert ${r.id}: ${words(a.status)}`);
     await openDrawer(r.id, lastFocus, row);
-    $("#al-rmsg").innerHTML = html`<p class="msg ok">Recorded: ${words(action)}. Status is now ${words(a.status)}.</p>`;
+    $("#al-rmsg").innerHTML = html`<p class="msg ok">Recorded: ${words(action)}. Status is now ${words(a.status)}.</p>${a.warning ? html`<p class="msg err">The block was recorded and published, but its published record wasn't saved on the alert. Do not decide again.</p>` : ""}`;
   } catch (e) {
     if (e.status === 409 && e.message.includes("stale_alert_version")) {
       const row = await rowFor(r.id, true).catch(() => null);
