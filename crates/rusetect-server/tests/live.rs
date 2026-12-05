@@ -1013,3 +1013,71 @@ async fn indexed_alert_list_redis_bytes_do_not_grow_with_the_store() {
     let held = get(&a, &format!("{path}&q={aid}")).await;
     assert_eq!((held["total"].as_u64(), held["alerts"][0]["status"].as_str()), (Some(1), acted["status"].as_str()), "{held}");
 }
+
+fn review_at(aid: &str, key: &str, action: &str, nonce: &str, version: usize) -> Request<Body> {
+    Request::builder().method("POST").uri(format!("/api/v2/alerts/{aid}/review")).header("content-type", "application/json")
+        .header("x-analyst-key", key).header("x-nonce", nonce)
+        .body(Body::from(json!({"action": action, "expected_version": version}).to_string())).unwrap()
+}
+
+fn actions_logged(shared: &rusetect_server::AppRef, aid: &str) -> usize {
+    shared.state.lock().unwrap().desk.log.iter().filter(|e| e["type"] == "analyst_action" && e["alert_id"] == aid).count()
+}
+
+/// Two analysts decide the same alert at once, both from the version they loaded: one decision lands with one ledger
+/// entry, the other gets 409 stale_alert_version; and the chain stays valid.
+async fn race(a: &axum::Router, b: &axum::Router, aid: &str, version: usize, tag: &str) -> (usize, usize) {
+    let (x, y) = tokio::join!(status_of(a, review_at(aid, "demo-analyst-1", "hold", &format!("nonce-{tag}-x"), version)),
+                              status_of(b, review_at(aid, "demo-analyst-2", "release", &format!("nonce-{tag}-y"), version)));
+    let ok = [&x, &y].iter().filter(|r| r.0 == StatusCode::OK).count();
+    let stale: Vec<&Value> = [&x, &y].iter().filter(|r| r.0 == StatusCode::CONFLICT).map(|r| &r.1).collect();
+    assert_eq!((ok, stale.len()), (1, 1), "{x:?} {y:?}");
+    assert_eq!(stale[0]["detail"]["code"], rusetect_server::live::STALE_ALERT_VERSION, "{}", stale[0]);
+    (ok, stale[0]["detail"]["version"].is_null() as usize)
+}
+
+#[tokio::test]
+async fn concurrent_reviews_at_one_version_give_one_decision_in_memory() {
+    let (app, shared) = app();
+    let aid = blocked_event(&app, "cas-m").await["alert_id"].as_str().unwrap().to_string();
+    let v = rusetect_server::live::alert_version(&shared.state.lock().unwrap().desk.alerts[&aid]);
+    race(&app, &app, &aid, v, "cas-m").await;
+    assert_eq!(actions_logged(&shared, &aid), 1, "exactly one ledger entry");
+    assert!(shared.state.lock().unwrap().desk.verify_chain());
+    // a stale version is refused without a ledger entry; the current one is accepted; no version keeps the old contract
+    let (s, body) = status_of(&app, review_at(&aid, "demo-analyst-1", "hold", "cas-m-stale", v)).await;
+    assert_eq!((s, body["detail"]["version"].as_u64()), (StatusCode::CONFLICT, Some(v as u64 + 1)), "{body}");
+    assert_eq!(actions_logged(&shared, &aid), 1);
+    let (s, body) = status_of(&app, review(&aid, "demo-analyst-1", "hold", "cas-m-none")).await;
+    assert!(s == StatusCode::OK || s == StatusCode::BAD_REQUEST, "{s} {body}");
+}
+
+#[tokio::test]
+async fn concurrent_reviews_on_two_instances_give_one_decision_in_redis() {
+    let Some(r) = redis_server() else { return };
+    let instance = || {
+        let (app, shared) = app();
+        shared.state.lock().unwrap().live = rusetect_server::live::Live::redis(&r.1, "cas:").unwrap();
+        (app, shared)
+    };
+    let ((a, sa), (b, sb)) = (instance(), instance());
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let mut cas_refusals = 0;
+    for i in 0..20 {
+        // after the first block the same user's payments are blocked, each with its own alert
+        let rec = if i == 0 { blocked_event(&a, "cas-r").await } else {
+            let mut e = event(&format!("cas-r{i}"), &format!("CASR{i}"));
+            e["auth"] = auth(1.767e9 + 120.0 + i as f64, 100.0);
+            send(&a, &e, now(), None).await.1
+        };
+        let aid = rec["alert_id"].as_str().unwrap_or_else(|| panic!("{rec}")).to_string();
+        let stored: String = redis::cmd("HGET").arg("cas:live:alerts").arg(&aid).query(&mut con).unwrap();
+        let v = rusetect_server::live::alert_version(&serde_json::from_str(&stored).unwrap());
+        cas_refusals += race(&a, &b, &aid, v, &format!("cas-r{i}")).await.1;
+        let stored: String = redis::cmd("HGET").arg("cas:live:alerts").arg(&aid).query(&mut con).unwrap();
+        assert_eq!(rusetect_server::live::alert_version(&serde_json::from_str(&stored).unwrap()), v + 1, "one action stored");
+        assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1, "exactly one ledger entry across instances");
+    }
+    assert!(sa.state.lock().unwrap().desk.verify_chain() && sb.state.lock().unwrap().desk.verify_chain());
+    eprintln!("{cas_refusals} of 20 races were refused by the Redis compare-and-set (the rest by the version check)");
+}
