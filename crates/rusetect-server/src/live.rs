@@ -120,11 +120,14 @@ const REPAIR: &str = "if redis.call('EXISTS', KEYS[5]) == 0 then return {1, '0'}
 
 /// Write a live alert and mark it changed: `live:alerts_rev` holds each alert id scored by the `live:alerts_n` count of
 /// its last write, so a reader can fetch only the alerts written since it last looked (Durable::rows). Every write to
-/// `live:alerts` goes through APPLY or this. KEYS alerts alerts_rev alerts_n alerts_history; ARGV alert_id alert marker.
+/// `live:alerts` goes through APPLY or this. Compare-and-set: the write lands only while the stored alert is still `prev`
+/// (the value the caller acted on, '' when absent); otherwise -1 and nothing is written (another instance acted first).
+/// KEYS alerts alerts_rev alerts_n alerts_history; ARGV alert_id alert marker prev.
 fn save_alert_script() -> &'static str {
     static S: OnceLock<String> = OnceLock::new();
     S.get_or_init(|| format!("{MARK_ALERT}if bad_type(KEYS[1], 'hash') or not alert_index_ok(KEYS[2], KEYS[3], KEYS[4]) then \
         return redis.error_reply('invalid alert index metadata') end \
+        if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[4] then return -1 end \
         mark_alert(KEYS[2], KEYS[3], KEYS[4], ARGV[1], ARGV[3]) \
         return redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])"))
 }
@@ -386,9 +389,12 @@ impl Durable {
     }
 
     fn get_alert(&self, id: &str) -> Result<Option<Value>, ApiError> {
+        Ok(self.get_alert_raw(id)?.and_then(|v| serde_json::from_str(&v).ok()))
+    }
+
+    fn get_alert_raw(&self, id: &str) -> Result<Option<String>, ApiError> {
         let k = self.key("alerts");
-        let v: Option<String> = self.run(true, |st| redis::cmd("HGET").arg(&k).arg(id).query(&mut st.con)).map_err(store_err)?;
-        Ok(v.and_then(|v| serde_json::from_str(&v).ok()))
+        self.run(true, |st| redis::cmd("HGET").arg(&k).arg(id).query(&mut st.con)).map_err(store_err)
     }
 
     /// Load a full snapshot on first use or after a history discontinuity; otherwise fetch a consistent delta.
@@ -813,34 +819,76 @@ pub fn with_alert<T>(app: &crate::Shared, id: &str, f: impl FnOnce(&mut AppState
     f(&mut s)
 }
 
+/// Stable error code of the `409` a stale alert version gets (P-02).
+pub const STALE_ALERT_VERSION: &str = "stale_alert_version";
+
+/// An alert's version: the number of entries in its `actions`. Every decision, triage and system event appends one and
+/// none is ever removed, so it only grows; a client sends the version it saw as `expected_version`.
+pub fn alert_version(a: &Value) -> usize {
+    a["actions"].as_array().map_or(0, Vec::len)
+}
+
+fn stale(current: Option<usize>) -> ApiError {
+    ApiError { status: 409, detail: json!({"code": STALE_ALERT_VERSION, "version": current,
+        "message": "the alert changed since you loaded it; reload it and decide again"}) }
+}
+
+/// The alert as stored now is not at `expected` (None: the client sent no version, nothing to check).
+fn check_version(s: &AppState, id: &str, expected: Option<usize>) -> Result<(), ApiError> {
+    match (expected, s.desk.alerts.get(id).map(alert_version)) {
+        (Some(e), Some(v)) if e != v => Err(stale(Some(v))),
+        _ => Ok(()),
+    }
+}
+
 /// An analyst action on a live alert: `pre` (the nonce check) under the state lock, then as `with_alert` with `act`, then
 /// (Redis mode) the acted alert is written back to `live:alerts` (other alerts are left alone). Redis I/O runs without
-/// the state lock; one instance's actions on live alerts are applied one at a time (alert_io).
-pub fn act_on_alert<T>(app: &crate::Shared, id: &str, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
+/// the state lock; one instance's actions on live alerts are applied one at a time (alert_io). `expected` is the alert
+/// version the client saw: a stale one is refused (409) before `act`, so nothing reaches the ledger. In Redis mode the
+/// write-back is a compare-and-set on the stored alert, so a concurrent action on another instance cannot be lost: the
+/// later one is refused (409) and its ledger entries are taken back.
+pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
                        act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<T, ApiError> {
     let d = {
         let mut s = lock(&app.state);
         pre(&mut s)?;
         match store_of(&mut s)? {
             Some(d) => d,
-            None => return act(&mut s),
+            None => {
+                check_version(&s, id, expected)?;
+                return act(&mut s);
+            }
         }
     };
     let _io = d.alert_io.write().unwrap_or_else(|p| p.into_inner());
-    let a = d.get_alert(id)?;
-    let (out, save) = {
+    let prev = d.get_alert_raw(id)?;
+    let (out, save, mark, end) = {
         let mut s = lock(&app.state);
-        if let Some(a) = a {
+        if let Some(a) = prev.as_deref().and_then(|v| serde_json::from_str(v).ok()) {
             s.desk.alerts.insert(id.to_string(), a);
         }
+        check_version(&s, id, expected)?;
+        let mark = s.desk.log.len();
         let out = act(&mut s)?;
-        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()))
+        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()), mark, s.desk.log.len())
     };
     if let Some(a) = save {
         let keys = [d.key("alerts"), d.key("alerts_rev"), d.key("alerts_n"), d.key("alerts_history")];
         let marker = alert_marker();
-        d.run(true, |st| redis::cmd("EVAL").arg(save_alert_script()).arg(keys.len()).arg(&keys[..]).arg(id).arg(&a)
-            .arg(&marker).query::<i64>(&mut st.con)).map_err(store_err)?;
+        let n = d.run(true, |st| redis::cmd("EVAL").arg(save_alert_script()).arg(keys.len()).arg(&keys[..]).arg(id).arg(&a)
+            .arg(&marker).arg(prev.as_deref().unwrap_or("")).query::<i64>(&mut st.con)).map_err(store_err)?;
+        if n < 0 {
+            let mut s = lock(&app.state);
+            // the stored alert is the authority; the next read loads it again
+            s.desk.alerts.remove(id);
+            if s.desk.log.len() == end {
+                s.desk.truncate_log(mark);
+            } else if end > mark {
+                let voids: Vec<Value> = s.desk.log[mark..end].iter().map(|e| e["hash"].clone()).collect();
+                s.desk.append(json!({"type": "alert_action_void", "alert_id": id, "voids": voids, "reason": STALE_ALERT_VERSION}));
+            }
+            return Err(stale(None));
+        }
     }
     Ok(out)
 }

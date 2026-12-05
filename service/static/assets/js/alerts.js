@@ -118,8 +118,8 @@ function closeDrawer() {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#al-drawer") && !$("dialog[open]")) closeDrawer(); });
 
 /** The alert's row: from the page shown, else looked up on the server (a deep link to an alert on another page). */
-async function rowFor(id) {
-  const r = st.rows.find((x) => x.id === id);
+async function rowFor(id, fresh = false) {
+  const r = !fresh && st.rows.find((x) => x.id === id);
   if (r) return r;
   const p = await api(`/v2/alerts?${new URLSearchParams({q: id, limit: 200})}`).catch(() => null);
   const a = p?.alerts?.find((x) => x.alert_id === id);
@@ -151,7 +151,8 @@ async function review(r, action) {
   const note = String(new FormData(form).get("note") || "").trim();
   $$("[data-review]", form).forEach((b) => { b.disabled = true; });
   try {
-    const a = await api(`/v2/alerts/${encodeURIComponent(r.id)}/review`, {method: "POST", body: {action, note}});
+    // the version this decision was taken on: a concurrent decision makes it stale and the server answers 409
+    const a = await api(`/v2/alerts/${encodeURIComponent(r.id)}/review`, {method: "POST", body: {action, note, expected_version: r.a.actions?.length ?? 0}});
     a.demo = r.a.demo;
     const i = st.rows.findIndex((x) => x.id === r.id);
     const row = toRow(a, {[r.id]: r.case});
@@ -160,6 +161,17 @@ async function review(r, action) {
     await openDrawer(r.id, lastFocus, row);
     $("#al-rmsg").innerHTML = html`<p class="msg ok">Recorded: ${words(action)}. Status is now ${words(a.status)}.</p>`;
   } catch (e) {
+    if (e.status === 409 && e.message.includes("stale_alert_version")) {
+      const row = await rowFor(r.id, true).catch(() => null);
+      if (row) {
+        row.a.demo = r.a.demo;
+        const i = st.rows.findIndex((x) => x.id === r.id);
+        if (i >= 0) { st.rows[i] = row; drawTable(); }
+        await openDrawer(r.id, lastFocus, row);
+        $("#al-rmsg").innerHTML = html`<p class="msg err" role="alert">Another analyst decided this alert while you had it open, so your ${words(action)} was not recorded. It is reloaded: status is now ${words(row.a.status)}. Decide again if still needed.</p>`;
+        return;
+      }
+    }
     msg.innerHTML = html`<p class="msg err" role="alert">${e.explain || e.message}</p>`;
     $$("[data-review]", form).forEach((b) => { b.disabled = false; });
     $(`[data-review="${action}"]`, form)?.focus();

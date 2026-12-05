@@ -345,6 +345,17 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const r = await page.request.post(BASE + `/api/v2/alerts/${holdId}/review`, {headers: {"X-Analyst-Key": await page.inputValue("#who-key"), "X-Nonce": "smoke-fixed-nonce", "content-type": "application/json"}, data: {action: "approve_block"}});
     const r2 = await page.request.post(BASE + `/api/v2/alerts/${holdId}/review`, {headers: {"X-Analyst-Key": await page.inputValue("#who-key"), "X-Nonce": "smoke-fixed-nonce", "content-type": "application/json"}, data: {action: "approve_block"}});
     assert(r.status() === 200 && r2.status() === 409, `nonce replay: ${r.status()} ${r2.status()}`);
+    // P-02: the drawer still holds the version before that approval, so its decision is stale: 409, nothing recorded,
+    // and the drawer reloads the alert with a message
+    const holds = async () => (await (await page.request.get(BASE + "/api/v2/audit?limit=1000")).json()).entries.filter((e) => e.type === "analyst_action" && e.alert_id === holdId && e.action === "hold").length;
+    const before = await holds(), n0 = errors.length;
+    await page.click('[data-review="hold"]');
+    await page.waitForSelector("#al-rmsg >> text=Another analyst decided this alert", {timeout: 10000});
+    // the browser logs the expected 409 as a failed resource; drop that line only
+    assert(errors.slice(n0).every((e) => /409/.test(e)), errors.slice(n0).join(" | "));
+    errors.length = n0;
+    assert(/block pending second approval/.test(await page.textContent("#al-rmsg")), await page.textContent("#al-rmsg"));
+    assert(await holds() === before, "a stale decision left no ledger entry");
     await page.keyboard.press("Escape");
   });
 
