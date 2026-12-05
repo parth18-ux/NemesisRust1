@@ -1286,9 +1286,9 @@ none of its code is imported. Compared with main at `4185a17` (merge base `015bd
   Parth's call: the `README.md` link to `docs/STANDALONE.md`; it goes with that file.
   Parth's call: `docs/SCALING.md` section 3e, the written-up mixed-load benchmark result. Its numbers are typed by hand
   in #41 and have no `results/` file on main, so they are not adopted.
-- Landed via PR #52 (`b8cae61`, `a0a7921`; #41's copies are earlier versions): #41's `review.rs` arrival index with final-alert eviction and its `redis_state.rs`/`worker.rs`
-  pair-score snapshot for live retries. Main has its own versions from PR #52 (`b8cae61`, `a0a7921`), which the P-01
-  paging builds on; #41's copies differ from main and are not needed.
+- Landed via PR #42 (`b8cae61`, `a0a7921`; #41's copies are earlier versions): #41's `review.rs` arrival index with final-alert eviction and its `redis_state.rs`/`worker.rs`
+  pair-score snapshot for live retries. Main has its own versions from PR #42 (`b8cae61`, `a0a7921`), which the P-01
+  paging in PR #52 builds on; #41's copies differ from main and are not needed.
 - Already on main: 8aj and the pilot tools (`tools/pilot_*.py`, `docs/PILOT.md`, in later versions); #41's
   `intel.rs`, `workflow.rs`, `campaigns.rs` and `tools/pilot_sender.py` match main.
 - PR #49 ("Single-node throughput: claim and account read in one Redis round trip, 1024 account stripes", closed
