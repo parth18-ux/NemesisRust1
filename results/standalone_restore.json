@@ -1,6 +1,7 @@
 {
-  "server_revision": "4b73bc37e38fd82ef2fd7ac396df3efbb5df7894",
-  "rust_profile": "debug",
+  "rust_profile": "release",
+  "allow_debug": false,
+  "server_revision": "6ceb2801654918dd2e9a8a1e47c6d20e747ff069",
   "pass": true,
   "fixture_payments": 2000,
   "durable_records": {
@@ -8,8 +9,8 @@
     "ledger": 2000,
     "alerts": 46
   },
-  "snapshot_sha256": "20043c681c7a618a1733930b665f7d53c2c026822789a99612ef4e703f493b9f",
-  "store": "Redis server v=7.2.11 sha=00000000:0 malloc=libc bits=64 build=7aff70a03388e2dc",
+  "snapshot_sha256": "85aac359596621a5c1a2a528c8eba8da4681aeb161852c022dd73c38341094ad",
+  "store": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=d064f9f48c901a92",
   "replayed": 2000,
   "authorization": {
     "anonymous_evidence": 401,
