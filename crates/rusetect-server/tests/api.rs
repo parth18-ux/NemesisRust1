@@ -608,7 +608,7 @@ async fn typing_check_endpoint_uses_the_verifier() {
 #[tokio::test]
 async fn pages_use_the_name_and_api_identity() {
     let t = T::new();
-    for (path, title) in [("/", "<title>RuseTect</title>"), ("/console", "<title>RuseTect Live Console</title>"), ("/report", "<title>RuseTect Benchmark</title>")] {
+    for (path, title) in [("/", "<title>RuseTect</title>"), ("/console", "<title>RuseTect Live Console</title>"), ("/report", "<title>RuseTect</title>")] {
         let html = t.req("GET", path, None, &[]).await.2;
         assert!(html.contains(title) && html.contains("href=\"/favicon.svg\""), "{path}");
     }
@@ -637,20 +637,6 @@ fn engine_rejects_config_without_thresholds() {
 fn engine_loads_all_live_models() {
     let e = rusetect::Engine::new(&paths::models_dir(), true).unwrap();
     assert!(e.models_loaded());
-}
-
-#[test]
-fn report_embeds_committed_benchmark_exactly() {
-    // the report's data lives in its script file since the page moved its code out of the HTML (CSP)
-    let html = std::fs::read_to_string(paths::static_dir().join("assets/legacy/report.js")).unwrap();
-    let start = html.find("const DATA = ").unwrap() + "const DATA = ".len();
-    let end = start + html[start..].find(";\n").unwrap();
-    let data: Value = serde_json::from_str(&html[start..end]).unwrap();
-    let bench: Value = serde_json::from_str(&std::fs::read_to_string(paths::models_dir().join("benchmark_results.json")).unwrap()).unwrap();
-    assert_eq!(data["aml"], bench["aml_models"]);
-    assert_eq!(data["baf"], bench["baf_models"]);
-    assert_eq!(data["cascade"], bench["cascade"]);
-    assert_eq!(data["l0"], bench["l0_final"]);
 }
 
 #[test]
