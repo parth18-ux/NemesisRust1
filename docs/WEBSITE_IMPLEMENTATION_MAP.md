@@ -256,6 +256,8 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 
 ## 4. Frontend as it is
 
+> Historical: this section describes the frontend before UI-1; the old `index.html` is superseded by the React landing page in `web/`.
+
 - **Architecture**: four self-contained static HTML pages in `service/static/` (`index.html` 565 lines,
   `console.html` 480, `investigate.html` 498, `report.html` 440), each with its own inline `<style>` and inline
   `<script>`; no build step, no framework, no third-party JS. Pages are served by the Rust binary (`page()` in

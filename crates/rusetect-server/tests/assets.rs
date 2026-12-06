@@ -51,11 +51,24 @@ async fn app_shell_and_assets() {
         assert!(assets.iter().any(|(p, _)| *p == name), "{name}");
     }
 
-    for bad in ["/assets/nope.js", "/assets/../index.html", "/assets/%2e%2e/index.html", "/assets/js/../../../models/cascade_config.json", "/assets/"] {
+    for bad in ["/assets/nope.js", "/assets/../index.html", "/assets/%2e%2e/index.html", "/assets/js/../../../models/cascade_config.json", "/assets/",
+                "/assets/ui/index.html"] {
         assert_eq!(get(&app, bad).await.0, StatusCode::NOT_FOUND, "{bad}");
     }
-    // the four older pages carry their own policy and no inline script or <style>; every file they link is embedded
-    for page in ["/", "/console", "/investigate", "/report"] {
+    // the landing page (built from web/ by Vite) runs under the app policy: no inline script, <style> or style attribute
+    let (status, h, html) = get(&app, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h["content-security-policy"], rusetect_server::APP_CSP);
+    assert!(html.contains("<title>RuseTect</title>") && !html.contains("<style") && !html.contains("style=\""));
+    assert_eq!(html.matches("<script").count(), html.matches("<script type=\"module\" crossorigin src=\"/assets/ui/app.js\"").count());
+    for link in html.split("=\"/assets/").skip(1) {
+        let name = link.split('"').next().unwrap();
+        assert!(assets.iter().any(|(p, _)| *p == name), "/ links {name}, which is not embedded");
+    }
+    let (_, _, js) = get(&app, "/assets/ui/app.js").await;
+    assert!(!js.contains("style=\"") && !js.contains("setAttribute(\"style\""), "the built script must not set style attributes");
+    // the three older pages carry their own policy and no inline script or <style>; every file they link is embedded
+    for page in ["/console", "/investigate", "/report"] {
         let (status, h, html) = get(&app, page).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert_eq!(h["content-security-policy"], rusetect_server::LEGACY_CSP, "{page}");
