@@ -304,6 +304,16 @@ impl Durable {
         r
     }
 
+    /// One command on the pool, outside the scoring path (the AI gateway's config and token counters, ai_ops.rs).
+    pub(crate) fn with_con<T>(&self, mut f: impl FnMut(&mut redis::Connection) -> redis::RedisResult<T>) -> redis::RedisResult<T> {
+        self.run(true, |st| f(&mut st.con))
+    }
+
+    /// `k` under this store's key prefix (RUSETECT_REDIS_PREFIX).
+    pub(crate) fn prefixed(&self, k: &str) -> String {
+        format!("{}{k}", self.px)
+    }
+
     /// Delete our unfinished claim so the sender's retry is processed (account writes are deduped by seen:{eid}); a
     /// claim that expired and was taken by a retry, or a result stored since, is left alone.
     fn release(&self, key: &str, token: &str) {
@@ -1192,18 +1202,18 @@ pub async fn v2_live(State(app): State<AppRef>, h: HeaderMap) -> Result<PyJson, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::process::{Child, Command, Stdio};
 
-    struct Server(Child, String);
+    pub(crate) struct Server(Child, pub(crate) String);
     impl Drop for Server {
         fn drop(&mut self) {
             let _ = self.0.kill();
         }
     }
 
-    fn server() -> Option<Server> {
+    pub(crate) fn server() -> Option<Server> {
         let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
         let child = Command::new("redis-server").args(["--port", &port.to_string(), "--save", "", "--appendonly", "no"])
             .stdout(Stdio::null()).spawn().map_err(|_| eprintln!("redis-server not installed: skipping")).ok()?;

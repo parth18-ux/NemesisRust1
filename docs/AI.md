@@ -4,7 +4,8 @@
 
 The AI gateway lets RuseTect call language models from more than one provider through one interface. AI-01 lays the
 foundation only: no provider adapter, router or streaming endpoint exists yet, and nothing sends a request to any
-provider. The adapters arrived in AI-02 (section 2); the router and task endpoints come later.
+provider. The adapters arrived in AI-02 (section 2), the router, fallback, accounting, budget and admin configuration in
+AI-03 (section 3); task endpoints come later.
 
 ### Architecture
 
@@ -140,3 +141,87 @@ Unit tests build request JSON and parse responses and streams from hand-made fix
 `tests/fake_server.rs` runs each adapter end to end against a local axum server on a random port: a completion, a
 stream and an error, plus wrong keys, a refused connection and a timeout. `tests/live.rs` calls the real providers;
 it is `#[ignore]`d and also needs `RUSETECT_AI_IT=1` and the provider's key (paid calls, never run in CI).
+
+## 3. Router, fallback, accounting and admin configuration (AI-03)
+
+`Router` (`crates/rusetect-ai/src/router.rs`) holds the adapters, the routes and their revision. The server builds one
+from the gateway (`ai_ops::router`, `AppState.ai_router`); nothing calls it until a task endpoint does (AI-04), so this
+change still sends no request to any provider.
+
+### Routing and fallback
+
+`Router::complete(profile, req)` and `Router::stream(profile, req)` try the profile's chain in order. Each target gets
+the request with its own model id and with other providers' `Part::Opaque` blocks removed.
+
+| Outcome of a target | What the router does |
+|---|---|
+| `RateLimited`, `Unavailable`, `Timeout` | next target; counts as a breaker failure |
+| `Refused` | next target (another model may answer); not a breaker failure |
+| `retry-after` on `RateLimited` or `Unavailable` | next target, and this target is skipped ("cooling") for that long, at most `RETRY_AFTER_CAP` (60 s). The request never sleeps |
+| breaker open | skipped without a call: `BREAKER_FAILURES` (3) failures within 60 s per `provider:model`; it closes when they are older than 60 s, and a success clears them |
+| `BadRequest`, `Auth` | returned at once: the next model would fail the same way |
+| a stream's first item is an error, or it closes before any data | next target |
+| an error after the first delta | ends the stream with that error; never a fallback, since the caller already has text |
+
+Before any call the router checks every target of the chain against the profile's required capabilities
+(`RouterError::Caps`, `422`) and the budget (`RouterError::Budget`, `429`). A profile with no route is
+`RouterError::NotConfigured` (`503 {"ai":"not_configured"}`). If every target fails, the last error is returned.
+A success returns `CallMeta`: provider, model, configuration revision, `fallback_from` (the first target of the chain
+when another one answered), latency and usage; a stream ends with `Routed::Done(CallMeta)`.
+
+`ai_ops::router_error` is the answer a task handler gives: `NotConfigured` `503`, `Caps` `422 ai_route_capability`,
+`Budget` and `RateLimited` `429` (`ai_budget_exhausted`, `ai_rate_limited`), `BadRequest` `400`, `Refused` `422`, `Auth`
+`502` (the server's key, not the caller's fault), `Timeout` `504`, otherwise `503`. Only the error kind is returned,
+never the provider's message, which can quote the request.
+
+### Accounting and budget
+
+Every provider call is recorded: provider, model, latency, input and output tokens, outcome and error kind (no request
+or answer text). The last `RING` (500) records stay in memory; token counters per UTC day are kept in memory and, with
+Redis (`REDIS_URL`/`KV_URL`, the live store's pool), in the hash `{prefix}ai:tokens:{YYYY-MM-DD}` (fields
+`{provider}:input` and `{provider}:output`, 3-day expiry), shared by every instance. If Redis does not answer, the
+instance's own counters are used.
+
+`RUSETECT_AI_DAILY_TOKENS` caps input plus output tokens per UTC day. Once the count reaches it, every routed call is
+refused with `429 ai_budget_exhausted` until the next day. A value that is not a whole number allows no tokens (a typo
+must not lift the cap). The check runs before a call, so the call that crosses the cap finishes.
+
+`GET /api/v2/ai/status` adds the router's part to the AI-01 body: `config_rev`, `routes` (the ones in force),
+`health` (per `provider:model`: `breaker` `closed`, `open` or `cooling`, and `recent_failures`), `latency_ms` (per
+provider over the successful calls in the ring: `p50`, `p95`, `calls`), `recent_calls`, `recent_errors`,
+`tokens_today` (`input`, `output`, `total`, per field, and `source` `redis` or `memory`) and `budget` (`daily_tokens`,
+`exhausted`). Names and numbers only (`router_status_never_contains_a_key`).
+
+### Admin configuration API
+
+`GET /api/v2/ai/config` and `PUT /api/v2/ai/config` are for a supervisor key only, in demo mode too (the gate refuses
+other roles outside demo mode; the handler refuses them always). `PUT` needs a fresh `X-Nonce` and the body
+`{"revision": <the revision being replaced>, "routes": {"profile": ["provider:model", ...]}}`, which replaces every
+route (a profile left out has no route). Unknown fields are refused.
+
+- Every target is checked as at start-up: known profile, non-empty chain, `provider:model`, in the registry, with the
+  profile's capabilities, and a provider with a key. Any failure is `422` and nothing changes.
+- `revision` must be the one in force, else `409` (read the configuration again). The new revision is one higher.
+- With Redis the configuration is saved as `{prefix}ai:config` (`{revision, routes, updated_by, updated_at}`, no keys)
+  by a Lua compare-and-set, and takes precedence over `RUSETECT_AI_ROUTES`. Other instances load it on their next
+  `/api/v2/ai/status` or `/api/v2/ai/config` request. Without Redis it lives in this instance's memory: the answer says
+  `"store": "memory", "persisted": false` with a note that it is lost on restart.
+- Every change appends `ai_config_changed` to the ledger: `who`, `revision`, `persisted` and `diff`
+  (`{profile: {"from": [...], "to": [...]}}`, target names only). Refused requests append nothing.
+
+### Provenance
+
+`ai_ops::append_ai_output(desk, &AiOutput{..})` appends the `ai_output` ledger event through `ReviewDesk::append`, so it
+joins the hash chain: `task`, `run_id`, `provider`, `model`, `model_version` (the id the provider reported),
+`config_rev`, `fallback_from`, `prompt_sha256` and `output_sha256` (SHA-256 of the canonical JSON of the request and of
+the output parts), `input_refs` (ids of what the model read, never contents), `usage` and `latency_ms`. No prompt or
+output text enters the ledger (`ai_output_event_holds_hashes_not_text`). AI-04's task endpoints call it.
+
+### Tests
+
+Router (`router.rs`, scripted providers): fallback order for each advancing error, `BadRequest`/`Auth` not advancing,
+the breaker opening after three failures and closing after the window, `retry-after` cooling capped, the stream rule
+(fallback before the first delta only), the capability `422`, budget exhaustion and the configuration compare-and-set.
+Server: `ai_ops.rs` (status without keys, error answers, the provenance event, Redis token counters) and
+`tests/ai_admin.rs` (role, nonce, validation, revision, the ledger entry, status, and with Redis: persistence, a second
+instance reading it and a stale write refused). Redis tests start their own `redis-server` and are skipped without it.

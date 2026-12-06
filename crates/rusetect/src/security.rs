@@ -111,7 +111,8 @@ fn route_is(path: &str, pattern: &str) -> bool {
 
 /// Access rule for one API request (`path` without the /api prefix). Demo mode is open, as the public demo needs.
 /// Otherwise a known key is required and the role sets the reach: any role reads (GET); a write needs channel or
-/// above, a review or publish needs an analyst or supervisor, and wiping state (demo reset, demo replay) a supervisor.
+/// above, a review or publish needs an analyst or supervisor, and wiping state (demo reset, demo replay) or reading and
+/// changing the AI route configuration a supervisor.
 /// A write route not named here falls to the channel rule, so a new route is never open to a viewer (as for
 /// /v2/sanctions/screen and /v2/payee/check).
 pub fn gate(keys: &Keys, method: &str, path: &str, key: Option<&str>) -> Result<(), (u16, &'static str)> {
@@ -120,6 +121,9 @@ pub fn gate(keys: &Keys, method: &str, path: &str, key: Option<&str>) -> Result<
     }
     let who = lookup(&keys.keys, key).ok_or((401, "missing or unknown X-Analyst-Key"))?;
     let role = who.role.as_str();
+    if path == "/v2/ai/config" {
+        return if role == "supervisor" { Ok(()) } else { Err((403, "the AI configuration needs a supervisor key")) };
+    }
     if path.starts_with("/v2/demo/") {
         return if role == "supervisor" { Ok(()) } else { Err((403, "demo reset and replay need a supervisor key")) };
     }
@@ -316,6 +320,12 @@ mod tests {
         }
         assert_eq!(gate(&keys, "POST", "/v2/demo/reset", Some("k-analyst")).unwrap_err().0, 403, "only a supervisor wipes state");
         assert!(gate(&keys, "POST", "/v2/demo/reset", Some("k-supervisor")).is_ok());
+        for m in ["GET", "PUT"] {
+            for k in ["k-viewer", "k-channel", "k-analyst"] {
+                assert_eq!(gate(&keys, m, "/v2/ai/config", Some(k)).unwrap_err().0, 403, "AI config is for a supervisor: {m} {k}");
+            }
+            assert!(gate(&keys, m, "/v2/ai/config", Some("k-supervisor")).is_ok());
+        }
         assert!(gate(&Keys { keys: IndexMap::new(), demo_mode: true }, "POST", "/v2/demo/reset", None).is_ok(), "the public demo stays open");
         assert!(parse_keys(r#"{"0123456789abcdef": {"analyst": "asha", "role": "analyst"}}"#).is_ok());
         for bad in ["", "[]", "{}", r#"{"short": {"analyst": "a", "role": "analyst"}}"#, r#"{"0123456789abcdef": {"analyst": "a", "role": "root"}}"#] {

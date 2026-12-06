@@ -83,6 +83,8 @@ static files, which need no key.
 | POST | `/api/v2/demo/reset` | 401 | 403 | 403 | 403 | 403 | demo mode only (`403 demo_route_refused` with configured keys); refused (`409`) once a live decision is in the ledger |
 | POST | `/api/v2/demo/next` | 401 | 403 | 403 | 403 | 403 | demo mode only (`403 demo_route_refused` with configured keys) |
 | GET | `/api/v2/ai/status` | 401 | yes | yes | yes | yes |  |
+| GET | `/api/v2/ai/config` | 401 | 403 | 403 | 403 | yes | supervisor, also in demo mode |
+| PUT | `/api/v2/ai/config` | 401 | 403 | 403 | 403 | yes | supervisor, also in demo mode; `X-Nonce`; `revision` compare-and-set; checked against the registry; `ai_config_changed` ledger entry |
 | GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | always `404`: no AI task endpoint yet |
 | POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | always `404`: no AI task endpoint yet |
 | GET | `/` | open | open | open | open | open | page or file, no key |

@@ -1409,6 +1409,8 @@ name = "rusetect-ai"
 version = "2.2.0"
 dependencies = [
  "axum",
+ "chrono",
+ "futures-channel",
  "futures-util",
  "reqwest",
  "serde",

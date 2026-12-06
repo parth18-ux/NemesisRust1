@@ -1,9 +1,8 @@
-//! AI gateway routes (docs/AI.md). `GET /api/v2/ai/status` says whether a gateway is configured, which providers
+//! AI gateway routes (docs/AI.md). `GET /api/v2/ai/status` (`ai_ops::status` over `status_json`) says whether a gateway is configured, which providers
 //! have keys (names only), the routes, routes dropped at start-up (`errors`), and what each registry model can do.
 //! No task endpoint exists yet: a later AI change adds them, and each answers `503 {"ai":"not_configured"}` through `route` when
 //! its profile has no working route. Every other `/api/v2/ai/*` path is `404`.
-use crate::{ok, with_state, ApiError, ApiResult, AppRef, PyJson};
-use axum::extract::State;
+use crate::{ApiError, PyJson};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rusetect_ai::{Gateway, Profile, Registry, Target};
@@ -25,7 +24,8 @@ pub fn route(gw: Option<&Gateway>, profile: Profile) -> Result<&[Target], PyJson
         .ok_or_else(|| PyJson(StatusCode::SERVICE_UNAVAILABLE, json!({"ai": "not_configured"})))
 }
 
-/// Status body. Built from provider names, routes and the registry only, so it cannot hold a key.
+/// Status body (ai_ops::status adds the router's part). Built from provider names, routes and the registry only, so it
+/// cannot hold a key.
 pub fn status_json(gw: Option<&Gateway>) -> Value {
     let routes: Map<String, Value> = gw.map(|g| g.routes.iter()
         .map(|(p, ts)| (p.name().to_string(), ts.iter().map(|t| t.to_string()).collect()))
@@ -39,10 +39,6 @@ pub fn status_json(gw: Option<&Gateway>) -> Value {
         "profiles": profiles,
         "registry": Registry::embedded().models,
     })
-}
-
-pub async fn status(State(app): State<AppRef>) -> ApiResult {
-    with_state(app, |st| ok(status_json(st.ai.as_ref()))).await
 }
 
 /// Any other `/api/v2/ai/*` path: `404`, configured or not. Only real task handlers (still to come) answer `503`, via `route`.

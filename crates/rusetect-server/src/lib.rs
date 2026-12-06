@@ -23,6 +23,7 @@
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::if_same_then_else, clippy::manual_clamp, clippy::type_complexity)]
 #![allow(clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
 pub mod ai;
+pub mod ai_ops;
 pub mod inputs;
 pub mod intel;
 pub mod live;
@@ -111,6 +112,8 @@ pub struct AppState {
     pub models_sha256: Value,
     /// AI gateway (rusetect-ai, docs/AI.md); None when no provider key is set
     pub ai: Option<rusetect_ai::Gateway>,
+    /// routes, fallback, breakers, accounting and budget over `ai` (ai_ops::router); None when `ai` is
+    pub ai_router: Option<Arc<rusetect_ai::Router>>,
 }
 
 /// The served payment model files, the set research/out/payment_baseline.json pins (docs/RUNBOOK.md section 10).
@@ -171,7 +174,7 @@ impl AppState {
         let thr = |f: &str| read_json(root.join(f)).ok().filter(|v| v["adopted"] == true).and_then(|v| Some((v["t_hi"].as_f64()?, v["t_lo"].as_f64()?)));
         let payee = thr("research/out/payee_check_eval_v2.json").map(|(h, l)| (h, l, true))
             .or_else(|| thr("research/out/payee_check_eval.json").map(|(h, l)| (h, l, false)));
-        AppState {
+        let mut st = AppState {
             verifier: Verifier::load(&models.join("typing_verifier.json")),
             root,
             engine,
@@ -203,7 +206,10 @@ impl AppState {
             models_sha256,
             // a bad AI route is dropped and listed by /api/v2/ai/status; it never stops fraud scoring
             ai: ai::from_env(),
-        }
+            ai_router: None,
+        };
+        st.ai_router = ai_ops::router(st.ai.as_ref(), &st.live);
+        st
     }
 
     fn need_engine(&mut self) -> Result<&mut Engine, ApiError> {
@@ -489,7 +495,8 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/stats", get(v2_stats))
         .route("/v2/demo/reset", post(demo_reset))
         .route("/v2/demo/next", post(demo_next))
-        .route("/v2/ai/status", get(ai::status))
+        .route("/v2/ai/status", get(ai_ops::status))
+        .route("/v2/ai/config", get(ai_ops::config_get).put(ai_ops::config_put))
         .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()
         .route("/", get(|s| page(s, "index.html")))
