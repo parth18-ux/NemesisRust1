@@ -2,7 +2,7 @@
   "name": "rusetect-web",
   "private": true,
   "description": "RuseTect web frontend (React + TypeScript on Vite). Builds to service/static/assets/ui/, which is committed so no deployment needs Node.",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "vite",
