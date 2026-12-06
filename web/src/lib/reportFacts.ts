@@ -5,7 +5,7 @@ import sequence from "../../../results/model_comparison_sequence.json";
 import fullHI from "../../../results/full_eval_HI.json";
 import fullLI from "../../../results/full_eval_LI.json";
 import holdout from "../../../results/holdout_eval.json";
-import driftV from "../../../results/drift_validation.json";
+import driftV from "../generated/drift_validation.json"; // trimmed by scripts/extract-facts.mjs at build time
 import driftA from "../../../results/drift_amlsim.json";
 import livePath from "../../../results/live_path_audit.json";
 import loadTest from "../../../results/load_test.json";
@@ -14,12 +14,17 @@ import e2e from "../../../results/e2e_bench.json";
 import pilot from "../../../results/pilot_rehearsal.json";
 import restore from "../../../results/standalone_restore.json";
 import rollback from "../../../results/model_rollback_rehearsal.json";
-import {fact, type Fact} from "./facts";
+import balabit from "../../../results/balabit_eval.json";
+import baf from "../../../results/baf_variant_eval.json";
+import scaleBench from "../../../results/scale_bench.json";
+import retrain from "../../../results/retrain_extended.json";
+import {fact} from "./facts";
 
 const R = "results/";
 /** The citation list of this page: the order of the numbers in its sources panel. */
 export const SOURCES = ["model_comparison_tabular", "model_comparison_sequence", "full_eval_HI", "full_eval_LI", "holdout_eval", "drift_validation",
-  "drift_amlsim", "live_path_audit", "load_test", "scale_out_bench", "e2e_bench", "pilot_rehearsal", "standalone_restore", "model_rollback_rehearsal"].map((n) => `${R}${n}.json`);
+  "drift_amlsim", "live_path_audit", "load_test", "scale_out_bench", "e2e_bench", "pilot_rehearsal", "standalone_restore", "model_rollback_rehearsal",
+  "balabit_eval", "baf_variant_eval", "scale_bench", "retrain_extended"].map((n) => `${R}${n}.json`);
 const at = (name: string, json: unknown) => <T = number>(...p: Array<string | number>) => fact<T>(`${R}${name}.json`, json, p);
 const keys = (o: object) => Object.keys(o);
 
@@ -147,9 +152,22 @@ export const rollbackRun = {
   steps: [0, 1, 2].map((i) => ({step: rb<string>("steps", i, "step"), release: rb<string>("steps", i, "release"), ready: rb("steps", i, "ready_after_s"), hash: rb<string>("steps", i, "hash_check")})),
 };
 
-/** Every fact inside a section's data, for its source caption. */
-export function collect(x: unknown, out: Fact<unknown>[] = []): Fact<unknown>[] {
-  if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) out.push(x as Fact<unknown>);
-  else if (x && typeof x === "object") for (const y of Object.values(x)) collect(y, out);
-  return out;
-}
+// ---- 8. results the old report.html carried: mouse dynamics, the account-opening gate on every BAF variant, engine state, retraining
+const bl = at("balabit_eval", balabit), bf = at("baf_variant_eval", baf), sb = at("scale_bench", scaleBench), rt = at("retrain_extended", retrain);
+export const mouse = {dataset: bl<string>("dataset"), at10: bl("summary", "first_10_actions", "median_user_auc"), at50: bl("summary", "first_50_actions", "median_user_auc")};
+const bafRow = (name: string, path: string[]) => ({name, set: bf<string>(...path, "set"), roc: bf(...path, "roc_auc"), recall: bf(...path, "with_age_thresholds", "recall"),
+  fpr: bf(...path, "with_age_thresholds", "fpr"), parity: bf(...path, "with_age_thresholds", "fpr_parity_ratio")});
+export const bafRows = [bafRow("Base (benchmark test)", ["base_test_months_6_7"]), ...keys(baf.variants).map((v) => bafRow(v, ["variants", v, "months_6_7"]))];
+export const bafNotes = keys(baf.notes).map((i) => bf<string>("notes", i));
+export const engine = {
+  payments: sb("engine", "payments"), note: sb<string>("note"), agreement: sb("agreement_bloom_vs_exact", "decision_agreement"),
+  layouts: (["engine", "exact", "bloom"] as const).map((k) => ({name: k, pps: sb(k, "payments_per_second"), stateMb: sb(k, "state_mb"), peakMb: sb(k, "peak_mb")})),
+};
+export const retrained = {
+  rule: rt<string>("adoption_rule"), adopt: rt<boolean>("adopt"),
+  rows: ["current", "retrain_HI", "retrain_HI_LI"].flatMap((c) => ["HI", "LI"].map((d) => {
+    const p = ["candidates", c, d, "test"];
+    return {candidate: c, data: d, ap: rt(...p, "pr_auc"), verify: rt(...p, "caught_at_verify_volume", "caught"), hold: rt(...p, "caught_at_hold_volume", "caught"),
+      verifyAlerts: rt(...p, "caught_at_verify_volume", "alerts"), holdAlerts: rt(...p, "caught_at_hold_volume", "alerts")};
+  })),
+};

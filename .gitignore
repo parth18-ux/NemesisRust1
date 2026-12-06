@@ -12,3 +12,4 @@ research/__pycache__/
 tests/e2e/node_modules/
 __pycache__/
 web/node_modules/
+web/src/generated/
