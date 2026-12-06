@@ -1450,11 +1450,14 @@ async fn an_identical_retry_on_another_instance_voids_the_lost_write_back() {
     sa.state.lock().unwrap().live.before_cas = Some(Box::new(move || cut.store(2, std::sync::atomic::Ordering::SeqCst)));
     assert_eq!(status_of(&a, review_at(&aid, "demo-analyst-1", "hold", "nonce-ir-a", v)).await.0, StatusCode::SERVICE_UNAVAILABLE);
     ln.set(0);
-    assert_eq!(status_of(&b, review_at(&aid, "demo-analyst-1", "hold", "nonce-ir-b", v)).await.0, StatusCode::OK);
+    let (s, body) = status_of(&b, review_at(&aid, "demo-analyst-1", "hold", "nonce-ir-b", v)).await;
+    assert_eq!(s, StatusCode::OK);
     get(&a, &format!("/api/v2/alerts/{aid}/evidence")).await;
     assert_eq!(stored_version(&mut con, "ir:", &aid), v + 1);
     assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1, "one stored action, one standing entry");
     assert_eq!(voids_of(&sa, &aid)[0]["reason"], rusetect_server::live::WRITE_BACK_NOT_APPLIED);
+    let stored: Value = serde_json::from_str(&redis::cmd("HGET").arg("ir:live:alerts").arg(&aid).query::<String>(&mut con).unwrap()).unwrap();
+    assert!(stored["actions"][v]["id"].is_string() && body["actions"][v]["id"] == stored["actions"][v]["id"], "the 200 body is the alert as stored, action id included");
 }
 
 /// The write-back lands but its reply is lost; the pool reconnects and sends the same compare-and-set again. That
