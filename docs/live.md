@@ -217,7 +217,12 @@ full page, the API rebuilds the response from one authoritative snapshot.
 - Review actions on one live alert are compare-and-set (P-02): the alert is written back to `live:alerts` only if it
   is still what the action was decided on, else `409 stale_alert_version`; the action's desk-chain entries stay and an `alert_action_void` entry names them
   (the audit log is never truncated here), and a block publishes to the consortium only after the write-back lands; a client that sends `expected_version` (`docs/API.md`) is refused when it decided on an older version. A client
-  that omits it is still last decision wins. Triage and case work take no version yet. If any error stops a published block's `published` record from being saved, the review answers `200` with `warning: "published_record_not_saved"`, not `409`. Open: a crash between the publish and that write-back leaves a published block whose alert has no `published` record, and publishing is not idempotent (a retry of the record could publish twice). The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
+  that omits it is still last decision wins. When the write-back fails with a store error (Redis unreachable, or its
+  reply lost) the review answers `503` and the instance drops its copy of the alert; the next time that instance reads
+  the stored alert, the action's entries stand if the stored alert holds the action, else an `alert_action_void` entry
+  with reason `write_back_not_applied` names them. A write whose reply was lost has landed although the client saw a
+  `503`; its retry at the old `expected_version` gets `409 stale_alert_version`. Until that next read, the instance's
+  `GET /api/v2/audit` lists the action as standing. Triage and case work take no version yet. If any error stops a published block's `published` record from being saved, the review answers `200` with `warning: "published_record_not_saved"`, not `409`. Open: a crash between the publish and that write-back leaves a published block whose alert has no `published` record, and publishing is not idempotent (a retry of the record could publish twice). The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
 - With Redis, scoring and Redis calls run outside the server's state lock on a small connection pool
   (`RUSETECT_LIVE_POOL`, default 2 x logical CPUs); payments that share a payer or a payee are scored one at a time
   (both accounts' stripes), and the state lock is held only for PRAMAAN, the alert and the desk chain
@@ -229,5 +234,13 @@ full page, the API rebuilds the response from one authoritative snapshot.
   history and the drift monitor see each scored attempt (demo replay has a drift window of its own and never enters the
   live one, `docs/DRIFT.md`); with Redis an instance holds two engines in memory (the desk's and the stateless one
   the Redis path scores with).
+- Failure test (P-02): `a_partitioned_instance_loses_and_duplicates_no_decision` (`tests/live.rs`) partitions one of
+  two instances from a shared Redis with an in-test TCP relay (Redis itself stays up; `redis_outage_fails_closed_and_recovers`
+  and `concurrent_outage_fails_closed` cover Redis down for every instance). It checks one stored decision per event,
+  every `2xx` stored as answered, every `503` absent until retried, stored analyst actions equal to the ledger entries
+  that stand across both instances, both chains valid with voided entries kept, and evidence pack signatures valid.
+  Not covered: Redis replica or Sentinel failover (production Redis is provisioned by its owner), a partition while an
+  ingest holds its claim (covered by the claim expiry above), and audit continuity across a restore (P-04: the audit
+  log is per process).
 - The per-client rate limit (`RUSETECT_RATE_LIMIT`, requests per 10 s) applies to the webhook too and the webhook is not
   exempt; a high-volume sender needs it raised (`docs/RUNBOOK.md` section 8).
