@@ -67,6 +67,8 @@ Values are never recorded here. Read sites are in `crates/rusetect-server/src` u
 | `RUSETECT_ANALYST_KEYS` | Secret | `crates/rusetect/src/security.rs:63`; checked by `check_config` (`lib.rs:577`) | Keys and roles. Missing: refuses to start unless `RUSETECT_DEMO=1` |
 | `RUSETECT_DEMO` | Flag | `lib.rs:530` (via `missing_production_secrets`) | Only the exact value `1` opens demo mode, and only without analyst keys. PR #56: `deploy/docker-compose.yml` takes it from the shell (`compose_api_does_not_pin_demo_mode`, `tests/api.rs`); `run_local.ps1` sets it only when neither it nor `RUSETECT_ANALYST_KEYS` is set |
 | `RUSETECT_SIGNING_KEY` | Secret | `crates/rusetect/src/security.rs:237` | Ed25519 seed. Required with analyst keys; demo: ephemeral key per process. A malformed value panics at start-up |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `RUSETECT_AI_SELFHOSTED_KEY` | Secret | `crates/rusetect-ai/src/config.rs` (`Gateway::from_env`) | AI provider keys (docs/AI.md). Never shown: `Debug` and `/api/v2/ai/status` list provider names only. Missing: the AI gateway is off and `/api/v2/ai/*` answers `503` |
+| `RUSETECT_AI_SELFHOSTED_URL`, `RUSETECT_AI_ROUTES` | Config | same | Self-hosted model URL; routes per task profile. A route the registry or the keys cannot serve refuses start-up (`check_config`) |
 | `RUSETECT_CONSORTIUM_SECRET` | Secret | `crates/rusetect/src/consortium.rs:44` | HMAC for identifiers. Required with analyst keys; demo: built-in demo secret |
 | `RUSETECT_HASH_SALT` | Secret | `crates/rusetect/src/context_rules.rs:37` | Salt for hashed identifiers. Required with analyst keys; demo: published demo salt |
 | `RUSETECT_WEBHOOK_SECRET` | Secret | `live.rs:1060` | Webhook HMAC key, 16+ characters. Missing or short: webhook answers `503` |
@@ -103,8 +105,8 @@ Test-only and benchmark-only names (`UPDATE_ROUTE_TABLE`, `RUSETECT_BENCH_*`) ar
 
 ## 5. HTTP routes
 
-Every route of `build_app` (`crates/rusetect-server/src/lib.rs:411-491`): 52 under `/api` (one of them, `/api/v2/investigations`,
-has GET and POST) and 9 pages or files. Common to every `/api` route: the body is capped at 2 MiB (`MAX_BODY_BYTES`,
+Every route of `build_app` (`crates/rusetect-server/src/lib.rs:411-491`): 54 under `/api` (two of them, `/api/v2/investigations`
+and `/api/v2/ai/{*rest}`, have GET and POST) and 9 pages or files. Common to every `/api` route: the body is capped at 2 MiB (`MAX_BODY_BYTES`,
 `lib.rs:623`, `413` before the handler), each string field at 5,000 characters (`validate.rs:186`), each error body at
 16 KiB (`lib.rs:249`), and requests at `RUSETECT_RATE_LIMIT` per 10 s per client (`lib.rs:669`). Security headers
 apply to every response (`lib.rs:648`).
@@ -170,6 +172,8 @@ whole run (`with_state`); "heavy" means it runs under the `HEAVY_READS` concurre
 | GET | `/api/v2/stats` | any | open | none | reads engine (lock) | `oversized_strings_are_refused_before_they_reach_state` |
 | POST | `/api/v2/demo/reset` | supervisor, demo mode only; `403` `demo_route_refused` to every role outside it | open; refused `409` once a live decision exists | `warm` boolean | wipes demo state (lock) | `demo_replay`, `demo_reset_is_refused_once_live_events_exist`; refused outside demo mode: `configured_keys_gate_reads_and_case_work_by_role` (`tests/intel_auth.rs`) |
 | POST | `/api/v2/demo/next` | supervisor, demo mode only; `403` `demo_route_refused` to every role outside it | open | `n` 1 to 20,000; **holds the lock** (F9) | engine, desk, drift (lock) | `demo_replay`, `demo_stream_rows_are_labelled_demonstration_data`; refused outside demo mode: `configured_keys_gate_reads_and_case_work_by_role` (`tests/intel_auth.rs`) |
+| GET | `/api/v2/ai/status` | any | open | none | reads the AI gateway config (lock); provider names only, never keys | `ai_routes_say_not_configured_until_a_key_is_set_and_never_show_it` (`tests/ai.rs`), `status_never_contains_a_key` (`ai.rs`) |
+| GET, POST | `/api/v2/ai/{*rest}` | any (GET), channel+ (POST) | open | none | none: `503` `{"ai":"not_configured"}` without a provider key, else `404` (no AI endpoint yet) | `ai_routes_say_not_configured_until_a_key_is_set_and_never_show_it` (`tests/ai.rs`) |
 | GET | `/`, `/console`, `/investigate`, `/report` | open | open | none | reads page file | `app_shell_and_assets` (`tests/assets.rs`), `health_and_pages`, smoke "legacy pages: CSP set, ..." |
 | GET | `/app` | open | open | none | reads page file | `app_shell_and_assets` |
 | GET | `/assets/{*path}` | open | open | embedded names only; `..` and encoded `..` are `404` | reads embedded file | `app_shell_and_assets` |

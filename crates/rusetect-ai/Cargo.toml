@@ -1,0 +1,16 @@
+[package]
+name = "rusetect-ai"
+description = "RuseTect AI gateway: provider-neutral chat types, model capability registry and env configuration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
