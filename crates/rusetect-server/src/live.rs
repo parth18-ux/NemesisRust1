@@ -892,6 +892,12 @@ fn check_version(s: &AppState, id: &str, expected: Option<usize>) -> Result<(), 
 /// later one is refused (409) and its ledger entries stay, named by an `alert_action_void` entry.
 pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
                        act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<T, ApiError> {
+    act_on_alert_stored(app, id, expected, pre, act).map(|(out, _)| out)
+}
+
+/// `act_on_alert`, also returning the acted alert as stored (in Redis mode with its actions' ids) for a response body.
+pub fn act_on_alert_stored<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
+                              act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<(T, Option<Value>), ApiError> {
     let d = {
         let mut s = lock(&app.state);
         pre(&mut s)?;
@@ -899,13 +905,14 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
             Some(d) => d,
             None => {
                 check_version(&s, id, expected)?;
-                return act(&mut s);
+                let out = act(&mut s)?;
+                return Ok((out, s.desk.alerts.get(id).cloned()));
             }
         }
     };
     let _io = d.alert_io.write().unwrap_or_else(|p| p.into_inner());
     let prev = d.get_alert_raw(id)?;
-    let (out, save, pending, hook) = {
+    let (out, stored_out, save, pending, hook) = {
         let mut s = lock(&app.state);
         let stored: Option<Value> = prev.as_deref().and_then(|v| serde_json::from_str(v).ok());
         settle_action(&mut s, id, stored.as_ref());
@@ -929,7 +936,9 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
         }
         // the desk-chain entries this action added, by seq and hash: they are voided by name if the write-back loses
         let added = chain_ids(&s.desk.log, mark);
-        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()), (ids, added), s.live.before_cas.take())
+        let acted = s.desk.alerts.get(id).cloned();
+        let save = acted.as_ref().filter(|a| a.get("event_id").is_some()).map(|a| a.to_string());
+        (out, acted, save, (ids, added), s.live.before_cas.take())
     };
     if let Some(h) = hook {
         h();
@@ -957,7 +966,7 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
             return Err(stale(None));
         }
     }
-    Ok(out)
+    Ok((out, stored_out))
 }
 
 /// The desk's alerts newest first, then (Redis mode) live alerts only in `live:alerts`, newest id first. A live alert
