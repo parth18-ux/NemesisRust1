@@ -36,6 +36,8 @@ pub enum ConfigError {
     BadTimeout(&'static str),
     #[error("AI HTTP client: {0}")]
     Http(String),
+    #[error("RUSETECT_AI_SELFHOSTED_URL must be an https URL (http only for localhost, 127.0.0.0/8 or ::1); selfhosted is off")]
+    SelfhostedUrl,
 }
 
 /// One step of a route's fallback chain.
@@ -80,13 +82,17 @@ impl Gateway {
         let env = |k: &str| env(k).filter(|v| !v.trim().is_empty());
         let mut providers: BTreeMap<&'static str, Creds> =
             KEY_VARS.iter().filter_map(|(p, var)| Some((*p, Creds { key: env(var)?, url: None }))).collect();
-        if let Some(url) = env(SELFHOSTED_URL) {
-            providers.insert(SELFHOSTED, Creds { key: env(SELFHOSTED_KEY).unwrap_or_default(), url: Some(url) });
+        let (mut routes, mut errors) = (BTreeMap::new(), vec![]);
+        match env(SELFHOSTED_URL) {
+            Some(url) if selfhosted_url_ok(&url) => {
+                providers.insert(SELFHOSTED, Creds { key: env(SELFHOSTED_KEY).unwrap_or_default(), url: Some(url) });
+            }
+            Some(_) => errors.push(ConfigError::SelfhostedUrl),
+            None => {}
         }
-        if providers.is_empty() {
+        if providers.is_empty() && errors.is_empty() {
             return None;
         }
-        let (mut routes, mut errors) = (BTreeMap::new(), vec![]);
         let parsed: BTreeMap<String, Vec<String>> = match env(ROUTES).map(|raw| serde_json::from_str(&raw)) {
             None => BTreeMap::new(),
             Some(Ok(parsed)) => parsed,
@@ -122,7 +128,7 @@ impl Gateway {
     }
 
     /// One adapter per provider with a key (self-hosted: a URL), sharing one HTTP client.
-    fn adapters(providers: &BTreeMap<&'static str, Creds>, c: reqwest::Client) -> BTreeMap<&'static str, Arc<dyn Provider>> {
+    fn adapters(providers: &BTreeMap<&'static str, Creds>, c: http::Clients) -> BTreeMap<&'static str, Arc<dyn Provider>> {
         providers.iter().map(|(name, cr)| {
             let a: Arc<dyn Provider> = match *name {
                 "anthropic" => Arc::new(anthropic::Anthropic::new(c.clone(), anthropic::BASE_URL, &cr.key)),
@@ -172,6 +178,17 @@ impl Gateway {
     }
 }
 
+/// https, or plain http to this machine only: a self-hosted key (and the prompts) must not cross a network in clear.
+fn selfhosted_url_ok(raw: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(raw.trim()) else { return false };
+    let host = u.host_str().unwrap_or_default();
+    match u.scheme() {
+        "https" => !host.is_empty(),
+        "http" => host == "localhost" || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,18 +207,33 @@ mod tests {
 
     #[test]
     fn keys_and_routes_load_in_fallback_order() {
-        let g = load(&[("ANTHROPIC_API_KEY", "sk-test-1"), ("RUSETECT_AI_SELFHOSTED_URL", "http://llm.local"),
+        let g = load(&[("ANTHROPIC_API_KEY", "sk-test-1"), ("RUSETECT_AI_SELFHOSTED_URL", "https://llm.local"),
                        ("RUSETECT_AI_ROUTES", r#"{"reasoning":["anthropic:claude-opus-5-5","anthropic:claude-sonnet-5-5"],"fast":["anthropic:claude-haiku-5-5"]}"#)])
             .unwrap();
         assert_eq!(g.providers(), ["anthropic", "selfhosted"]);
         assert!(g.errors.is_empty());
-        assert_eq!((g.key("anthropic"), g.key("selfhosted"), g.base_url("selfhosted")), (Some("sk-test-1"), Some(""), Some("http://llm.local")));
+        assert_eq!((g.key("anthropic"), g.key("selfhosted"), g.base_url("selfhosted")), (Some("sk-test-1"), Some(""), Some("https://llm.local")));
         let chain: Vec<String> = g.routes[&Profile::Reasoning].iter().map(|t| t.to_string()).collect();
         assert_eq!(chain, ["anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5"]);
         assert!(!format!("{g:?}").contains("sk-test-1"), "Debug must not show keys");
         assert_eq!((g.provider("anthropic").unwrap().id(), g.provider("selfhosted").unwrap().id()), ("anthropic", "selfhosted"));
         assert!(g.provider("openai").is_none(), "no key, no adapter");
         assert_eq!(g.timeouts, Timeouts::default());
+    }
+
+    #[test]
+    fn selfhosted_url_must_be_https_unless_local() {
+        for ok in ["https://llm.example.com/v1", "http://localhost:8080/v1", "http://127.0.0.1:8000/v1", "http://127.9.9.9/v1", "http://[::1]:8000/v1"] {
+            let g = load(&[("RUSETECT_AI_SELFHOSTED_URL", ok)]).unwrap();
+            assert!(g.errors.is_empty() && g.provider("selfhosted").is_some(), "{ok}");
+        }
+        for bad in ["http://llm.local/v1", "http://10.0.0.5/v1", "http://localhost.example.com/v1", "ftp://127.0.0.1", "not a url"] {
+            let g = load(&[("ANTHROPIC_API_KEY", "sk-test-1"), ("RUSETECT_AI_SELFHOSTED_URL", bad)]).unwrap();
+            assert_eq!((g.providers(), &g.errors[..]), (vec!["anthropic"], &[ConfigError::SelfhostedUrl][..]), "{bad}");
+        }
+        // the only provider refused: the gateway stays on to report why, with no provider
+        let g = load(&[("RUSETECT_AI_SELFHOSTED_URL", "http://llm.local/v1")]).unwrap();
+        assert!(g.providers().is_empty() && g.errors == [ConfigError::SelfhostedUrl]);
     }
 
     #[test]

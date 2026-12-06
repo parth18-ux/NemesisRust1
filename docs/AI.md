@@ -22,7 +22,7 @@ provider. The adapters arrived in AI-02 (section 2); the router and task endpoin
 | Variable | Meaning |
 |---|---|
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | Provider keys. Read only from the environment, never from a file or request |
-| `RUSETECT_AI_SELFHOSTED_URL`, `RUSETECT_AI_SELFHOSTED_KEY` | A self-hosted model server; the URL turns the `selfhosted` provider on, the key is optional |
+| `RUSETECT_AI_SELFHOSTED_URL`, `RUSETECT_AI_SELFHOSTED_KEY` | A self-hosted model server; the URL turns the `selfhosted` provider on, the key is optional. The URL must be `https`; plain `http` is accepted only for `localhost`, `127.0.0.0/8` or `::1`. Any other URL leaves `selfhosted` off and is listed under `errors` (the URL itself is never shown) |
 | `RUSETECT_AI_ROUTES` | JSON object, task profile to a list of `provider:model`, e.g. `{"reasoning": ["anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5"], "fast": ["anthropic:claude-haiku-5-5"]}`. List order is the fallback chain |
 
 Blank values count as unset. A bad AI route never stops the server, because that would also stop fraud scoring.
@@ -31,7 +31,7 @@ model is missing from the registry or lacks a capability its profile needs, or a
 drops the whole chain). If `RUSETECT_AI_ROUTES` is not a JSON object, every route is dropped. Each dropped route
 prints one stderr line and is listed under `errors` in `/api/v2/ai/status` (profile and target names only, never a
 key); its task then answers `503 {"ai":"not_configured"}`. With no provider key at all the gateway is off and routes
-are not checked.
+are not checked; a refused self-hosted URL alone keeps it on, with no provider, so that its error is listed.
 
 ### Not configured is the default
 
@@ -84,7 +84,7 @@ A self-hosted entry, for example (state only what the server really supports):
 ## 2. Provider adapters (AI-02)
 
 Three adapters implement `Provider` over raw HTTP (`reqwest` with rustls, no provider SDK). `Gateway` builds one for
-each provider whose key is set (self-hosted: whose URL is set), sharing one HTTP client; `Gateway::provider(name)`
+each provider whose key is set (self-hosted: whose URL is set), sharing the HTTP clients; `Gateway::provider(name)`
 returns it. Nothing routes requests to them yet: the router and fallback chain are AI-03, so no request leaves the
 server in this change.
 
@@ -105,15 +105,29 @@ included) is `Unavailable`, both with the `retry-after` delay when the provider 
 | Feature | Anthropic | OpenAI-compatible | Gemini |
 |---|---|---|---|
 | System text | `system` blocks | `system` message | `systemInstruction` |
-| Tools | `tools` with `strict: true` | `tools` of type `function`, `strict: true` | `functionDeclarations` with `parametersJsonSchema` |
-| Structured output (`schema`) | `output_config.format` `json_schema` | `response_format` `json_schema`, `strict: true` | `responseMimeType: application/json` + `responseJsonSchema` |
+| Tools | `tools`, `strict` for a closed schema | `tools` of type `function`, `strict` for a closed schema | `functionDeclarations` with `parametersJsonSchema` |
+| Structured output (`schema`) | `output_config.format` `json_schema` | `response_format` `json_schema`, `strict` for a closed schema | `responseMimeType: application/json` + `responseJsonSchema` |
 | Images and PDF (`Part::Inline`) | `image` / `document` blocks, base64 | `image_url` data URL / `file` with `file_data` | `inline_data` |
 | Streamed tool input | `input_json_delta` as `Delta::ToolInput` | `tool_calls[].function.arguments` deltas | none: calls arrive whole |
 | Replayed blocks (`Part::Opaque`) | thinking and redacted thinking blocks, unchanged | none | `thoughtSignature`, reattached to the next part; thought parts |
 
 Timeouts: `RUSETECT_AI_CONNECT_TIMEOUT_SECS` (default 10) and `RUSETECT_AI_TIMEOUT_SECS` (default 600), whole seconds
-above 0; the total covers a whole response, a stream's body included. A bad value keeps the default and is listed
-under `errors`.
+above 0. `RUSETECT_AI_TIMEOUT_SECS` bounds a whole non-streamed answer; for a stream it is the longest silence allowed
+(an idle timeout, reqwest's `read_timeout`), so a long stream that keeps sending is never cut off. A bad value keeps
+the default and is listed under `errors`.
+
+HTTP safety (`src/http.rs`):
+
+- **No redirects** are followed (`redirect::Policy::none()`): `x-api-key` and `x-goog-api-key` would otherwise go to
+  whatever host a redirect names. A `3xx` answer is `BadRequest`.
+- **Size caps**: a non-streamed answer (or error body) over 8 MB, and an SSE line or one event's data over 1 MB, end
+  the call with `Unavailable`.
+- **Root certificates**: TLS trusts the system root store only (`rustls-tls-native-roots`). The Docker runtime image
+  installs `ca-certificates`; Vercel's runtime already provides system roots. If the store is empty, the server prints
+  one stderr line at start-up, since every HTTPS call to a provider would fail.
+
+`tests/fake_server.rs` covers these: a redirect whose target must never see a key, an oversized answer and stream
+event, and a stream that outlasts the total timeout while it keeps sending.
 
 ### Capability caveats
 
@@ -124,14 +138,25 @@ under `errors`.
 - **No sampling parameters or thinking settings** are sent to Anthropic: API version `2026-10-21` rejects
   `temperature`, `top_p` and `top_k`, and current Claude models think adaptively without a `thinking` field.
   `max_tokens` defaults to 16000 for a completion and 64000 for a stream when the request leaves it unset.
-- **Strict schemas**: tools are sent with `strict: true` to Anthropic and OpenAI, so their `input_schema` needs
-  `additionalProperties: false` and every property in `required`.
+- **Strict schemas**: strict mode accepts only a closed schema (every object has `additionalProperties: false` and
+  all its properties in `required`). Anthropic and OpenAI tools, and OpenAI's `response_format`, get `strict: true`
+  only when the schema is closed (`http::strict_ok`), and `strict: false` otherwise, which those APIs accept.
 - **Attachments** must be resolved from `Part::AttachmentRef` to `Part::Inline` (base64) before a request; an
   unresolved reference is `BadRequest`. Only `image/*` and `application/pdf` are accepted by Anthropic and
   OpenAI-compatible servers; whether a self-hosted server takes images or PDFs depends on that server.
 - **Gemini tool calls** without an `id` get one made up here (`gemini-call-N`); it is never sent back, and a tool
   result is matched to its call's name through the earlier `Part::ToolCall`.
 - **No model ids** for OpenAI or Gemini are in the registry; add them as in "Adding a model" above.
+
+### Unverified against provider docs
+
+These fields follow the providers' documented formats as best known when AI-02 was written, but were not checked
+against current documentation or a live call (no keys or docs access then). Check each when both exist:
+
+- OpenAI: `max_completion_tokens` versus `max_tokens` for self-hosted servers (many compatible servers only read
+  `max_tokens`); the PDF part `{"type": "file", "file": {"file_data": ...}}`; `stream_options.include_usage`.
+- Gemini: `parametersJsonSchema`; `responseJsonSchema`; replaying parts with `thought: true`; `functionCall.id`;
+  `alt=sse` streams having no end event (the stream ends when the body closes); the mapping of in-stream errors.
 
 ### Tests
 
