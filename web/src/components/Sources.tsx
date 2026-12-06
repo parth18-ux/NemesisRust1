@@ -1,12 +1,7 @@
 // Right pane: the numbered sources every figure on the page cites, with the keys read from each file.
 import * as landing from "../lib/facts";
-import type {Fact} from "../lib/facts";
+import {walk} from "../lib/facts";
 
-function* walk(x: unknown): Generator<Fact<unknown>> {
-  if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) yield x as Fact<unknown>;
-  else if (Array.isArray(x)) for (const y of x) yield* walk(y);
-  else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
-}
 const keysOf = (mod: object) => {
   const keys = new Map<string, Set<string>>();
   for (const f of walk(Object.values(mod).filter((v) => typeof v !== "function"))) {

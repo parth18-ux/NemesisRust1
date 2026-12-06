@@ -4,7 +4,7 @@ import {describe, it, expect} from "vitest";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import * as report from "../src/lib/reportFacts";
-import {citeNo} from "../src/lib/facts";
+import {citeNo, collect} from "../src/lib/facts";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const read = (src: string) => JSON.parse(readFileSync(ROOT + src, "utf8"));
@@ -19,7 +19,7 @@ const at = (json: any, key: string) => {
   }
   return o;
 };
-const list = report.collect(Object.values(report).filter((v) => typeof v !== "function"));
+const list = collect(Object.values(report).filter((v) => typeof v !== "function"));
 
 describe("report facts", () => {
   it("there are many, each from results/ and cited in the report's own source list", () => {
@@ -70,5 +70,16 @@ describe("report tables hold what the files hold", () => {
   it("the figures old report.html typed by hand now come from files", () => {
     const so = read("results/scale_out_bench.json");
     expect([report.scale.workers[0].pps.v, report.scale.workers[1].pps.v, report.scale.p50.v]).toEqual([so.throughput[0].payments_per_second, so.throughput[1].payments_per_second, so.latency.p50_ms]);
+  });
+  it("the figures old report.html also carried map to their files and keys", () => {
+    const b = read("results/balabit_eval.json").summary, f = read("results/baf_variant_eval.json"), sc = read("results/scale_bench.json"), rt = read("results/retrain_extended.json");
+    expect([report.mouse.at10.v, report.mouse.at50.v]).toEqual([b.first_10_actions.median_user_auc, b.first_50_actions.median_user_auc]);
+    expect(report.bafRows.map((x) => x.roc.v)).toEqual([f.base_test_months_6_7.roc_auc, ...Object.values<any>(f.variants).map((v) => v.months_6_7.roc_auc)]);
+    expect(report.bafRows.map((x) => x.parity.v)).toEqual([f.base_test_months_6_7, ...Object.values<any>(f.variants).map((v) => v.months_6_7)].map((v) => v.with_age_thresholds.fpr_parity_ratio));
+    expect(report.engine.layouts.map((l) => [l.pps.v, l.stateMb.v])).toEqual(["engine", "exact", "bloom"].map((k) => [sc[k].payments_per_second, sc[k].state_mb]));
+    expect(report.retrained.rows.length).toBe(6);
+    expect(report.retrained.rows[0].ap.v).toBe(rt.candidates.current.HI.test.pr_auc);
+    expect(report.retrained.rows[5].verify.v).toBe(rt.candidates.retrain_HI_LI.LI.test.caught_at_verify_volume.caught);
+    expect(report.retrained.adopt.v).toBe(rt.adopt);
   });
 });

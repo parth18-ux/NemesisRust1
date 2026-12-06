@@ -231,7 +231,7 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 
 ### 2.10 Reporting
 
-- **Source**: `R/str_report.rs` (template, "not a language model"), `service/static/report.html` (static benchmark
+- **Source**: `R/str_report.rs` (template, "not a language model"), the React `/report` page (`web/src/routes/Report.tsx`; replaced the static `report.html`, benchmark
   report), `S/lib.rs::v2_model_card` (reads `service/models/benchmark_results.json`).
 - **Endpoints**: `GET /v2/alerts/{id}/str` (reader) -> `status` ("DRAFT ..."), `summary`, `sections`
   (`A_reporting_entity`, `B_transactions`, `C_linked_accounts_and_alerts`, `D_grounds_of_suspicion`,
@@ -256,7 +256,7 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 
 ## 4. Frontend as it is
 
-> Historical: this section describes the frontend before UI-1; the old `index.html` is superseded by the React landing page in `web/`.
+> Historical: this section describes the frontend before UI-1; the old `index.html` is superseded by the React landing page in `web/`, and `report.html` was replaced by the React `/report` page (`web/src/routes/Report.tsx`), whose figures are read from `results/` at build time.
 
 - **Architecture**: four self-contained static HTML pages in `service/static/` (`index.html` 565 lines,
   `console.html` 480, `investigate.html` 498, `report.html` 440), each with its own inline `<style>` and inline

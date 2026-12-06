@@ -89,6 +89,13 @@ export const takeover = {
   rule: fact(P, pramaan, ["without_behaviour", "rusetect", "attack_requests_stopped"]),
 };
 
+/** Every fact inside any nested value (objects, arrays), in order. */
+export function* walk(x: unknown): Generator<Fact<unknown>> {
+  if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) yield x as Fact<unknown>;
+  else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
+}
+export const collect = (x: unknown) => [...walk(x)];
+
 /** Formatting: numbers as the files hold them, shown in a fixed style. */
 export const fmt = {
   int: (n: number) => n.toLocaleString("en-US"),

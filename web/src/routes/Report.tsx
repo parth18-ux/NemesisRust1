@@ -2,7 +2,7 @@
 // each section ends with the files it came from.
 import type {ReactNode} from "react";
 import * as r from "../lib/reportFacts";
-import {fmt, type Fact} from "../lib/facts";
+import {collect, fmt, type Fact} from "../lib/facts";
 import {Src} from "../components/Src";
 
 type Kind = "int" | "pct" | "pct2" | "d1" | "d2" | "d3" | "str";
@@ -16,7 +16,7 @@ const Section = ({id, eyebrow, title, facts, children}: {id: string; eyebrow: st
   <section id={id}>
     <div className="head"><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div>
     {children}
-    <p className="note"><Src facts={r.collect(facts)} list={r.SOURCES} /></p>
+    <p className="note"><Src facts={collect(facts)} list={r.SOURCES} /></p>
   </section>
 );
 /** A label and its value, one row of a card. */
@@ -46,7 +46,7 @@ function Evaluation({e, id}: {e: typeof r.evalHI; id: string}) {
         <KV k="Mule signature flagged" f={e.muleFlagged} /><KV k="Mule signature precision" f={e.mulePrecision} kind="d3" />
       </ul>
       <p className="note">{e.protocol.v}</p>
-      <Src facts={r.collect(e)} list={r.SOURCES} />
+      <Src facts={collect(e)} list={r.SOURCES} />
     </div>
   );
 }
@@ -61,7 +61,7 @@ export default function Report() {
         <h1>The benchmark, from the result files.</h1>
         <p className="sub">Committed results of this repository's benchmark and rehearsal scripts. Nothing on this page is typed by hand: each table names the file and key it reads. The data are synthetic ({d.name.v}); none of this shows performance on real banking traffic.</p>
         <nav className="ctas" aria-label="Sections">
-          {[["models", "Models"], ["evaluations", "Full evaluations"], ["holdout", "Holdout"], ["drift", "Drift"], ["load", "Load test"], ["bench", "End-to-end bench"], ["audit", "Live-path audit"], ["rehearsals", "Rehearsals"]]
+          {[["models", "Models"], ["evaluations", "Full evaluations"], ["holdout", "Holdout"], ["drift", "Drift"], ["load", "Load test"], ["bench", "End-to-end bench"], ["audit", "Live-path audit"], ["rehearsals", "Rehearsals"], ["more", "Other results"]]
             .map(([id, label]) => <a key={id} className="btn" href={`#${id}`}>{label}</a>)}
         </nav>
       </div>
@@ -141,6 +141,22 @@ export default function Report() {
         <p className="note">Block band re-fitted on validation, tested: precision {show(a.retunedPrecision, "d3")}, recall {show(a.retunedRecall, "d3")}. {a.note.v}</p>
       </Section>
 
+      <Section id="more" eyebrow="Other results" title="Mouse dynamics, account opening, engine state and retraining" facts={[r.mouse, r.bafRows, r.bafNotes, r.engine, r.retrained]}>
+        <p className="lede">Median per-user ROC-AUC of the mouse model on {r.mouse.dataset.v}: {show(r.mouse.at10, "d3")} after 10 actions, {show(r.mouse.at50, "d3")} after 50.</p>
+        <Table label="Account opening gate on the BAF variants, months 6 to 7" head={["Population", "ROC-AUC", "Recall", "False alarms", "Parity, 50+ vs under 50"]}>
+          {r.bafRows.map((b) => <tr key={b.name}><td>{b.name}</td><N f={b.roc} k="d3" /><N f={b.recall} k="pct" /><N f={b.fpr} k="pct" /><N f={b.parity} k="d2" /></tr>)}
+        </Table>
+        {r.bafNotes.map((n) => <p className="note" key={n.v}>{n.v}</p>)}
+        <Table label="Account state of the streaming engine" head={["Layout", "Payments per second", "State (MB)", "Peak (MB)"]}>
+          {r.engine.layouts.map((l) => <tr key={l.name}><td>{l.name}</td><N f={l.pps} /><N f={l.stateMb} /><N f={l.peakMb} /></tr>)}
+        </Table>
+        <p className="note">{show(r.engine.payments)} payments streamed. Bloom and exact layouts agree on {fmt.pct(r.engine.agreement.v, 1)} of decisions. {r.engine.note.v}</p>
+        <Table label="Retraining with the unused data, test period" head={["Candidate", "Data", "PR-AUC", "Caught at verify volume", "Caught at hold volume"]}>
+          {r.retrained.rows.map((x) => <tr key={x.candidate + x.data}><td>{x.candidate}</td><td>{x.data}</td><N f={x.ap} k="d3" /><td className="n">{show(x.verify)} of {show(x.verifyAlerts)} alerts</td><td className="n">{show(x.hold)} of {show(x.holdAlerts)} alerts</td></tr>)}
+        </Table>
+        <p className="note">Adoption rule: {r.retrained.rule.v} Adopted: <Ok ok={r.retrained.adopt.v} />.</p>
+      </Section>
+
       <section id="rehearsals">
         <div className="head"><span className="eyebrow">Rehearsals</span><h2>Pilot, restore and rollback</h2>
           <p>Results of the shadow-pilot rehearsal, the restore drill and the model rollback rehearsal.</p></div>
@@ -157,7 +173,7 @@ export default function Report() {
             </ul>
             {p.driftReasons.map((x) => <p className="note" key={x.key}>{x.v}</p>)}
             <p className="note">{p.latencyNote.v}</p>
-            <Src facts={r.collect(p)} list={r.SOURCES} /></div>
+            <Src facts={collect(p)} list={r.SOURCES} /></div>
           <div className="card"><h3>Restore drill</h3>
             <ul className="kv rows">
               <KV k="Passed"><Ok ok={rd.pass.v} /></KV><KV k="Fixture payments" f={rd.fixture} /><KV k="Replayed" f={rd.replayed} /><KV k="Durable ledger" f={rd.ledger} /><KV k="Alerts" f={rd.alerts} />
@@ -165,13 +181,13 @@ export default function Report() {
               {rd.checks.map((c) => <KV key={c.label} k={c.label}><Ok ok={c.ok.v} /></KV>)}
               <KV k="App audit entries before" f={rd.auditBefore} /><KV k="after" f={rd.auditAfter} />
             </ul>
-            <Src facts={r.collect(rd)} list={r.SOURCES} /></div>
+            <Src facts={collect(rd)} list={r.SOURCES} /></div>
           <div className="card"><h3>Model rollback rehearsal</h3>
             <Table label="Model rollback steps" head={["Step", "Release", "Ready (s)", "Hash"]}>
               {rb.steps.map((s) => <tr key={s.step.v}><td>{s.step.v}</td><td>{s.release.v}</td><N f={s.ready} k="d2" /><td>{s.hash.v}</td></tr>)}
             </Table>
             <p className="note">Status {rb.status.v}. Promotion: {rb.promotion.v}.</p>
-            <Src facts={r.collect(rb)} list={r.SOURCES} /></div>
+            <Src facts={collect(rb)} list={r.SOURCES} /></div>
         </div>
       </section>
     </>
