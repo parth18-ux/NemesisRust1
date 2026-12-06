@@ -1,0 +1,50 @@
+/* RuseTect design tokens: the single source of colour, type and spacing for pages built from web/.
+   Ported unchanged from service/static/assets/tokens.css (the brand palette and fonts) and the token block of
+   service/static/assets/app.css (the app mapping, risk colours and the dark theme). Dark is the default theme
+   (src/lib/theme.ts sets data-theme); light is the original palette. The last block only names existing colours
+   for new uses (badges, agent-run states, charts) and adds no new colour. */
+:root{
+  --paper:#ffffff; --ink:#111111; --ink-2:#5f5f5c; --ink-3:#8d8d88; --rule:#e7e6e1; --wash:#f5f4ef;
+  --olive:#3c4a14; --olive-ink:#f3f5ea; --sage:#8e9b74; --sage-deep:#6f7c57; --alert:#b3261e;
+  --serif:"Instrument Serif","Iowan Old Style","Palatino Linotype",Georgia,serif;
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light;
+}
+:root{
+  --olive-hover:#2d380d;
+  --bg:var(--paper); --surface:var(--paper); --surface-2:var(--wash);
+  /* small grey text: the landing --ink-3 is for display sizes only, so the app uses a darker grey that passes AA */
+  --ink-3:#6b6b66;
+  --rule-2:#efeee9;
+  --accent:var(--olive); --accent-ink:var(--olive-ink); --accent-soft:#e8ecda; --link:var(--olive); --focus:var(--olive);
+  /* risk states only (red, amber, green) */
+  --ok:#2e7d32; --info:var(--sage-deep); --warn:#a86e00; --bad:var(--alert);
+  --ok-ink:#1f5f24; --info-ink:#4f5a3a; --warn-ink:#7a5000; --bad-ink:#9a2019;
+  --ok-soft:#e2efdf; --info-soft:#eceee4; --warn-soft:#f3e9d4; --bad-soft:#f6e1de; --mute-soft:#efeee9;
+  --shadow:none; --shadow-lg:0 12px 40px rgba(17,17,17,.18);
+  --radius:16px; --side-w:232px;
+}
+:root[data-theme="dark"]{
+  /* the same palette at night: warm charcoal, sage accent */
+  --paper:#151611; --wash:#1f2119; --ink:#ecebe4; --ink-2:#b9b8ae; --ink-3:#9c9b91; --rule:#33352b; --rule-2:#2a2c23;
+  --surface:#1c1d17; --olive-hover:#c9d6a3;
+  --accent:#b7c58f; --accent-ink:#151611; --accent-soft:#2c3320; --link:#c3d09b; --focus:#c3d09b;
+  --ok:#6fbf73; --info:#a3ad8a; --warn:#d49a2a; --bad:#e0645a;
+  --ok-ink:#a3d9a5; --info-ink:#c6ceb0; --warn-ink:#e8bf6a; --bad-ink:#f2a39b;
+  --ok-soft:#1d3320; --info-soft:#2a2d22; --warn-soft:#3a2e12; --bad-soft:#40201c; --mute-soft:#2a2c23;
+  --shadow-lg:0 12px 40px rgba(0,0,0,.6);
+  color-scheme:dark;
+}
+/* semantic names for the components to come, each an existing token (no new colours) */
+:root{
+  --radius-sm:10px; --top-h:56px; --sources-w:320px;
+  /* High / Medium / Low badges (risk or confidence) */
+  --badge-high:var(--bad-ink); --badge-high-bg:var(--bad-soft);
+  --badge-medium:var(--warn-ink); --badge-medium-bg:var(--warn-soft);
+  --badge-low:var(--ok-ink); --badge-low-bg:var(--ok-soft);
+  /* agent-run step states */
+  --step-done:var(--ok); --step-running:var(--warn); --step-pending:var(--ink-3); --step-await:var(--warn); --step-await-bg:var(--warn-soft);
+  /* charts */
+  --chart-1:var(--accent); --chart-2:var(--sage-deep); --chart-track:var(--rule-2);
+}
