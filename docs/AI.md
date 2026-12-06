@@ -4,7 +4,7 @@
 
 The AI gateway lets RuseTect call language models from more than one provider through one interface. AI-01 lays the
 foundation only: no provider adapter, router or streaming endpoint exists yet, and nothing sends a request to any
-provider. Those arrive in later changes (adapters in AI-02).
+provider. The adapters arrived in AI-02 (section 2); the router and task endpoints come later.
 
 ### Architecture
 
@@ -37,7 +37,7 @@ are not checked.
 
 With no provider key (and no self-hosted URL) the gateway is off: `AppState.ai` is `None`,
 `GET /api/v2/ai/status` reports `"configured": false`. No AI task endpoint exists yet, so every other
-`/api/v2/ai/*` path is `404`, configured or not. AI-02 adds the task endpoints; each takes its route through
+`/api/v2/ai/*` path is `404`, configured or not. A later change adds the task endpoints; each takes its route through
 `ai::route` and answers `503 {"ai":"not_configured"}` while the gateway is off or its profile has no working route
 (`a_dropped_route_is_listed_and_its_task_is_not_configured`).
 `/api/v2/ai/status` goes through the normal key gate (any role outside demo mode) and lists provider names, routes,
@@ -80,3 +80,63 @@ A self-hosted entry, for example (state only what the server really supports):
  "caps": {"stream": true, "structured": false, "tools": true, "forced_tool_choice": true, "image": false, "pdf": false, "citations": false},
  "context": 128000, "max_out": 8192}
 ```
+
+## 2. Provider adapters (AI-02)
+
+Three adapters implement `Provider` over raw HTTP (`reqwest` with rustls, no provider SDK). `Gateway` builds one for
+each provider whose key is set (self-hosted: whose URL is set), sharing one HTTP client; `Gateway::provider(name)`
+returns it. Nothing routes requests to them yet: the router and fallback chain are AI-03, so no request leaves the
+server in this change.
+
+| Adapter | File | Endpoint | Serves |
+|---|---|---|---|
+| Anthropic | `src/anthropic.rs` | `POST https://api.anthropic.com/v1/messages`, headers `x-api-key` and `anthropic-version: 2026-10-21` (pinned) | `anthropic` |
+| OpenAI-compatible | `src/openai_compat.rs` | `POST {base}/chat/completions`, `Authorization: Bearer` (left out when the key is empty) | `openai` (`https://api.openai.com/v1`) and `selfhosted` (`RUSETECT_AI_SELFHOSTED_URL`, which should end in `/v1`) |
+| Gemini | `src/gemini.rs` | `POST {base}/models/{model}:generateContent` and `:streamGenerateContent?alt=sse`, header `x-goog-api-key` | `gemini` (`https://generativelanguage.googleapis.com/v1beta`) |
+
+Each adapter maps the neutral `ChatReq` to the provider's JSON and back, completes or streams (SSE, parsed by the
+small parser in `src/http.rs`), and maps failures to `AiError`: `429` is `RateLimited`, `5xx` (Anthropic's `529`
+included) is `Unavailable`, both with the `retry-after` delay when the provider sends one in seconds; `401`/`403` is
+`Auth`; other `4xx` is `BadRequest`; a timeout is `Timeout`; a connection failure is `Unavailable`. A refusal is
+`AiError::Refused`: Anthropic's `stop_reason: "refusal"`, OpenAI's `refusal` text or `finish_reason:
+"content_filter"`, Gemini's `promptFeedback.blockReason` or a safety `finishReason`. A stream ends with exactly one
+`Delta::End` or one error; a body that closes early is `Unavailable`.
+
+| Feature | Anthropic | OpenAI-compatible | Gemini |
+|---|---|---|---|
+| System text | `system` blocks | `system` message | `systemInstruction` |
+| Tools | `tools` with `strict: true` | `tools` of type `function`, `strict: true` | `functionDeclarations` with `parametersJsonSchema` |
+| Structured output (`schema`) | `output_config.format` `json_schema` | `response_format` `json_schema`, `strict: true` | `responseMimeType: application/json` + `responseJsonSchema` |
+| Images and PDF (`Part::Inline`) | `image` / `document` blocks, base64 | `image_url` data URL / `file` with `file_data` | `inline_data` |
+| Streamed tool input | `input_json_delta` as `Delta::ToolInput` | `tool_calls[].function.arguments` deltas | none: calls arrive whole |
+| Replayed blocks (`Part::Opaque`) | thinking and redacted thinking blocks, unchanged | none | `thoughtSignature`, reattached to the next part; thought parts |
+
+Timeouts: `RUSETECT_AI_CONNECT_TIMEOUT_SECS` (default 10) and `RUSETECT_AI_TIMEOUT_SECS` (default 600), whole seconds
+above 0; the total covers a whole response, a stream's body included. A bad value keeps the default and is listed
+under `errors`.
+
+### Capability caveats
+
+- **Forced `tool_choice`** (`any`, or a named tool) is sent only when the registry entry for that model has
+  `forced_tool_choice`; otherwise the adapter answers `BadRequest` before any request. Claude Opus 5.5 and Sonnet 5.5
+  return `400` for it, Claude Haiku 5.5 accepts it. OpenAI and Gemini models have no registry entry yet, so a forced
+  choice to them is refused until one is added.
+- **No sampling parameters or thinking settings** are sent to Anthropic: API version `2026-10-21` rejects
+  `temperature`, `top_p` and `top_k`, and current Claude models think adaptively without a `thinking` field.
+  `max_tokens` defaults to 16000 for a completion and 64000 for a stream when the request leaves it unset.
+- **Strict schemas**: tools are sent with `strict: true` to Anthropic and OpenAI, so their `input_schema` needs
+  `additionalProperties: false` and every property in `required`.
+- **Attachments** must be resolved from `Part::AttachmentRef` to `Part::Inline` (base64) before a request; an
+  unresolved reference is `BadRequest`. Only `image/*` and `application/pdf` are accepted by Anthropic and
+  OpenAI-compatible servers; whether a self-hosted server takes images or PDFs depends on that server.
+- **Gemini tool calls** without an `id` get one made up here (`gemini-call-N`); it is never sent back, and a tool
+  result is matched to its call's name through the earlier `Part::ToolCall`.
+- **No model ids** for OpenAI or Gemini are in the registry; add them as in "Adding a model" above.
+
+### Tests
+
+Unit tests build request JSON and parse responses and streams from hand-made fixtures in
+`crates/rusetect-ai/tests/fixtures` (written to follow each provider's documented format; not recorded traffic).
+`tests/fake_server.rs` runs each adapter end to end against a local axum server on a random port: a completion, a
+stream and an error, plus wrong keys, a refused connection and a timeout. `tests/live.rs` calls the real providers;
+it is `#[ignore]`d and also needs `RUSETECT_AI_IT=1` and the provider's key (paid calls, never run in CI).
