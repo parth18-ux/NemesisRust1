@@ -194,7 +194,8 @@ Steps:
 
 Every environment variable the code reads, from
 `grep -rhoE '(var|var_os|option_env!|rev_of|env)\("[A-Z][A-Z0-9_]*"' --include=*.rs crates api | sort -u`.
-Rerun it after adding a variable. Defaults are named where the code sets them, not copied here. `check_config`
+Rerun it after adding a variable. It misses names read through a constant: `OPENAI_API_KEY`, `GEMINI_API_KEY` and
+`RUSETECT_AI_SELFHOSTED_*` (`KEY_VARS` and the constants in `crates/rusetect-ai/src/config.rs`), listed below. Defaults are named where the code sets them, not copied here. `check_config`
 (`crates/rusetect-server/src/lib.rs`) refuses to start on a missing production secret or an unusable Redis URL.
 
 | Variable | Default when unset | Purpose (where read) |
@@ -223,9 +224,9 @@ Rerun it after adding a variable. Defaults are named where the code sets them, n
 | `RUSETECT_TRUST_PROXY` | off (on under Vercel, `VERCEL`) | `1` trusts `X-Forwarded-For` for client identity (`TRUST_PROXY`, `lib.rs`) |
 | `RUSETECT_DRIFT_WINDOW` | `WINDOW`, clamped to `MIN_N`..`MAX_WINDOW` (`drift.rs`) | payments in the drift window (section 7) |
 | `RUSETECT_COORDINATION` | off | `1` turns on the local flagged-sender network rule; consortium flags stay on (`coordination.rs`) |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | none: AI gateway off, `/api/v2/ai/*` answers `503 {"ai":"not_configured"}` | AI provider keys; secrets, never shown by `/api/v2/ai/status` (`Gateway::from_env`, `crates/rusetect-ai/src/config.rs`; docs/AI.md) |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | none: AI gateway off, `/api/v2/ai/status` reports `"configured": false` | AI provider keys; secrets, never shown by `/api/v2/ai/status` (`Gateway::from_env`, `crates/rusetect-ai/src/config.rs`; docs/AI.md) |
 | `RUSETECT_AI_SELFHOSTED_URL`, `RUSETECT_AI_SELFHOSTED_KEY` | none: no self-hosted provider | base URL of a self-hosted model and its optional key (`Gateway::from_env`) |
-| `RUSETECT_AI_ROUTES` | no routes | JSON `{"profile": ["provider:model", ...]}`, list order is the fallback chain; a route the registry or the keys cannot serve refuses start-up (`check_config`; docs/AI.md) |
+| `RUSETECT_AI_ROUTES` | no routes | JSON `{"profile": ["provider:model", ...]}`, list order is the fallback chain; a route the registry or the keys cannot serve is dropped with one stderr line and listed under `errors` in `/api/v2/ai/status`, never stopping start-up (docs/AI.md) |
 | `RUSETECT_ROOT` | repository found from the working directory or binary, else the embedded copy (`ensure_root`) | folder with `service/models` and pages (`paths.rs`) |
 | `RUSETECT_HISTORY_GLOB` | none: no full account history | IBM HI-Small CSV files for full console history (`full_history_rows`, `lib.rs`) |
 | `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` | `unknown` | build commit reported as `commit` in `/api/health`; build-time value first, then run time (`build_commit`, `lib.rs`). On GitHub `pull_request` CI runs `GITHUB_SHA` is the merge commit, not the PR head |

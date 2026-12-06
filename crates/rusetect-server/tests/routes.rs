@@ -35,8 +35,8 @@ const HANDLER_CHECKS: [(&str, &str); 28] = [
     ("POST /api/v2/alerts/{alert_id}/customer", "the customer's answer; only while no analyst has acted on the alert"),
     ("GET /api/v2/demo/analysts", "returns `[]` outside demo mode"),
     ("POST /api/v2/demo/reset", "demo mode only (`403 demo_route_refused` with configured keys); refused (`409`) once a live decision is in the ledger"),
-    ("GET /api/v2/ai/{*rest}", "`503` `{\"ai\":\"not_configured\"}` until a provider key is set, then `404`"),
-    ("POST /api/v2/ai/{*rest}", "`503` `{\"ai\":\"not_configured\"}` until a provider key is set, then `404`"),
+    ("GET /api/v2/ai/{*rest}", "always `404`: no AI task endpoint until AI-02"),
+    ("POST /api/v2/ai/{*rest}", "always `404`: no AI task endpoint until AI-02"),
     ("POST /api/v2/demo/next", "demo mode only (`403 demo_route_refused` with configured keys)"),
 ];
 

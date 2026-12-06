@@ -8,5 +8,5 @@ pub mod provider;
 pub mod registry;
 
 pub use config::{ConfigError, Gateway, Target};
-pub use provider::{AiError, ChatReq, ChatResp, Delta, Message, Part, Provider, Role, Tool};
+pub use provider::{AiError, ChatReq, ChatResp, Delta, Message, Part, Provider, Role, StopReason, Tool, ToolChoice, Usage};
 pub use registry::{Cap, Caps, ModelEntry, Profile, Registry, RouteError};
