@@ -17,7 +17,19 @@ review desk already hold, and each response says where it came from.
 | `POST /api/v2/demo/reset`, `/demo/next` | open | refused to every role: `403` with `detail.code` `demo_route_refused` for a supervisor (the reset would clear the audit log), `403` for other roles, no key `401` |
 
 Writes also need a fresh `X-Nonce` (8 to 128 characters, not seen in the last 10 minutes; `409` otherwise), as a review
-does. Within the analyst roles: an analyst can assign work to themselves only, a supervisor to any analyst or
+does.
+
+**Review decisions and the alert version (P-02).** `POST /api/v2/alerts/{id}/review` takes an optional
+`expected_version`: the alert's version as you loaded it, which is the length of its `actions` list (every decision,
+triage change, comment and system event adds one; none is removed). When the alert has moved on, the answer is `409`
+with `{"detail": {"code": "stale_alert_version", "version": <current, or null when another instance won the race>,
+"message": ...}}` and nothing is recorded: no ledger entry, no alert change. Reload the alert and decide again. With
+Redis the write-back is a compare-and-set on the stored alert (one Lua script), so of two instances deciding the same
+alert at once one gets the `409`. The loser's ledger entries are never removed: an `alert_action_void` entry names
+them (`voided_seqs`, `voids` by hash, `reason` `stale_alert_version`), and the evidence pack lists them under
+`voided_seqs` (signed with the pack). A block publishes to the consortium only after its compare-and-set succeeds. If the block stands and was published but any error stops saving the published record on the alert, the answer is `200` with the alert, `published` and `warning: "published_record_not_saved"`: the block went through, do not decide again. Without `expected_version` the request is accepted as before, for existing clients;
+such a client still overwrites a decision it never saw (last decision wins). Requiring it is S-01 (`TODO(S-01)` in
+`lib.rs` `v2_review`). Triage, case tagging and the other routes do not take a version yet. Within the analyst roles: an analyst can assign work to themselves only, a supervisor to any analyst or
 supervisor (`403` / `400`); reopening a closed investigation needs a supervisor. All routes are rate limited like the
 rest of `/api`.
 
@@ -282,5 +294,6 @@ the tests (`ReviewDesk::verify_chain`). A bad `limit` or `before` is a `422`.
 | Ledger entries of triage and case work | this process | this instance (as analyst reviews are); `live:ledger` holds live decisions only |
 
 Known gaps: in Redis mode an approved live event older than the feed is not in search or the graph; two instances
-writing the same alert or investigation at the same moment keep the last write; memory mode loses everything on
+writing the same investigation, or triaging the same alert, at the same moment keep the last write (review decisions
+are compare-and-set, see above); memory mode loses everything on
 restart.

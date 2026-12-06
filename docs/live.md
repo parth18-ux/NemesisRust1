@@ -110,11 +110,13 @@ and the retry is scored again. The account write saves the original account feat
 totals (`seen:`). The first pair-window update saves the count and combined risk through the payment's own minute
 (`pair-score:`). Both records expire after 26 h. With these records present, the retry uses the same payment-cascade
 inputs even if another payment added to or pruned the pair window. With an expired or missing record, scoring uses
-the available history for that input. The alert and desk-chain entries an attempt opened are taken back out when its commit did not land, so the retry
-leaves one alert, one ledger entry and one decision, and the stored `ev:` record, the alert, its evidence pack and the
+the available history for that input. The alert an attempt opened is taken back out when its commit did not land, and
+its desk-chain entries stay, named (by seq and hash) by an `alert_action_void` entry with reason `ingest_not_committed`
+(the audit log is never truncated, so no seq is reused), so the retry leaves one alert, one ledger entry and one
+standing decision, and the stored `ev:` record, the alert, its evidence pack and the
 ledger agree. When the outcome of the commit is unknown, the claim expires after 60 s and the retry then gets either
 the stored result or a fresh scoring, never a second commit; on the instance that lost the outcome, the earlier
-attempt's desk-chain entries are then voided by a `live_decision_void` entry (the chain stays append-only and valid).
+attempt's desk-chain entries are then voided the same way (the chain stays append-only and valid).
 A success always means the decision and its feed, ledger and alert records are all written. The commit checks those
 keys first and writes nothing when one has the wrong type (a `503`, claim released, the retry is processed afresh).
 Otherwise it lists the records in `live:repair:{event_id}` before storing the decision; a record whose write still
@@ -212,8 +214,10 @@ full page, the API rebuilds the response from one authoritative snapshot.
   reasons and temporal-motif reasons are applied only in memory mode, and PRAMAAN's per-user history is kept per function instance.
 - The ledger is hash chained within one server instance; with Redis, entries from several instances are ordered by
   `event_seq`, not chained to each other, and `allow` entries are not chained at all.
-- Review actions on one live alert from two instances at the same moment are not locked: the last write wins. The
-  pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
+- Review actions on one live alert are compare-and-set (P-02): the alert is written back to `live:alerts` only if it
+  is still what the action was decided on, else `409 stale_alert_version`; the action's desk-chain entries stay and an `alert_action_void` entry names them
+  (the audit log is never truncated here), and a block publishes to the consortium only after the write-back lands; a client that sends `expected_version` (`docs/API.md`) is refused when it decided on an older version. A client
+  that omits it is still last decision wins. Triage and case work take no version yet. If any error stops a published block's `published` record from being saved, the review answers `200` with `warning: "published_record_not_saved"`, not `409`. Open: a crash between the publish and that write-back leaves a published block whose alert has no `published` record, and publishing is not idempotent (a retry of the record could publish twice). The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
 - With Redis, scoring and Redis calls run outside the server's state lock on a small connection pool
   (`RUSETECT_LIVE_POOL`, default 2 x logical CPUs); payments that share a payer or a payee are scored one at a time
   (both accounts' stripes), and the state lock is held only for PRAMAAN, the alert and the desk chain

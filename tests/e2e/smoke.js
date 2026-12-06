@@ -345,6 +345,17 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const r = await page.request.post(BASE + `/api/v2/alerts/${holdId}/review`, {headers: {"X-Analyst-Key": await page.inputValue("#who-key"), "X-Nonce": "smoke-fixed-nonce", "content-type": "application/json"}, data: {action: "approve_block"}});
     const r2 = await page.request.post(BASE + `/api/v2/alerts/${holdId}/review`, {headers: {"X-Analyst-Key": await page.inputValue("#who-key"), "X-Nonce": "smoke-fixed-nonce", "content-type": "application/json"}, data: {action: "approve_block"}});
     assert(r.status() === 200 && r2.status() === 409, `nonce replay: ${r.status()} ${r2.status()}`);
+    // P-02: the drawer still holds the version before that approval, so its decision is stale: 409, nothing recorded,
+    // and the drawer reloads the alert with a message
+    const holds = async () => (await (await page.request.get(BASE + "/api/v2/audit?limit=1000")).json()).entries.filter((e) => e.type === "analyst_action" && e.alert_id === holdId && e.action === "hold").length;
+    const before = await holds(), n0 = errors.length;
+    await page.click('[data-review="hold"]');
+    await page.waitForSelector("#al-rmsg >> text=Another analyst decided this alert", {timeout: 10000});
+    // the browser logs the expected 409 as a failed resource; drop that line only
+    assert(errors.slice(n0).every((e) => /409/.test(e)), errors.slice(n0).join(" | "));
+    errors.length = n0;
+    assert(/block pending second approval/.test(await page.textContent("#al-rmsg")), await page.textContent("#al-rmsg"));
+    assert(await holds() === before, "a stale decision left no ledger entry");
     await page.keyboard.press("Escape");
   });
 
@@ -634,6 +645,33 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   });
 
   const report = async () => { await page.goto(BASE + `/app?r=${Date.now()}#/reports/` + caseId); await page.waitForSelector("#rp-verify", {timeout: 20000}); };
+  await check("investigations and reports: an entry an alert_action_void names is labelled voided", async () => {
+    // a lost compare-and-set needs two Redis instances, so the void entry is added to the served ledger here
+    const ids = new Set((await (await page.request.get(BASE + "/api/v2/investigations/" + caseId)).json()).alerts.map((a) => a.alert_id));
+    let lost;
+    await page.route(/\/api\/v2\/audit$/, async (r) => {
+      const res = await r.fetch(), j = await res.json();
+      lost = j.entries.filter((e) => ids.has(e.alert_id)).at(-1);
+      j.entries.push({seq: Math.max(...j.entries.map((e) => e.seq)) + 1, type: "alert_action_void", alert_id: lost.alert_id, voided_seqs: [lost.seq], voids: [lost.hash], reason: "stale_alert_version", hash: "0".repeat(64)});
+      await r.fulfill({response: res, json: j});
+    });
+    // the case timeline reads the ledger entries each transaction detail returns
+    const txRe = /\/api\/v2\/transactions\/[^/?]+$/;
+    let tlVoided = 0;
+    await page.route(txRe, async (r) => {
+      const res = await r.fetch(), j = await res.json(), last = (j.timeline || []).at(-1);
+      if (last) { tlVoided++; j.timeline.push({seq: last.seq + 100000, at: last.at, type: "alert_action_void", alert_id: last.alert_id, voided_seqs: [last.seq], voids: [last.hash], reason: "stale_alert_version", hash: "0".repeat(64)}); }
+      await r.fulfill({response: res, json: j});
+    });
+    try {
+      await ws(caseId);
+      assert((await page.textContent(`.ws tr[data-focus="ledger-${lost.seq}"]`)).includes("voided (stale_alert_version)"), "workspace row not labelled");
+      assert(tlVoided > 0, "no ledger entry in any transaction timeline");
+      assert((await page.locator(".ws .tl li", {hasText: "voided (stale_alert_version)"}).count()) === tlVoided, "case timeline rows not labelled");
+      await report();
+      assert((await page.locator(".rp tr", {hasText: "voided (stale_alert_version)"}).count()) === 1, "report row not labelled");
+    } finally { await page.unroute(/\/api\/v2\/audit$/); await page.unroute(txRe); }
+  });
   let reportVerified;
   await check("reports: the report renders every section and its verification is the server's real result", async () => {
     await page.goto(BASE + "/app#/reports");

@@ -42,7 +42,7 @@ use indexmap::IndexMap;
 use rusetect::context_rules::RULESET_VERSION;
 use rusetect::engine::{decision_rank, DECISIONS};
 use rusetect::pyfmt::{jf, py_round, utc_now_z};
-use rusetect::review::hash_obj;
+use rusetect::review::{hash_obj, ReviewDesk};
 use rusetect::{paths, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -120,11 +120,14 @@ const REPAIR: &str = "if redis.call('EXISTS', KEYS[5]) == 0 then return {1, '0'}
 
 /// Write a live alert and mark it changed: `live:alerts_rev` holds each alert id scored by the `live:alerts_n` count of
 /// its last write, so a reader can fetch only the alerts written since it last looked (Durable::rows). Every write to
-/// `live:alerts` goes through APPLY or this. KEYS alerts alerts_rev alerts_n alerts_history; ARGV alert_id alert marker.
+/// `live:alerts` goes through APPLY or this. Compare-and-set: the write lands only while the stored alert is still `prev`
+/// (the value the caller acted on, '' when absent); otherwise -1 and nothing is written (another instance acted first).
+/// KEYS alerts alerts_rev alerts_n alerts_history; ARGV alert_id alert marker prev.
 fn save_alert_script() -> &'static str {
     static S: OnceLock<String> = OnceLock::new();
     S.get_or_init(|| format!("{MARK_ALERT}if bad_type(KEYS[1], 'hash') or not alert_index_ok(KEYS[2], KEYS[3], KEYS[4]) then \
         return redis.error_reply('invalid alert index metadata') end \
+        if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[4] then return -1 end \
         mark_alert(KEYS[2], KEYS[3], KEYS[4], ARGV[1], ARGV[3]) \
         return redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])"))
 }
@@ -386,9 +389,12 @@ impl Durable {
     }
 
     fn get_alert(&self, id: &str) -> Result<Option<Value>, ApiError> {
+        Ok(self.get_alert_raw(id)?.and_then(|v| serde_json::from_str(&v).ok()))
+    }
+
+    fn get_alert_raw(&self, id: &str) -> Result<Option<String>, ApiError> {
         let k = self.key("alerts");
-        let v: Option<String> = self.run(true, |st| redis::cmd("HGET").arg(&k).arg(id).query(&mut st.con)).map_err(store_err)?;
-        Ok(v.and_then(|v| serde_json::from_str(&v).ok()))
+        self.run(true, |st| redis::cmd("HGET").arg(&k).arg(id).query(&mut st.con)).map_err(store_err)
     }
 
     /// Load a full snapshot on first use or after a history discontinuity; otherwise fetch a consistent delta.
@@ -441,9 +447,14 @@ pub struct Live {
     seq: u64,
     /// memory mode: overrides MEM_EVENTS (tests)
     pub max_events: Option<usize>,
-    /// Redis mode: attempts whose commit outcome was unknown (store unreachable), by event id, with the void entry that
-    /// settles their desk-chain entries if a later attempt finds the event uncommitted (`settle_unknown`)
-    unsettled: IndexMap<String, Value>,
+    /// Redis mode: attempts whose commit outcome was unknown (store unreachable), by event id; their desk-chain entries
+    /// still in the log are voided if a later attempt finds the event uncommitted (`settle_unknown`)
+    unsettled: IndexMap<String, Attempt>,
+    /// Tests: runs once in `act_on_alert` after the action and before the Redis compare-and-set, without the state lock,
+    /// so a test can make another write land first and lose the race deterministically.
+    /// Public in production builds: `cfg(test)` would hide it from the integration tests (a separate crate); it is always None there.
+    #[doc(hidden)]
+    pub before_cas: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Live {
@@ -513,54 +524,60 @@ fn eid_of(id: &str) -> i64 {
     i64::from_be_bytes(h[..8].try_into().unwrap()) & i64::MAX
 }
 
+/// The void reason for the desk-chain entries of an ingest whose commit did not land.
+const INGEST_NOT_COMMITTED: &str = "ingest_not_committed";
+
 /// Attempts with an unknown commit outcome remembered per instance (oldest dropped first).
 const MAX_UNSETTLED: usize = 10_000;
 
-/// What `decide` added to this instance's desk for one attempt: its alert and the desk-chain entries log[mark..end].
+/// The (seq, hash) of the desk-chain entries in `log[mark..]`.
+fn chain_ids(log: &[Value], mark: usize) -> Vec<(Value, Value)> {
+    log.get(mark..).unwrap_or_default().iter().map(|e| (e["seq"].clone(), e["hash"].clone())).collect()
+}
+
+/// The entries of `added` still in `log` with the same seq and hash (a demo reset meanwhile may have dropped them), as
+/// (voided_seqs, voids).
+fn still_logged(log: &[Value], added: &[(Value, Value)]) -> (Vec<Value>, Vec<Value>) {
+    added.iter().filter(|(q, h)| q.as_u64().and_then(|q| log.get((q as usize).checked_sub(1)?)).is_some_and(|e| &e["hash"] == h))
+        .cloned().unzip()
+}
+
+/// What `decide` added to this instance's desk for one attempt: its alert and its desk-chain entries by (seq, hash).
 struct Attempt {
     seq: u64,
     alert_id: Option<String>,
-    mark: usize,
-    end: usize,
+    added: Vec<(Value, Value)>,
 }
 
 impl Attempt {
-    /// The void entry for this attempt's desk-chain entries: it names them by hash, so the chain stays append-only.
-    fn void(&self, s: &AppState, ev_id: &str, reason: &str) -> Value {
-        let voids: Vec<Value> = s.desk.log.get(self.mark..self.end).unwrap_or_default().iter().map(|e| e["hash"].clone()).collect();
-        json!({"type": "live_decision_void", "event_id": ev_id, "event_seq": self.seq, "alert_id": self.alert_id, "voids": voids,
-               "reason": reason})
+    /// The void entry for this attempt's desk-chain entries still in the log: it names them by seq and hash, so the
+    /// chain stays append-only and no seq is reused. None if no entry is left to void.
+    fn void(&self, desk: &ReviewDesk, ev_id: &str) -> Option<Value> {
+        let (seqs, voids) = still_logged(&desk.log, &self.added);
+        (!voids.is_empty()).then(|| json!({"type": "alert_action_void", "event_id": ev_id, "event_seq": self.seq,
+            "alert_id": self.alert_id, "voided_seqs": seqs, "voids": voids, "reason": INGEST_NOT_COMMITTED}))
     }
 
-    /// The commit did not land: take this attempt out of the desk, so a retry leaves one alert and one decision. Its
-    /// chain entries are removed while they are still the chain's tail (nothing was chained after them, and they were
-    /// never committed or answered); otherwise a void entry names them.
-    fn unwind(&self, s: &mut AppState, ev_id: &str) {
+    /// The commit did not land: take this attempt's alert out of the desk, so a retry leaves one alert and one decision.
+    /// The audit log is never truncated: a void entry names its chain entries.
+    fn unwind(&self, desk: &mut ReviewDesk, ev_id: &str) {
         if let Some(a) = &self.alert_id {
-            s.desk.alerts.remove(a);
+            desk.alerts.remove(a);
         }
-        if self.end == self.mark {
-            return;
-        }
-        let tail = s.desk.log.len() == self.end;
-        if tail {
-            s.desk.truncate_log(self.mark);
-        } else {
-            let v = self.void(s, ev_id, "commit not applied");
-            s.desk.append(v);
+        if let Some(v) = self.void(desk, ev_id) {
+            desk.append(v);
         }
     }
 
     /// The commit outcome is unknown (the store was unreachable): the desk's copy of the alert goes (live alerts are read
     /// from Redis, where it is if the commit landed); the chain entries stay, since live:ledger may hold them, and are
     /// voided only if a later attempt finds the event uncommitted.
-    fn unknown(&self, s: &mut AppState, ev_id: &str) {
+    fn unknown(self, s: &mut AppState, ev_id: &str) {
         if let Some(a) = &self.alert_id {
             s.desk.alerts.remove(a);
         }
-        if self.end > self.mark {
-            let v = self.void(s, ev_id, "commit outcome unknown; a later attempt found the event uncommitted");
-            s.live.unsettled.insert(ev_id.to_string(), v);
+        if !self.added.is_empty() {
+            s.live.unsettled.insert(ev_id.to_string(), self);
             if s.live.unsettled.len() > MAX_UNSETTLED {
                 s.live.unsettled.shift_remove_index(0);
             }
@@ -571,7 +588,7 @@ impl Attempt {
 /// Called holding a fresh claim on ev:{id}, so no result is stored: an earlier attempt here whose outcome was unknown did
 /// not commit, and its chain entries are voided before this attempt decides.
 fn settle_unknown(s: &mut AppState, ev_id: &str) {
-    if let Some(v) = s.live.unsettled.shift_remove(ev_id) {
+    if let Some(v) = s.live.unsettled.shift_remove(ev_id).and_then(|a| a.void(&s.desk, ev_id)) {
         s.desk.append(v);
     }
 }
@@ -633,17 +650,17 @@ fn ingest_redis(app: &crate::Shared, du: &Durable, ev: &Event, ready: Result<(),
     };
     // P2, state lock: 3-4 (PRAMAAN only raises, so an allow without a PRAMAAN request stays unchained)
     let chained = decision_rank(r["final_decision"].as_str().unwrap_or("Approve")) > 0 || ev.auth.is_some();
-    // (held to the end, so the desk-chain entries of a commit that did not land are still the chain's tail when unwound)
+    // (held to the end, so live:ledger receives the chained entries in desk order)
     let _order = chained.then(|| lock(&du.ledger_order));
     let (res, att) = {
         let mut s = lock(&app.state);
         settle_unknown(&mut s, &ev.id);
         let mark = s.desk.log.len();
         let res = decide(&mut s, ev, &d, seq, Some(&r));
-        let att = Attempt { seq, alert_id: res.as_ref().ok().and_then(|x| x.0["alert_id"].as_str().map(String::from)), mark, end: s.desk.log.len() };
+        let att = Attempt { seq, alert_id: res.as_ref().ok().and_then(|x| x.0["alert_id"].as_str().map(String::from)), added: chain_ids(&s.desk.log, mark) };
         (res, att)
     };
-    let unwind = || att.unwind(&mut lock(&app.state), &ev.id);
+    let unwind = || att.unwind(&mut lock(&app.state).desk, &ev.id);
     let (mut rec, alert, entry) = match res {
         Ok(x) => x,
         Err(e) => {
@@ -813,34 +830,82 @@ pub fn with_alert<T>(app: &crate::Shared, id: &str, f: impl FnOnce(&mut AppState
     f(&mut s)
 }
 
+/// Stable error code of the `409` a stale alert version gets (P-02).
+pub const STALE_ALERT_VERSION: &str = "stale_alert_version";
+
+/// An alert's version: the number of entries in its `actions`. Every decision, triage and system event appends one and
+/// none is ever removed, so it only grows; a client sends the version it saw as `expected_version`.
+pub fn alert_version(a: &Value) -> usize {
+    a["actions"].as_array().map_or(0, Vec::len)
+}
+
+fn stale(current: Option<usize>) -> ApiError {
+    ApiError { status: 409, detail: json!({"code": STALE_ALERT_VERSION, "version": current,
+        "message": "the alert changed since you loaded it; reload it and decide again"}) }
+}
+
+/// The alert as stored now is not at `expected` (None: the client sent no version, nothing to check).
+fn check_version(s: &AppState, id: &str, expected: Option<usize>) -> Result<(), ApiError> {
+    match (expected, s.desk.alerts.get(id).map(alert_version)) {
+        (Some(e), Some(v)) if e != v => Err(stale(Some(v))),
+        _ => Ok(()),
+    }
+}
+
 /// An analyst action on a live alert: `pre` (the nonce check) under the state lock, then as `with_alert` with `act`, then
 /// (Redis mode) the acted alert is written back to `live:alerts` (other alerts are left alone). Redis I/O runs without
-/// the state lock; one instance's actions on live alerts are applied one at a time (alert_io).
-pub fn act_on_alert<T>(app: &crate::Shared, id: &str, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
+/// the state lock; one instance's actions on live alerts are applied one at a time (alert_io). `expected` is the alert
+/// version the client saw: a stale one is refused (409) before `act`, so nothing reaches the ledger. In Redis mode the
+/// write-back is a compare-and-set on the stored alert, so a concurrent action on another instance cannot be lost: the
+/// later one is refused (409) and its ledger entries stay, named by an `alert_action_void` entry.
+pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
                        act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<T, ApiError> {
     let d = {
         let mut s = lock(&app.state);
         pre(&mut s)?;
         match store_of(&mut s)? {
             Some(d) => d,
-            None => return act(&mut s),
+            None => {
+                check_version(&s, id, expected)?;
+                return act(&mut s);
+            }
         }
     };
     let _io = d.alert_io.write().unwrap_or_else(|p| p.into_inner());
-    let a = d.get_alert(id)?;
-    let (out, save) = {
+    let prev = d.get_alert_raw(id)?;
+    let (out, save, added, hook) = {
         let mut s = lock(&app.state);
-        if let Some(a) = a {
+        if let Some(a) = prev.as_deref().and_then(|v| serde_json::from_str(v).ok()) {
             s.desk.alerts.insert(id.to_string(), a);
         }
+        check_version(&s, id, expected)?;
+        let mark = s.desk.log.len();
         let out = act(&mut s)?;
-        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()))
+        // the desk-chain entries this action added, by seq and hash: they are voided by name if the write-back loses
+        let added = chain_ids(&s.desk.log, mark);
+        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()), added, s.live.before_cas.take())
     };
+    if let Some(h) = hook {
+        h();
+    }
     if let Some(a) = save {
         let keys = [d.key("alerts"), d.key("alerts_rev"), d.key("alerts_n"), d.key("alerts_history")];
         let marker = alert_marker();
-        d.run(true, |st| redis::cmd("EVAL").arg(save_alert_script()).arg(keys.len()).arg(&keys[..]).arg(id).arg(&a)
-            .arg(&marker).query::<i64>(&mut st.con)).map_err(store_err)?;
+        let n = d.run(true, |st| redis::cmd("EVAL").arg(save_alert_script()).arg(keys.len()).arg(&keys[..]).arg(id).arg(&a)
+            .arg(&marker).arg(prev.as_deref().unwrap_or("")).query::<i64>(&mut st.con)).map_err(store_err)?;
+        if n < 0 {
+            let mut s = lock(&app.state);
+            // the stored alert is the authority; the next read loads it again
+            s.desk.alerts.remove(id);
+            // the audit log is never truncated: a void entry names the losing entries still in the log (a demo reset
+            // meanwhile may have dropped them)
+            let (seqs, voids) = still_logged(&s.desk.log, &added);
+            if !voids.is_empty() {
+                s.desk.append(json!({"type": "alert_action_void", "alert_id": id, "voided_seqs": seqs, "voids": voids,
+                                     "reason": STALE_ALERT_VERSION}));
+            }
+            return Err(stale(None));
+        }
     }
     Ok(out)
 }
@@ -1150,6 +1215,26 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         None
+    }
+
+    /// An unwind voids only its entries whose (seq, hash) still match: after a desk reset it appends no void, whether
+    /// the log is empty or other entries now hold the same seqs.
+    #[test]
+    fn unwind_voids_only_entries_still_in_the_log() {
+        let mut desk = ReviewDesk::new();
+        desk.append(json!({"type": "x"}));
+        let mark = desk.log.len();
+        desk.append(json!({"type": "y"}));
+        let att = Attempt { seq: 1, alert_id: None, added: chain_ids(&desk.log, mark) };
+        let v = att.void(&desk, "e").expect("a void while the entry is in the log");
+        assert_eq!((v["voided_seqs"].clone(), v["voids"].clone()), (json!([2]), json!([desk.log[1]["hash"]])));
+        desk.reset();
+        att.unwind(&mut desk, "e");
+        assert!(desk.log.is_empty(), "nothing to void: no void entry");
+        desk.append(json!({"type": "z1"}));
+        desk.append(json!({"type": "z2"}));
+        att.unwind(&mut desk, "e");
+        assert_eq!(desk.log.len(), 2, "seq 2 now has another hash: no void entry");
     }
 
     fn get(con: &mut redis::Connection, k: &str) -> Option<String> {

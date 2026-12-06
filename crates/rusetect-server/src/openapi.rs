@@ -42,7 +42,9 @@ fn schemas() -> Value {
             "bank": {"anyOf": [s("string"), s("null")]}, "account": {"anyOf": [s("string"), s("null")]}}},
         "ReviewIn": {"type": "object", "required": ["action"], "properties": {
             "action": {"type": "string", "description": "release, verify, hold or approve_block (a block needs two different authenticated analysts)"},
-            "note": {"type": "string", "maxLength": 500, "default": ""}, "analyst": {"anyOf": [s("string"), s("null")], "description": "ignored: the analyst is identified by the X-Analyst-Key header"}}},
+            "note": {"type": "string", "maxLength": 500, "default": ""},
+            "expected_version": {"type": "integer", "minimum": 0, "description": "the alert version you decided on: the length of its actions list. A stale one gets 409 with detail.code stale_alert_version and nothing is recorded. Optional for now; without it the action applies to whatever the alert is (last decision wins)"},
+            "analyst": {"anyOf": [s("string"), s("null")], "description": "ignored: the analyst is identified by the X-Analyst-Key header"}}},
         "CustomerIn": {"type": "object", "required": ["answer"], "properties": {"answer": {"type": "string", "description": "stop or continue"}}},
         "ReverifyIn": {"type": "object", "properties": {"method": {"type": "string", "default": "video_kyc", "description": "video_kyc or branch"}}},
         "DuressRegisterIn": {"type": "object", "required": ["account", "normal_pin", "duress_pin"], "properties": {"account": s("string"), "normal_pin": s("string"),

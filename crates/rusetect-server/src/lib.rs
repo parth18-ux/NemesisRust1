@@ -1040,12 +1040,17 @@ pub(crate) fn review_err(e: ReviewError) -> ApiError {
 /// Analyst action. Needs X-Analyst-Key (who you are) and a fresh X-Nonce (no replays). Two different analysts must
 /// approve a block; the block then publishes the payee to the consortium mule registry (hashed).
 async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: HeaderMap, b: Bytes) -> ApiResult {
-    let (action, note) = parse_obj(&b, |o, e| {
+    let (action, note, expected) = parse_obj(&b, |o, e| {
         let action = o.req_str(e, "action");
         let note = o.str_or(e, "note", "");
         o.check_len(e, "note", &note, None, Some(500));
         let _ = o.opt_str(e, "analyst");
-        (action, note)
+        // TODO(S-01): require expected_version; while it is optional a client that omits it is still last-write-wins
+        let expected = o.get("expected_version").map(|_| o.req_int(e, "expected_version"));
+        if let Some(v) = expected {
+            o.gt(e, "expected_version", v as f64, -1.0);
+        }
+        (action, note, expected.map(|v| v.max(0) as usize))
     })?;
     let (key, nonce) = (header(&h, "x-analyst-key"), header(&h, "x-nonce"));
     blocking(move || {
@@ -1054,14 +1059,27 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
             return Err(ApiError::new(403, format!("role {} cannot {}", who.role, validate::clip(&action, 64))));
         }
         let nonce_ok = |s: &mut AppState| if s.nonces.use_nonce(nonce.as_deref()) { Ok(()) } else { Err(ApiError::new(409, "X-Nonce missing or already used")) };
-        live::act_on_alert(&app, &alert_id, nonce_ok, |s| {
+        // the block reaches other banks only once it stands: publish after the compare-and-set, never inside `act`
+        let (alert, publish) = live::act_on_alert(&app, &alert_id, expected, nonce_ok, |s| {
             let a = s.desk.act(&alert_id, &who.analyst, &action, &note).map_err(review_err)?;
-            if a["status"] == "blocked" && a.get("published").map(|p| p.is_null() || p == &json!(false) || p == &json!(0)).unwrap_or(true) {
-                let p = &a["payment"];
-                let ident = format!("{}:{}", p["to_bank"].as_str().unwrap_or(""), p["to_account"].as_str().unwrap_or(""));
-                let pack_hash = s.desk.evidence(&alert_id).and_then(|e| e["pack_hash"].as_str().map(String::from));
+            let unpublished = a.get("published").map(|p| p.is_null() || p == &json!(false) || p == &json!(0)).unwrap_or(true);
+            let p = &a["payment"];
+            let ident = (a["status"] == "blocked" && unpublished)
+                .then(|| format!("{}:{}", p["to_bank"].as_str().unwrap_or(""), p["to_account"].as_str().unwrap_or("")));
+            Ok((a, ident))
+        })?;
+        let Some(ident) = publish else { return ok(alert) };
+        let res = live::with_alert(&app, &alert_id, |s| {
+            let pack_hash = s.desk.evidence(&alert_id).and_then(|e| e["pack_hash"].as_str().map(String::from));
+            Ok(s.consortium.publish(THIS_BANK, "mule_account", &ident, "block approved by two analysts", pack_hash.as_deref()))
+        })?;
+        // record the outcome on the alert; the block is final, so only a concurrent triage can make this write-back lose
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let r = live::act_on_alert(&app, &alert_id, None, |_| Ok(()), |s| {
                 // the block stands even when the ledger refuses the entry (e.g. full); the alert records why it was not shared
-                match s.consortium.publish(THIS_BANK, "mule_account", &ident, "block approved by two analysts", pack_hash.as_deref()) {
+                match &res {
                     Ok(e) => {
                         s.desk.set_field(&alert_id, "published", e["seq"].clone());
                         s.desk.system_event(&alert_id, "consortium_published", "system", &format!("ledger entry {}", e["seq"]), false).map_err(review_err)?;
@@ -1069,12 +1087,23 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
                     Err(m) => {
                         s.desk.set_field(&alert_id, "published", json!(false));
                         s.desk.set_field(&alert_id, "publish_error", json!(m));
-                        s.desk.system_event(&alert_id, "consortium_publish_failed", "system", &m, false).map_err(review_err)?;
+                        s.desk.system_event(&alert_id, "consortium_publish_failed", "system", m, false).map_err(review_err)?;
                     }
                 }
+                ok(s.desk.alerts[&alert_id].clone())
+            });
+            match r {
+                Err(e) if tries < 3 && e.detail["code"] == live::STALE_ALERT_VERSION => continue,
+                // the block stands and went out: a 409 would tell the client to decide again, so say only the record is missing
+                Err(_) => {
+                    let mut a = alert;
+                    a["published"] = res.map(|e| e["seq"].clone()).unwrap_or(json!(false));
+                    a["warning"] = json!("published_record_not_saved");
+                    return ok(a);
+                }
+                r => return r,
             }
-            ok(s.desk.alerts[&alert_id].clone())
-        })
+        }
     }).await
 }
 

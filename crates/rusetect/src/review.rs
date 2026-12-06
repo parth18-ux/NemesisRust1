@@ -296,14 +296,6 @@ impl ReviewDesk {
         true
     }
 
-    /// Drop the chain's tail from `len` on (an attempt whose commit did not land); the checked prefix shrinks with it.
-    pub fn truncate_log(&mut self, len: usize) {
-        self.log.truncate(len);
-        if self.verified.0 > len {
-            self.verified = (len, self.log.last().and_then(|e| e["hash"].as_str()).unwrap_or_default().to_string());
-        }
-    }
-
     pub fn evidence(&self, alert_id: &str) -> Option<Value> {
         let a = self.alerts.get(alert_id)?;
         let accts = |x: &Value| [x["payment"]["from_account"].clone(), x["payment"]["to_account"].clone()];
@@ -311,8 +303,14 @@ impl ReviewDesk {
         let linked: Vec<Value> = self.alerts.iter().filter(|(k, _)| k.as_str() != alert_id)
             .filter(|(_, b)| accts(b).iter().any(|x| mine.contains(x))).map(|(k, _)| json!(k)).collect();
         let audit: Vec<Value> = self.log.iter().filter(|e| e.get("alert_id").and_then(|v| v.as_str()) == Some(alert_id)).cloned().collect();
+        // entries a later void entry names (by hash) did not stand: the pack lists their seqs (signed with it), entries stay as hashed
+        let voided: Vec<&Value> = audit.iter().filter_map(|e| e["voids"].as_array()).flatten().collect();
+        let voided_seqs: Vec<Value> = audit.iter().filter(|e| voided.contains(&&e["hash"])).map(|e| e["seq"].clone()).collect();
         let mut pack = json!({"alert": a, "linked_alerts": linked, "audit_entries": audit,
                               "disclaimer": "Draft for compliance review. Risk points are rule outputs, not fraud probabilities."});
+        if !voided_seqs.is_empty() {
+            pack["voided_seqs"] = json!(voided_seqs);
+        }
         let h = hash_obj(&pack);
         pack["pack_hash"] = json!(h);
         Some(pack)
@@ -336,6 +334,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn evidence_lists_voided_entries() {
+        let mut d = ReviewDesk::new();
+        d.alerts.insert("A1".into(), json!({"alert_id": "A1", "payment": {}, "actions": []}));
+        let lost = d.append(json!({"type": "analyst_action", "alert_id": "A1"}));
+        d.append(json!({"type": "alert_action_void", "alert_id": "A1", "voids": [lost["hash"]]}));
+        assert_eq!(d.evidence("A1").unwrap()["voided_seqs"], json!([1]));
+        assert_eq!(d.log.len(), 2, "nothing is removed");
+    }
+
+    #[test]
     fn tampering_breaks_the_chain() {
         let mut d = ReviewDesk::new();
         d.append(json!({"type": "x"}));
@@ -356,13 +364,6 @@ mod tests {
         d.log[2]["type"] = json!("edited");
         assert!(!d.verify_new(), "a changed new entry is found");
         assert!(!d.verify_new(), "and stays found");
-        d.truncate_log(2);
-        assert_eq!(d.verified.0, 2);
-        assert!(d.verify_new(), "the tail is gone");
-        d.truncate_log(1);
-        assert_eq!(d.verified.0, 1, "the cache shrinks with the log");
-        d.append(json!({"type": "w"}));
-        assert!(d.verify_new());
         // a raw truncate and re-append under the cached length: the cached hash no longer sits there, so it starts over
         d.log.truncate(1);
         d.append(json!({"type": "v"}));

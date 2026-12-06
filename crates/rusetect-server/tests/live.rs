@@ -584,7 +584,7 @@ fn one_decision(shared: &rusetect_server::AppRef, con: &mut redis::Connection, p
     }
     let st = shared.state.lock().unwrap();
     assert!(st.desk.verify_chain());
-    let voided: Vec<&Value> = st.desk.log.iter().filter(|e| e["type"] == "live_decision_void").flat_map(|e| e["voids"].as_array().unwrap()).collect();
+    let voided: Vec<&Value> = st.desk.log.iter().filter(|e| e["type"] == "alert_action_void").flat_map(|e| e["voids"].as_array().unwrap()).collect();
     let desk_alerts = st.desk.alerts.values().filter(|a| a["event_id"] == id).count();
     let entries: Vec<&Value> = st.desk.log.iter().filter(|e| e["type"] == "live_decision" && e["event_id"] == id && !voided.contains(&&e["hash"])).collect();
     for e in &entries {
@@ -627,12 +627,11 @@ async fn a_commit_failure_then_a_retry_leaves_one_alert_one_entry_and_the_clean_
     // the same two payments, the second one's commit failing once
     let (app, shared, du) = redis_instance(&r, "k:");
     assert_eq!(send(&app, &a, now(), None).await.0, StatusCode::OK);
-    let chain = shared.state.lock().unwrap().desk.log.len();
     du.fail_next_commit(1);
     assert_eq!(send(&app, &b, now(), None).await.0, StatusCode::SERVICE_UNAVAILABLE);
     {
         let st = shared.state.lock().unwrap();
-        assert_eq!(st.desk.log.len(), chain, "the attempt's chain entries are gone");
+        assert_eq!(st.desk.log.last().unwrap()["type"], "alert_action_void", "the attempt's chain entries are voided, not removed");
         assert!(!st.desk.alerts.values().any(|x| x["event_id"] == "CF1-2"), "no orphan alert");
     }
     assert_eq!(redis::cmd("GET").arg("k:live:ev:CF1-2").query::<Option<String>>(&mut con).unwrap(), None, "claim released");
@@ -655,6 +654,39 @@ async fn a_commit_failure_then_a_retry_leaves_one_alert_one_entry_and_the_clean_
     let (s, again, replayed) = send(&app, &b, now(), None).await;
     assert_eq!((s, replayed, &again), (StatusCode::OK, true, &rec));
     assert_eq!(one_decision(&shared, &mut con, "k:", &rec), (1, 1, 1, 1));
+}
+
+/// An ingest whose commit did not land: its desk-chain entries stay, named by a void entry, so no seq is reused with a
+/// different hash, and later entries take strictly greater seqs.
+#[tokio::test]
+async fn an_uncommitted_ingest_is_voided_not_truncated() {
+    let Some(r) = redis_server() else { return };
+    let (a, b) = pair_events("NT1");
+    let (app, shared, du) = redis_instance(&r, "nt:");
+    assert_eq!(send(&app, &a, now(), None).await.0, StatusCode::OK);
+    let mark = shared.state.lock().unwrap().desk.log.len();
+    du.fail_next_commit(1);
+    assert_eq!(send(&app, &b, now(), None).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let attempt: Vec<(Value, Value)> = {
+        let st = shared.state.lock().unwrap();
+        st.desk.log.iter().skip(mark).filter(|e| e["type"] != "alert_action_void").map(|e| (e["seq"].clone(), e["hash"].clone())).collect()
+    };
+    assert!(!attempt.is_empty(), "the failed attempt's chain entries are still in the log");
+    let (s, rec, _) = send(&app, &b, now(), None).await;
+    assert_eq!(s, StatusCode::OK, "{rec}");
+    let st = shared.state.lock().unwrap();
+    assert!(st.desk.verify_chain());
+    let seqs: Vec<u64> = st.desk.log.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]), "no seq is reused: {seqs:?}");
+    let void = st.desk.log.iter().find(|e| e["type"] == "alert_action_void" && e["event_id"] == "NT1-2").expect("a void entry");
+    assert_eq!(void["reason"], "ingest_not_committed");
+    for (q, h) in &attempt {
+        let e = st.desk.log.iter().find(|e| &e["seq"] == q).expect("the entry is still in the log");
+        assert_eq!(&e["hash"], h, "seq {q} keeps its hash");
+        assert!(void["voided_seqs"].as_array().unwrap().contains(q) && void["voids"].as_array().unwrap().contains(h), "{void}");
+    }
+    let last = attempt.iter().filter_map(|(q, _)| q.as_u64()).max().unwrap();
+    assert!(rec["ledger"]["seq"].as_u64().unwrap() > last, "the retry's entry comes after the voided ones: {rec}");
 }
 
 /// A retry after a newer payment to the same pair has landed: the newer payment is already in the pair window, but the
@@ -757,7 +789,7 @@ async fn an_unknown_commit_outcome_is_settled_by_the_retry() {
     assert_eq!((s, replayed), (StatusCode::OK, false), "{rec}");
     assert_eq!(one_decision(&shared, &mut con, "uk:", &rec), (1, 1, 1, 1));
     let st = shared.state.lock().unwrap();
-    let void = st.desk.log.iter().find(|e| e["type"] == "live_decision_void").expect("the earlier attempt is voided");
+    let void = st.desk.log.iter().find(|e| e["type"] == "alert_action_void").expect("the earlier attempt is voided");
     assert_eq!((void["event_id"].as_str(), void["voids"].as_array().unwrap().len()), (Some("UK1-2"), 2), "{void}");
 }
 
@@ -1012,4 +1044,198 @@ async fn indexed_alert_list_redis_bytes_do_not_grow_with_the_store() {
     assert_eq!(s, StatusCode::OK, "{acted}");
     let held = get(&a, &format!("{path}&q={aid}")).await;
     assert_eq!((held["total"].as_u64(), held["alerts"][0]["status"].as_str()), (Some(1), acted["status"].as_str()), "{held}");
+}
+
+fn review_at(aid: &str, key: &str, action: &str, nonce: &str, version: usize) -> Request<Body> {
+    Request::builder().method("POST").uri(format!("/api/v2/alerts/{aid}/review")).header("content-type", "application/json")
+        .header("x-analyst-key", key).header("x-nonce", nonce)
+        .body(Body::from(json!({"action": action, "expected_version": version}).to_string())).unwrap()
+}
+
+/// The alert's analyst actions in this instance's ledger that no void entry names (the ones that stood).
+fn actions_logged(shared: &rusetect_server::AppRef, aid: &str) -> usize {
+    let log = &shared.state.lock().unwrap().desk.log;
+    let voided: Vec<&Value> = log.iter().filter_map(|e| e["voids"].as_array()).flatten().collect();
+    log.iter().filter(|e| e["type"] == "analyst_action" && e["alert_id"] == aid && !voided.contains(&&e["hash"])).count()
+}
+
+fn voids_of(shared: &rusetect_server::AppRef, aid: &str) -> Vec<Value> {
+    shared.state.lock().unwrap().desk.log.iter().filter(|e| e["type"] == "alert_action_void" && e["alert_id"] == aid).cloned().collect()
+}
+
+/// Make `loser`'s next review lose the Redis compare-and-set: right before its write-back, `winner` runs `req` (a real
+/// review on another instance) and then `then`. Needs a multi-thread runtime (the hook blocks on the winner's request).
+fn lose_next_cas(loser: &rusetect_server::AppRef, winner: &axum::Router, req: Request<Body>, then: impl FnOnce() + Send + 'static)
+                 -> std::sync::mpsc::Receiver<(StatusCode, Value)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let winner = winner.clone();
+    loser.state.lock().unwrap().live.before_cas = Some(Box::new(move || {
+        tx.send(tokio::runtime::Handle::current().block_on(status_of(&winner, req))).unwrap();
+        then();
+    }));
+    rx
+}
+
+/// Two analysts decide the same alert at once, both from the version they loaded: one decision lands with one ledger
+/// entry, the other gets 409 stale_alert_version; and the chain stays valid.
+async fn race(a: &axum::Router, b: &axum::Router, aid: &str, version: usize, tag: &str) -> (usize, usize) {
+    let (x, y) = tokio::join!(status_of(a, review_at(aid, "demo-analyst-1", "hold", &format!("nonce-{tag}-x"), version)),
+                              status_of(b, review_at(aid, "demo-analyst-2", "release", &format!("nonce-{tag}-y"), version)));
+    let ok = [&x, &y].iter().filter(|r| r.0 == StatusCode::OK).count();
+    let stale: Vec<&Value> = [&x, &y].iter().filter(|r| r.0 == StatusCode::CONFLICT).map(|r| &r.1).collect();
+    assert_eq!((ok, stale.len()), (1, 1), "{x:?} {y:?}");
+    assert_eq!(stale[0]["detail"]["code"], rusetect_server::live::STALE_ALERT_VERSION, "{}", stale[0]);
+    (ok, stale[0]["detail"]["version"].is_null() as usize)
+}
+
+#[tokio::test]
+async fn concurrent_reviews_at_one_version_give_one_decision_in_memory() {
+    let (app, shared) = app();
+    let aid = blocked_event(&app, "cas-m").await["alert_id"].as_str().unwrap().to_string();
+    let v = rusetect_server::live::alert_version(&shared.state.lock().unwrap().desk.alerts[&aid]);
+    race(&app, &app, &aid, v, "cas-m").await;
+    assert_eq!(actions_logged(&shared, &aid), 1, "exactly one ledger entry");
+    assert!(shared.state.lock().unwrap().desk.verify_chain());
+    // a stale version is refused without a ledger entry; the current one is accepted; no version keeps the old contract
+    let (s, body) = status_of(&app, review_at(&aid, "demo-analyst-1", "hold", "cas-m-stale", v)).await;
+    assert_eq!((s, body["detail"]["version"].as_u64()), (StatusCode::CONFLICT, Some(v as u64 + 1)), "{body}");
+    assert_eq!(actions_logged(&shared, &aid), 1);
+    let (s, body) = status_of(&app, review(&aid, "demo-analyst-1", "hold", "cas-m-none")).await;
+    assert!(s == StatusCode::OK || s == StatusCode::BAD_REQUEST, "{s} {body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_reviews_on_two_instances_give_one_decision_in_redis() {
+    let Some(r) = redis_server() else { return };
+    let instance = || {
+        let (app, shared) = app();
+        shared.state.lock().unwrap().live = rusetect_server::live::Live::redis(&r.1, "cas:").unwrap();
+        (app, shared)
+    };
+    let ((a, sa), (b, sb)) = (instance(), instance());
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (mut cas_refusals, mut voided) = (0, 0);
+    for i in 0..20 {
+        // after the first block the same user's payments are blocked, each with its own alert
+        let rec = if i == 0 { blocked_event(&a, "cas-r").await } else {
+            let mut e = event(&format!("cas-r{i}"), &format!("CASR{i}"));
+            e["auth"] = auth(1.767e9 + 120.0 + i as f64, 100.0);
+            send(&a, &e, now(), None).await.1
+        };
+        let aid = rec["alert_id"].as_str().unwrap_or_else(|| panic!("{rec}")).to_string();
+        let stored: String = redis::cmd("HGET").arg("cas:live:alerts").arg(&aid).query(&mut con).unwrap();
+        let v = rusetect_server::live::alert_version(&serde_json::from_str(&stored).unwrap());
+        if i % 5 == 4 {
+            // deterministic loss: instance a decides while b's action waits for its write-back
+            let won = lose_next_cas(&sb, &a, review_at(&aid, "demo-analyst-1", "hold", &format!("nonce-cas-r{i}-w"), v), || {});
+            let (st, body) = status_of(&b, review_at(&aid, "demo-analyst-2", "release", &format!("nonce-cas-r{i}-l"), v)).await;
+            assert_eq!((st, &body["detail"]["code"]), (StatusCode::CONFLICT, &json!(rusetect_server::live::STALE_ALERT_VERSION)), "{body}");
+            assert_eq!(won.recv().unwrap().0, StatusCode::OK);
+            cas_refusals += 1;
+        } else {
+            cas_refusals += race(&a, &b, &aid, v, &format!("cas-r{i}")).await.1;
+        }
+        let stored: String = redis::cmd("HGET").arg("cas:live:alerts").arg(&aid).query(&mut con).unwrap();
+        assert_eq!(rusetect_server::live::alert_version(&serde_json::from_str(&stored).unwrap()), v + 1, "one action stored");
+        assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1, "exactly one standing ledger entry across instances");
+        for v in voids_of(&sa, &aid).iter().chain(&voids_of(&sb, &aid)) {
+            voided += 1;
+            assert_eq!((v["reason"].as_str(), v["voids"].as_array().map(Vec::len)), (Some(rusetect_server::live::STALE_ALERT_VERSION), Some(1)), "{v}");
+        }
+    }
+    assert!(cas_refusals > 0 && voided >= cas_refusals, "the compare-and-set refused {cas_refusals} and voided {voided}");
+    assert!(sa.state.lock().unwrap().desk.verify_chain() && sb.state.lock().unwrap().desk.verify_chain());
+    eprintln!("{cas_refusals} of 20 races were refused by the Redis compare-and-set (the rest by the version check)");
+}
+
+/// Two instances (shared Redis) for the compare-and-set tests.
+fn cas_pair(r: &Redis, px: &str) -> ((axum::Router, rusetect_server::AppRef), (axum::Router, rusetect_server::AppRef)) {
+    let instance = || {
+        let (app, shared) = app();
+        shared.state.lock().unwrap().live = rusetect_server::live::Live::redis(&r.1, px).unwrap();
+        (app, shared)
+    };
+    (instance(), instance())
+}
+
+/// The second block approval loses the race on instance b: b publishes nothing to the consortium (only the winner on a
+/// does), b's losing entries stay in its ledger with a void naming them, and its evidence pack lists them as voided.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_block_race_publishes_nothing_to_the_consortium() {
+    let Some(r) = redis_server() else { return };
+    let ((a, sa), (b, sb)) = cas_pair(&r, "casp:");
+    let aid = blocked_event(&a, "casp").await["alert_id"].as_str().unwrap().to_string();
+    let (st, first) = status_of(&a, review_at(&aid, "demo-analyst-1", "approve_block", "nonce-casp-1", 0)).await;
+    assert_eq!((st, first["status"].as_str()), (StatusCode::OK, Some("block_pending_second_approval")), "{first}");
+    let ledger = |s: &rusetect_server::AppRef| s.state.lock().unwrap().consortium.ledger.len();
+    let (la, lb) = (ledger(&sa), ledger(&sb));
+    let won = lose_next_cas(&sb, &a, review_at(&aid, "demo-analyst-2", "approve_block", "nonce-casp-2", 1), || {});
+    let (st, body) = status_of(&b, review_at(&aid, "demo-supervisor", "approve_block", "nonce-casp-3", 1)).await;
+    assert_eq!((st, &body["detail"]["code"]), (StatusCode::CONFLICT, &json!(rusetect_server::live::STALE_ALERT_VERSION)), "{body}");
+    let (st, won) = won.recv().unwrap();
+    assert_eq!((st, won["status"].as_str()), (StatusCode::OK, Some("blocked")), "{won}");
+    assert_eq!(ledger(&sb), lb, "the losing instance published nothing");
+    assert_eq!(ledger(&sa), la + 1, "the decision that stood published once");
+    assert!(won["published"].is_u64(), "the winner recorded its ledger entry: {won}");
+    // b's losing action is still in its ledger, named by the void entry; nothing was truncated
+    let voids = voids_of(&sb, &aid);
+    assert_eq!(voids.len(), 1, "{voids:?}");
+    let seq = voids[0]["voided_seqs"][0].clone();
+    let lost = sb.state.lock().unwrap().desk.log[seq.as_u64().unwrap() as usize - 1].clone();
+    assert_eq!((lost["type"].as_str(), lost["analyst"].as_str(), &lost["hash"]), (Some("analyst_action"), Some("supervisor.meera"), &voids[0]["voids"][0]));
+    assert_eq!(actions_logged(&sb, &aid), 0);
+    assert!(sb.state.lock().unwrap().desk.verify_chain());
+    let pack = get(&b, &format!("/api/v2/alerts/{aid}/evidence")).await;
+    assert_eq!(pack["voided_seqs"], json!([seq]), "the evidence pack shows the lost action as voided: {pack}");
+}
+
+/// A demo reset while a review waits for its write-back: the lost race neither panics nor writes a void for entries
+/// the reset already dropped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_race_after_a_desk_reset_does_not_panic() {
+    let Some(r) = redis_server() else { return };
+    let ((a, _), (b, sb)) = cas_pair(&r, "casz:");
+    let aid = blocked_event(&a, "casz").await["alert_id"].as_str().unwrap().to_string();
+    let loser = sb.clone();
+    let won = lose_next_cas(&sb, &a, review_at(&aid, "demo-analyst-1", "hold", "nonce-casz-1", 0), move || loser.state.lock().unwrap().desk.reset());
+    let (st, body) = status_of(&b, review_at(&aid, "demo-analyst-2", "release", "nonce-casz-2", 0)).await;
+    assert_eq!((st, &body["detail"]["code"]), (StatusCode::CONFLICT, &json!(rusetect_server::live::STALE_ALERT_VERSION)), "{body}");
+    assert_eq!(won.recv().unwrap().0, StatusCode::OK);
+    assert!(sb.state.lock().unwrap().desk.log.is_empty(), "no void for entries the reset dropped");
+}
+
+/// From `loser`'s next compare-and-set on, every one after the first `skip` loses: `winner` triages the alert first.
+fn lose_cas_after(loser: rusetect_server::AppRef, winner: axum::Router, aid: String, skip: usize) {
+    let l = loser.clone();
+    loser.state.lock().unwrap().live.before_cas = Some(Box::new(move || {
+        if skip == 0 {
+            let req = Request::builder().method("POST").uri(format!("/api/v2/alerts/{aid}/triage")).header("content-type", "application/json")
+                .header("x-analyst-key", "demo-analyst-1").header("x-nonce", format!("nonce-wb-{}", uuid_ish()))
+                .body(Body::from(json!({"comment": "concurrent triage"}).to_string())).unwrap();
+            let (st, body) = tokio::runtime::Handle::current().block_on(status_of(&winner, req));
+            assert_eq!(st, StatusCode::OK, "{body}");
+        }
+        lose_cas_after(l, winner, aid, skip.saturating_sub(1));
+    }));
+}
+
+fn uuid_ish() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+}
+
+/// The block stands and is published but every write-back of the published record loses: the client is told the block
+/// went through (200 with a warning), not to decide again (409 stale_alert_version).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_published_write_back_still_reports_the_block() {
+    let Some(r) = redis_server() else { return };
+    let ((a, _), (b, sb)) = cas_pair(&r, "casw:");
+    let aid = blocked_event(&a, "casw").await["alert_id"].as_str().unwrap().to_string();
+    let (st, first) = status_of(&a, review_at(&aid, "demo-analyst-1", "approve_block", "nonce-casw-1", 0)).await;
+    assert_eq!(st, StatusCode::OK, "{first}");
+    let before = sb.state.lock().unwrap().consortium.ledger.len();
+    lose_cas_after(sb.clone(), a.clone(), aid.clone(), 1);
+    let (st, body) = status_of(&b, review_at(&aid, "demo-analyst-2", "approve_block", "nonce-casw-2", 1)).await;
+    assert_eq!((st, body["status"].as_str(), body["warning"].as_str()), (StatusCode::OK, Some("blocked"), Some("published_record_not_saved")), "{body}");
+    assert_eq!(sb.state.lock().unwrap().consortium.ledger.len(), before + 1, "the block was published");
+    sb.state.lock().unwrap().live.before_cas = None;
 }

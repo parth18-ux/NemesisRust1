@@ -122,7 +122,7 @@ pub async fn v2_triage(State(app): State<AppRef>, Path(alert_id): Path<String>, 
             may_assign(&who, a)?;
         }
         let nonce = header(&h, "x-nonce");
-        live::act_on_alert(&app, &alert_id, |s| use_nonce(s, nonce.as_deref()), |s| {
+        live::act_on_alert(&app, &alert_id, None, |s| use_nonce(s, nonce.as_deref()), |s| {
             let cur = s.desk.alerts.get(&alert_id).ok_or_else(|| ApiError::new(404, "unknown alert"))?;
             let mut ch = Map::new();
             match (&sla, &priority) {
@@ -153,7 +153,7 @@ fn record(s: &mut AppState, c: &mut Value, analyst: &str, action: &str, detail: 
 
 /// Put an alert into an investigation, or (`add` false) take it out again. An alert is in one investigation at a time.
 fn tag(app: &Shared, alert_id: &str, case_id: &str, add: bool) -> Result<(), ApiError> {
-    live::act_on_alert(app, alert_id, |_| Ok(()), |s| {
+    live::act_on_alert(app, alert_id, None, |_| Ok(()), |s| {
         let a = s.desk.alerts.get(alert_id).ok_or_else(|| ApiError::new(404, format!("unknown alert {alert_id}")))?;
         match a["case_id"].as_str() {
             Some(cur) if cur != case_id => return Err(ApiError::new(409, format!("alert {alert_id} is already in investigation {cur}"))),
