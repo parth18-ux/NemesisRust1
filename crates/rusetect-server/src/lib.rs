@@ -1655,8 +1655,23 @@ struct WarmQ {
     warm: Option<String>,
 }
 
+/// Stable error code of the `403` the demo reset and replay routes give outside demo mode (configured analyst keys).
+pub const DEMO_ROUTE_REFUSED: &str = "demo_route_refused";
+
+/// `Err(403 demo_route_refused)` unless the server runs the public demo (no analyst keys, as `/v2/demo/analysts`
+/// decides): the reset wipes the audit log and the replay scores recorded data, so with real keys no role may run them
+/// (threat T-05).
+fn refuse_outside_demo(route: &str) -> Result<(), ApiError> {
+    if KEYS.demo_mode {
+        return Ok(());
+    }
+    Err(ApiError { status: 403, detail: json!({"code": DEMO_ROUTE_REFUSED,
+        "message": format!("{route} runs only in demo mode (no RUSETECT_ANALYST_KEYS): it would change the audit log and review state")}) })
+}
+
 /// Clear state, then ingest earlier payments as account history (features only, no scoring).
 async fn demo_reset(State(app): State<AppRef>, Query(q): Query<WarmQ>) -> ApiResult {
+    refuse_outside_demo("the demo reset")?;
     let warm = match &q.warm {
         None => true,
         Some(v) => validate::parse_bool_str(v).ok_or_else(|| {
@@ -1722,6 +1737,7 @@ struct NQ {
 
 /// Score the next n demo payments. Labels are only used to report accuracy, never by the model.
 async fn demo_next(State(app): State<AppRef>, Query(q): Query<NQ>) -> ApiResult {
+    refuse_outside_demo("the demo replay")?;
     let n = int_query(&q.n, "n", 2000)?.clamp(1, 20000) as usize;
     with_state(app, move |s| {
         s.need_engine()?;
