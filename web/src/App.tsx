@@ -80,7 +80,7 @@ export default function App() {
         </aside>
         <div className="work">
           <main id="main" tabIndex={-1} ref={main}>
-            <div className="chips" aria-label="Instance status"><Chips /></div>
+            <div className="chips" role="group" aria-label="Instance status"><Chips /></div>
             {r ? <r.Page /> : <section><h1>Page not found</h1><p><a href="#/">Back to the overview</a></p></section>}
           </main>
           <footer>

@@ -705,7 +705,7 @@ async fn page(State(app): State<AppRef>, name: &'static str) -> Response {
     }
 }
 
-/// Policy for the app shell (`/app`) and the Svelte pages built from `web/` (`/`). Their scripts and styles are files under `/assets`, so nothing inline is allowed;
+/// Policy for the app shell (`/app`) and the React pages built from `web/` (`/`). Their scripts and styles are files under `/assets`, so nothing inline is allowed;
 /// the three font families come from Google Fonts, as on the other pages.
 pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
 font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
