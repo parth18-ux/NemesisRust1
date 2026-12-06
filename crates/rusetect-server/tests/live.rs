@@ -1241,7 +1241,8 @@ async fn a_lost_published_write_back_still_reports_the_block() {
 }
 
 /// A TCP relay to Redis for one instance, so the test can partition that instance alone. `mode`: 0 passes every byte,
-/// 1 drops replies (commands still reach Redis), 2 drops both ways; a dropped chunk closes that connection.
+/// 1 drops replies (commands still reach Redis), 2 drops both ways, 3 drops the next reply only (then back to 0); a
+/// dropped chunk closes that connection.
 struct Link(std::sync::Arc<std::sync::atomic::AtomicU8>, String);
 
 impl Link {
@@ -1254,7 +1255,9 @@ async fn pump(mut r: tokio::net::tcp::OwnedReadHalf, mut w: tokio::net::tcp::Own
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut buf = vec![0u8; 1 << 16];
     while let Ok(n) = r.read(&mut buf).await {
-        if n == 0 || mode.load(std::sync::atomic::Ordering::SeqCst) >= cut_at || w.write_all(&buf[..n]).await.is_err() {
+        let m = mode.load(std::sync::atomic::Ordering::SeqCst);
+        let cut = if m == 3 { cut_at == 1 && mode.compare_exchange(3, 0, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst).is_ok() } else { m >= cut_at };
+        if n == 0 || cut || w.write_all(&buf[..n]).await.is_err() {
             return;
         }
     }
@@ -1410,4 +1413,62 @@ async fn a_partitioned_instance_loses_and_duplicates_no_decision() {
             }
         }
     }
+}
+
+/// Two instances on `r`, a through a relay, and one live alert: (a, its state, b, its state, relay, alert id, con).
+async fn two_on_one_alert(r: &Redis, prefix: &str) -> (axum::Router, rusetect_server::AppRef, axum::Router, rusetect_server::AppRef, Link, String, redis::Connection) {
+    let ln = link(r).await;
+    let instance = |url: &str| {
+        let (app, shared) = app();
+        shared.state.lock().unwrap().live = rusetect_server::live::Live::redis(url, prefix).unwrap();
+        (app, shared)
+    };
+    let ((a, sa), (b, sb)) = (instance(&ln.1), instance(&r.1));
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (e1, e2) = pair_events("RT0");
+    for e in [&e1, &e2] {
+        assert_eq!(send(&b, e, now(), None).await.0, StatusCode::OK);
+    }
+    let rec: Value = serde_json::from_str(&redis::cmd("GET").arg(format!("{prefix}live:ev:{}", e2["event_id"].as_str().unwrap())).query::<String>(&mut con).unwrap()).unwrap();
+    let aid = rec["alert_id"].as_str().unwrap().to_string();
+    (a, sa, b, sb, ln, aid, con)
+}
+
+fn stored_version(con: &mut redis::Connection, prefix: &str, aid: &str) -> usize {
+    let stored: String = redis::cmd("HGET").arg(format!("{prefix}live:alerts")).arg(aid).query(con).unwrap();
+    rusetect_server::live::alert_version(&serde_json::from_str(&stored).unwrap())
+}
+
+/// A review whose write-back request was lost on a (503), retried word for word on b, is one decision: a's entry is
+/// voided when a reads the alert again, although the stored action has the same analyst, action and note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_identical_retry_on_another_instance_voids_the_lost_write_back() {
+    let Some(r) = redis_server() else { return };
+    let (a, sa, b, sb, ln, aid, mut con) = two_on_one_alert(&r, "ir:").await;
+    let v = stored_version(&mut con, "ir:", &aid);
+    let cut = ln.0.clone();
+    sa.state.lock().unwrap().live.before_cas = Some(Box::new(move || cut.store(2, std::sync::atomic::Ordering::SeqCst)));
+    assert_eq!(status_of(&a, review_at(&aid, "demo-analyst-1", "hold", "nonce-ir-a", v)).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    ln.set(0);
+    assert_eq!(status_of(&b, review_at(&aid, "demo-analyst-1", "hold", "nonce-ir-b", v)).await.0, StatusCode::OK);
+    get(&a, &format!("/api/v2/alerts/{aid}/evidence")).await;
+    assert_eq!(stored_version(&mut con, "ir:", &aid), v + 1);
+    assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1, "one stored action, one standing entry");
+    assert_eq!(voids_of(&sa, &aid)[0]["reason"], rusetect_server::live::WRITE_BACK_NOT_APPLIED);
+}
+
+/// The write-back lands but its reply is lost; the pool reconnects and sends the same compare-and-set again. That
+/// retry is the same write, so the review answers 200 and its entry stands (not 409 stale_alert_version).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resent_write_back_that_already_landed_succeeds() {
+    let Some(r) = redis_server() else { return };
+    let (a, sa, _b, sb, ln, aid, mut con) = two_on_one_alert(&r, "rs:").await;
+    let v = stored_version(&mut con, "rs:", &aid);
+    let cut = ln.0.clone();
+    sa.state.lock().unwrap().live.before_cas = Some(Box::new(move || cut.store(3, std::sync::atomic::Ordering::SeqCst)));
+    let (s, body) = status_of(&a, review_at(&aid, "demo-analyst-1", "hold", "nonce-rs-a", v)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(stored_version(&mut con, "rs:", &aid), v + 1);
+    assert!(voids_of(&sa, &aid).is_empty());
+    assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1);
 }

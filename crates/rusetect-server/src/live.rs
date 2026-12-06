@@ -122,12 +122,15 @@ const REPAIR: &str = "if redis.call('EXISTS', KEYS[5]) == 0 then return {1, '0'}
 /// its last write, so a reader can fetch only the alerts written since it last looked (Durable::rows). Every write to
 /// `live:alerts` goes through APPLY or this. Compare-and-set: the write lands only while the stored alert is still `prev`
 /// (the value the caller acted on, '' when absent); otherwise -1 and nothing is written (another instance acted first).
+/// Idempotent: a stored value already equal to `alert` answers 0 (a retry after a lost reply; its action ids make it unique).
 /// KEYS alerts alerts_rev alerts_n alerts_history; ARGV alert_id alert marker prev.
 fn save_alert_script() -> &'static str {
     static S: OnceLock<String> = OnceLock::new();
     S.get_or_init(|| format!("{MARK_ALERT}if bad_type(KEYS[1], 'hash') or not alert_index_ok(KEYS[2], KEYS[3], KEYS[4]) then \
         return redis.error_reply('invalid alert index metadata') end \
-        if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[4] then return -1 end \
+        local cur = redis.call('HGET', KEYS[1], ARGV[1]) or '' \
+        if cur == ARGV[2] then return 0 end \
+        if cur ~= ARGV[4] then return -1 end \
         mark_alert(KEYS[2], KEYS[3], KEYS[4], ARGV[1], ARGV[3]) \
         return redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])"))
 }
@@ -450,9 +453,9 @@ pub struct Live {
     /// Redis mode: attempts whose commit outcome was unknown (store unreachable), by event id; their desk-chain entries
     /// still in the log are voided if a later attempt finds the event uncommitted (`settle_unknown`)
     unsettled: IndexMap<String, Attempt>,
-    /// Redis mode: analyst actions whose write-back outcome was unknown (store error), by alert id: (the actions the
-    /// write-back carried, its desk-chain entries); settled when this instance next reads the stored alert
-    unsettled_actions: IndexMap<String, (Value, Vec<(Value, Value)>)>,
+    /// Redis mode: analyst actions whose write-back outcome was unknown (store error), by alert id: (the ids of the
+    /// actions the write-back added, its desk-chain entries); settled when this instance next reads the stored alert
+    unsettled_actions: IndexMap<String, (Vec<Value>, Vec<(Value, Value)>)>,
     /// Tests: runs once in `act_on_alert` after the action and before the Redis compare-and-set, without the state lock,
     /// so a test can make another write land first and lose the race deterministically.
     /// Public in production builds: `cfg(test)` would hide it from the integration tests (a separate crate); it is always None there.
@@ -849,13 +852,12 @@ fn void_action(s: &mut AppState, id: &str, added: &[(Value, Value)], reason: &st
 pub const WRITE_BACK_NOT_APPLIED: &str = "write_back_not_applied";
 
 /// An action on `id` whose write-back outcome was unknown, now that the stored alert is read again: its entries stand
-/// if the stored actions begin with the ones it wrote, else a void entry names them.
+/// if the stored actions hold every action id it wrote, else a void entry names them. A stored action without an id
+/// (written before ids) never matches, so it cannot pass for ours.
 fn settle_action(s: &mut AppState, id: &str, stored: Option<&Value>) {
     let Some((ours, added)) = s.live.unsettled_actions.shift_remove(id) else { return };
-    let ours = ours.as_array().map(Vec::as_slice).unwrap_or_default();
-    // shortcut: an identical action (same analyst, action and note) at the same place written by another instance reads as
-    // ours; upgrade to a per-action id if two instances ever race the very same action
-    if !stored.and_then(|a| a["actions"].as_array()).is_some_and(|x| x.starts_with(ours)) {
+    let held = stored.and_then(|a| a["actions"].as_array()).map(Vec::as_slice).unwrap_or_default();
+    if !ours.iter().all(|o| held.iter().any(|x| x.get("id") == Some(o))) {
         void_action(s, id, &added, WRITE_BACK_NOT_APPLIED);
     }
 }
@@ -903,7 +905,7 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
     };
     let _io = d.alert_io.write().unwrap_or_else(|p| p.into_inner());
     let prev = d.get_alert_raw(id)?;
-    let (out, save, added, hook) = {
+    let (out, save, pending, hook) = {
         let mut s = lock(&app.state);
         let stored: Option<Value> = prev.as_deref().and_then(|v| serde_json::from_str(v).ok());
         settle_action(&mut s, id, stored.as_ref());
@@ -912,10 +914,22 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
         }
         check_version(&s, id, expected)?;
         let mark = s.desk.log.len();
+        let before = s.desk.alerts.get(id).map_or(0, alert_version);
         let out = act(&mut s)?;
+        // a server-generated id on each action this call added: settle_action and the idempotent write-back match by it,
+        // so an identical action from another instance is never taken for this one
+        let mut ids = vec![];
+        if let Some(mut acted) = s.desk.alerts.get(id).cloned() {
+            for o in acted["actions"].as_array_mut().into_iter().flatten().skip(before).filter_map(Value::as_object_mut) {
+                let i = json!(alert_marker());
+                o.insert("id".into(), i.clone());
+                ids.push(i);
+            }
+            s.desk.alerts.insert(id.to_string(), acted);
+        }
         // the desk-chain entries this action added, by seq and hash: they are voided by name if the write-back loses
         let added = chain_ids(&s.desk.log, mark);
-        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()), added, s.live.before_cas.take())
+        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()), (ids, added), s.live.before_cas.take())
     };
     if let Some(h) = hook {
         h();
@@ -929,8 +943,7 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
             // of it settles this action's entries
             let mut s = lock(&app.state);
             s.desk.alerts.remove(id);
-            let ours = serde_json::from_str::<Value>(&a).map(|v| v["actions"].clone()).unwrap_or_default();
-            s.live.unsettled_actions.insert(id.to_string(), (ours, added.clone()));
+            s.live.unsettled_actions.insert(id.to_string(), pending.clone());
             if s.live.unsettled_actions.len() > MAX_UNSETTLED {
                 s.live.unsettled_actions.shift_remove_index(0);
             }
@@ -940,7 +953,7 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
             let mut s = lock(&app.state);
             // the stored alert is the authority; the next read loads it again
             s.desk.alerts.remove(id);
-            void_action(&mut s, id, &added, STALE_ALERT_VERSION);
+            void_action(&mut s, id, &pending.1, STALE_ALERT_VERSION);
             return Err(stale(None));
         }
     }
