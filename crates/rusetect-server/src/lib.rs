@@ -12,6 +12,7 @@
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
+//!   /api/v2/ai/status    AI gateway status; other /api/v2/ai/* paths answer 503 until it is configured (ai.rs)
 //!   /api/v2/onboard      L0 onboarding gate for a new account application (Feedzai BAF schema)
 //!   /docs                OpenAPI docs (Swagger UI), /openapi.json
 //!
@@ -21,6 +22,7 @@
 // and min/max chains keep Python's NaN behaviour where clamp() would panic or differ.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::if_same_then_else, clippy::manual_clamp, clippy::type_complexity)]
 #![allow(clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
+pub mod ai;
 pub mod inputs;
 pub mod intel;
 pub mod live;
@@ -107,6 +109,8 @@ pub struct AppState {
     pub msg_seq: u64,
     /// sha256 of each SERVED_MODELS file as read at start-up (null if absent), reported by /api/health
     pub models_sha256: Value,
+    /// AI gateway (rusetect-ai, docs/AI.md); None when no provider key is set
+    pub ai: Option<rusetect_ai::Gateway>,
 }
 
 /// The served payment model files, the set research/out/payment_baseline.json pins (docs/RUNBOOK.md section 10).
@@ -197,6 +201,11 @@ impl AppState {
             msg_log: Default::default(),
             msg_seq: 0,
             models_sha256,
+            // check_config refuses to start on a bad AI configuration; here (tests, workers) it only turns the gateway off
+            ai: ai::from_env().unwrap_or_else(|e| {
+                eprintln!("{NAME} AI gateway off: {e}");
+                None
+            }),
         }
     }
 
@@ -482,7 +491,9 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/model-card", get(v2_model_card))
         .route("/v2/stats", get(v2_stats))
         .route("/v2/demo/reset", post(demo_reset))
-        .route("/v2/demo/next", post(demo_next));
+        .route("/v2/demo/next", post(demo_next))
+        .route("/v2/ai/status", get(ai::status))
+        .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()
         .route("/", get(|s| page(s, "index.html")))
         .route("/console", get(|s| page(s, "console.html")))
@@ -592,6 +603,9 @@ pub fn check_config() -> std::io::Result<()> {
     let missing = missing_production_secrets(|k| std::env::var(k).ok());
     if !missing.is_empty() {
         return err(format!("{} not set", missing.join(", ")));
+    }
+    if let Err(e) = ai::from_env() {
+        return err(e.to_string());
     }
     bad_redis_url(|k| std::env::var(k).ok()).map_or(Ok(()), err)
 }

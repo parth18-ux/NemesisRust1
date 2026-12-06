@@ -137,6 +137,7 @@ const ROUTES: &[(&str, &str, &str, Option<&str>, &[(&str, &str, &str)])] = &[
     ("post", "/api/v2/payee/check", "Payee name check (confirmation of payee), against authorised push payment scams. Compares the name the payer entered with the account holder name (from the bank's records; passed in here) using the sanctions matcher v2, and returns verdict (match, close_match with suggested_name, or no_match), score in [0, 1] and a short reason. A name on the wrong account type (account_type given) is at most close_match. Thresholds fitted on validation in research/out/payee_check_eval.json.", Some("PayeeCheckIn"), &[]),
     ("get", "/api/v2/alerts/summary", "How many messages were scored, pushed, or suppressed (and why); how many payments a lure escalated.", None, &[]),
     ("get", "/api/v2/message-model", "Message model evaluation", None, &[]),
+    ("get", "/api/v2/ai/status", "AI gateway status: configured or not, providers with a key (names only, never keys), routes per task profile in fallback order, the capabilities each profile needs, and the model capability registry. Every other /api/v2/ai/* path answers 503 {\"ai\":\"not_configured\"} until a provider key is set.", None, &[]),
     ("post", "/api/v2/payments/batch", "Score up to 20,000 payments (sorted by timestamp)", None, &[]),
     ("get", "/api/v2/cases", "Current ring cases", None, &[("limit", "query", "integer")]),
     ("post", "/api/v2/onboard", "L0 onboarding gate for a new account application (Feedzai BAF schema)", Some("ApplicationIn"), &[]),

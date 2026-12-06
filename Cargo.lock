@@ -1205,6 +1205,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusetect-ai"
+version = "2.2.0"
+dependencies = [
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "rusetect-server"
 version = "2.2.0"
 dependencies = [
@@ -1224,6 +1235,7 @@ dependencies = [
  "rand",
  "redis",
  "rusetect",
+ "rusetect-ai",
  "serde",
  "serde_json",
  "sha2 0.10.9",
