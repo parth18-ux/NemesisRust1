@@ -73,10 +73,12 @@ async fn health_and_pages() {
     let h = t.get("/api/health").await;
     assert_eq!(h["engine_loaded"], true);
     assert_eq!(h["commit"], rusetect_server::build_commit(|k| std::env::var(k).ok()));
-    // the served model hashes are the ones the ML-01 baseline pins
+    // the served model hashes are exactly the files the ML-01 baseline pins, with its hashes
     let base: Value = serde_json::from_str(&std::fs::read_to_string(paths::repo_root().join("research/out/payment_baseline.json")).unwrap()).unwrap();
-    for f in rusetect_server::SERVED_MODELS {
-        assert_eq!(h["models_sha256"][f], base["artifacts"][f]["sha256"], "{f}");
+    let served = h["models_sha256"].as_object().unwrap();
+    assert_eq!(served.len(), base["artifacts"].as_object().unwrap().len());
+    for (f, pin) in base["artifacts"].as_object().unwrap() {
+        assert_eq!(served[f], pin["sha256"], "{f}");
     }
     for p in ["/", "/app", "/report", "/docs"] {
         assert_eq!(t.req("GET", p, None, &[]).await.0, StatusCode::OK, "{p}");
@@ -1059,4 +1061,29 @@ async fn untested_routes_answer_over_http() {
     assert!(s == StatusCode::OK && v.as_array().unwrap().iter().any(|c| c["payees"] == json!(["0300:COLL"])), "campaigns {s} {v}");
     let (s, v, _) = t.req("GET", "/api/v2/cases?limit=5", None, &[]).await;
     assert!(s == StatusCode::OK && v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|c| c["case_id"].is_string())), "cases {s} {v}");
+}
+
+/// ML-05: the files health hashes follow config (hardening.json's "model", l2_mode mean3's l3_xgb.json), not a fixed list.
+#[test]
+fn payment_files_follow_config() {
+    let src = paths::models_dir();
+    let dir = std::env::temp_dir().join(format!("rusetect-payment-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["cascade_config.json", "l0_config.json", "l0_onboarding_lgbm.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json", "hardening.json"] {
+        std::fs::copy(src.join(f), dir.join(f)).unwrap();
+    }
+    // hardening.json names hardening_xgb.json, absent here: loading fails rather than serve without it
+    assert!(rusetect::Engine::new(&dir, true).is_err());
+    std::fs::copy(src.join("hardening_xgb.json"), dir.join("hardening_alt.json")).unwrap();
+    std::fs::copy(src.join("l2_xgb.json"), dir.join("l3_xgb.json")).unwrap();
+    let edit = |f: &str, k: &str, v: Value| {
+        let mut j: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(f)).unwrap()).unwrap();
+        j[k] = v;
+        std::fs::write(dir.join(f), j.to_string()).unwrap();
+    };
+    edit("hardening.json", "model", json!("hardening_alt.json"));
+    edit("cascade_config.json", "l2_mode", json!("mean3"));
+    let files = rusetect::Engine::new(&dir, true).unwrap().models.unwrap().payment_files();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(files, ["cascade_config.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json", "hardening.json", "hardening_alt.json", "l3_xgb.json"]);
 }
