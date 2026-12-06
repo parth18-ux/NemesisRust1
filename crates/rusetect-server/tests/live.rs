@@ -1239,3 +1239,239 @@ async fn a_lost_published_write_back_still_reports_the_block() {
     assert_eq!(sb.state.lock().unwrap().consortium.ledger.len(), before + 1, "the block was published");
     sb.state.lock().unwrap().live.before_cas = None;
 }
+
+/// A TCP relay to Redis for one instance, so the test can partition that instance alone. `mode`: 0 passes every byte,
+/// 1 drops replies (commands still reach Redis), 2 drops both ways, 3 drops the next reply only (then back to 0); a
+/// dropped chunk closes that connection.
+struct Link(std::sync::Arc<std::sync::atomic::AtomicU8>, String);
+
+impl Link {
+    fn set(&self, mode: u8) {
+        self.0.store(mode, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+async fn pump(mut r: tokio::net::tcp::OwnedReadHalf, mut w: tokio::net::tcp::OwnedWriteHalf, mode: std::sync::Arc<std::sync::atomic::AtomicU8>, cut_at: u8) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = vec![0u8; 1 << 16];
+    while let Ok(n) = r.read(&mut buf).await {
+        let m = mode.load(std::sync::atomic::Ordering::SeqCst);
+        let cut = if m == 3 { cut_at == 1 && mode.compare_exchange(3, 0, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst).is_ok() } else { m >= cut_at };
+        if n == 0 || cut || w.write_all(&buf[..n]).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn link(r: &Redis) -> Link {
+    let target = r.1.trim_start_matches("redis://").trim_end_matches("/0").to_string();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}/0", l.local_addr().unwrap());
+    let mode = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let m = mode.clone();
+    tokio::spawn(async move {
+        while let Ok((c, _)) = l.accept().await {
+            let (m, target) = (m.clone(), target.clone());
+            tokio::spawn(async move {
+                let Ok(s) = tokio::net::TcpStream::connect(&target).await else { return };
+                let ((cr, cw), (sr, sw)) = (c.into_split(), s.into_split());
+                tokio::select! { _ = pump(cr, sw, m.clone(), 2) => {}, _ = pump(sr, cw, m, 1) => {} }
+            });
+        }
+    });
+    Link(mode, url)
+}
+
+/// Send every event to its instance (`to(i)`) at once; returns (event, status, body, replayed) in input order.
+async fn send_all(evs: Vec<Value>, to: impl Fn(usize) -> axum::Router) -> Vec<(Value, StatusCode, Value, bool)> {
+    let tasks: Vec<_> = evs.into_iter().enumerate().map(|(i, e)| {
+        let app = to(i);
+        tokio::spawn(async move {
+            let (s, b, rp) = send(&app, &e, now(), None).await;
+            (e, s, b, rp)
+        })
+    }).collect();
+    let mut out = vec![];
+    for t in tasks {
+        out.push(t.await.unwrap());
+    }
+    out
+}
+
+/// P-02 failure test. Two instances share one Redis; instance a reaches it through a relay the test cuts. Signed
+/// ingests (each event delivered to both instances at once) and concurrent reviews run before, during and after a
+/// partition of a, including a cut right before a's review write-back (lost request) and one that drops only the
+/// reply (the write lands). Afterwards: one stored decision per event, every 2xx stored as answered, every 503
+/// absent until retried, the analyst actions stored on each alert equal the ledger entries that stand across both
+/// instances, both chains verify with voided entries kept, and every evidence pack signature verifies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_partitioned_instance_loses_and_duplicates_no_decision() {
+    let Some(r) = redis_server() else { return };
+    let ln = link(&r).await;
+    let instance = |url: &str| {
+        let (app, shared) = app();
+        shared.state.lock().unwrap().live = rusetect_server::live::Live::redis(url, "pt:").unwrap();
+        (app, shared)
+    };
+    let ((a, sa), (b, sb)) = (instance(&ln.1), instance(&r.1));
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let both = |i: usize| if i.is_multiple_of(2) { a.clone() } else { b.clone() };
+    let mut answers = vec![];
+    // 1. connected: each payment delivered to both instances at once; the second payment on a pair opens an alert
+    let pairs: Vec<(Value, Value)> = (0..8).map(|i| pair_events(&format!("PT{i}"))).collect();
+    for k in 0..2 {
+        let evs: Vec<Value> = pairs.iter().flat_map(|p| { let e = if k == 0 { &p.0 } else { &p.1 }; [e.clone(), e.clone()] }).collect();
+        answers.extend(send_all(evs, both).await);
+    }
+    assert!(answers.iter().all(|x| x.1 == StatusCode::OK || x.1 == StatusCode::CONFLICT), "connected: 200 or 409 only");
+    let mut aids: Vec<String> = vec![];
+    for (_, e) in &pairs {
+        let rec: Value = serde_json::from_str(&redis::cmd("GET").arg(format!("pt:live:ev:{}", e["event_id"].as_str().unwrap())).query::<String>(&mut con).unwrap()).unwrap();
+        aids.push(rec["alert_id"].as_str().unwrap_or_else(|| panic!("the pair window opens an alert: {rec}")).to_string());
+    }
+    let version = |con: &mut redis::Connection, aid: &str| {
+        let stored: String = redis::cmd("HGET").arg("pt:live:alerts").arg(aid).query(con).unwrap();
+        rusetect_server::live::alert_version(&serde_json::from_str(&stored).unwrap())
+    };
+    // concurrent reviews on both instances from one version: one decision each
+    let races: Vec<_> = aids[..4].iter().map(|aid| {
+        let (a, b, aid, v) = (a.clone(), b.clone(), aid.clone(), version(&mut con, aid));
+        tokio::spawn(async move { race(&a, &b, &aid, v, &format!("pt-{aid}")).await })
+    }).collect();
+    for t in races {
+        t.await.unwrap();
+    }
+    // 2. a partitioned: its ingests and reviews fail closed and leave nothing in Redis; b carries on, and the senders
+    // fail over to b
+    ln.set(2);
+    let refused = send_all((0..6).map(|i| event(&format!("pq-{i}"), &format!("PQ{i}"))).collect(), |_| a.clone()).await;
+    assert!(refused.iter().all(|x| x.1 == StatusCode::SERVICE_UNAVAILABLE), "a fails closed");
+    for (e, ..) in &refused {
+        let held: Option<String> = redis::cmd("GET").arg(format!("pt:live:ev:{}", e["event_id"].as_str().unwrap())).query(&mut con).unwrap();
+        assert_eq!(held, None, "a 503 leaves no record or claim");
+    }
+    let v4 = version(&mut con, &aids[4]);
+    let (s, body) = status_of(&a, review_at(&aids[4], "demo-analyst-1", "hold", "nonce-pt-a4", v4)).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(status_of(&b, review_at(&aids[4], "demo-analyst-2", "hold", "nonce-pt-b4", v4)).await.0, StatusCode::OK);
+    answers.extend(send_all(refused.iter().map(|x| x.0.clone()).chain((0..6).map(|i| event(&format!("pb-{i}"), &format!("PB{i}")))).collect(), |_| b.clone()).await);
+    answers.extend(refused);
+    // 3. the link drops at a's write-back: the request is lost (aids[5]) or only its reply (aids[6], the write lands)
+    for (k, mode) in [(5, 2), (6, 1)] {
+        ln.set(0);
+        let cut = ln.0.clone();
+        sa.state.lock().unwrap().live.before_cas = Some(Box::new(move || cut.store(mode, std::sync::atomic::Ordering::SeqCst)));
+        let (s, body) = status_of(&a, review_at(&aids[k], "demo-analyst-1", "hold", &format!("nonce-pt-c{k}"), version(&mut con, &aids[k]))).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    }
+    // 4. restored: the senders retry on a (replays of b's decisions), and both instances act on the alerts again
+    ln.set(0);
+    let retried = send_all(answers.iter().filter(|x| x.1 == StatusCode::SERVICE_UNAVAILABLE).map(|x| x.0.clone()).collect(), |_| a.clone()).await;
+    assert!(retried.iter().all(|x| x.1 == StatusCode::OK && x.3), "every refused event was decided once, on b");
+    answers.extend(retried);
+    for (k, who) in [(5, &b), (6, &b), (7, &a)] {
+        let v = version(&mut con, &aids[k]);
+        let (s, body) = status_of(who, review_at(&aids[k], "demo-analyst-2", "verify", &format!("nonce-pt-d{k}"), v)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+    }
+    // reconciliation: one decision per event, stored as answered
+    let ledger: Vec<Value> = redis::cmd("LRANGE").arg("pt:live:ledger").arg(0).arg(-1).query::<Vec<String>>(&mut con).unwrap()
+        .iter().map(|x| serde_json::from_str(x).unwrap()).collect();
+    let mut ids: Vec<&str> = answers.iter().map(|x| x.0["event_id"].as_str().unwrap()).collect();
+    ids.sort();
+    ids.dedup();
+    for id in &ids {
+        let fresh: Vec<&Value> = answers.iter().filter(|x| x.0["event_id"] == *id && x.1 == StatusCode::OK && !x.3).map(|x| &x.2).collect();
+        assert_eq!(fresh.len(), 1, "{id}: decided exactly once");
+        let stored: Value = serde_json::from_str(&redis::cmd("GET").arg(format!("pt:live:ev:{id}")).query::<String>(&mut con).unwrap()).unwrap();
+        for x in answers.iter().filter(|x| x.0["event_id"] == *id && x.1 == StatusCode::OK) {
+            assert_eq!(x.2, stored, "{id}: every 2xx is the stored decision");
+        }
+        assert_eq!(ledger.iter().filter(|e| e["event_id"] == *id).count(), 1, "{id}: one live:ledger entry");
+    }
+    // the analyst actions stored on each alert are exactly the ledger entries that stand across the two instances
+    for aid in &aids {
+        let stored: Value = serde_json::from_str(&redis::cmd("HGET").arg("pt:live:alerts").arg(aid).query::<String>(&mut con).unwrap()).unwrap();
+        for (app, shared) in [(&a, &sa), (&b, &sb)] {
+            // each instance's evidence pack is signed: the signature verifies against that instance's key
+            let pack = get(app, &format!("/api/v2/alerts/{aid}/evidence")).await;
+            let fields = json!({"pack_hash": pack["pack_hash"], "alert_id": aid});
+            assert_eq!(post(app, "/api/v2/verify", json!({"signed_fields": fields, "signature": pack["signature"]["signature"]})).await["valid"], true, "{pack}");
+            assert!(shared.state.lock().unwrap().desk.verify_chain());
+        }
+        assert_eq!(actions_logged(&sa, aid) + actions_logged(&sb, aid), rusetect_server::live::alert_version(&stored), "{aid}: {stored}");
+    }
+    assert_eq!(voids_of(&sa, &aids[5]).len(), 1, "a's lost write-back is voided");
+    assert!(voids_of(&sa, &aids[6]).is_empty(), "a's write-back that landed stands");
+    // voided entries are kept, under their seq and hash
+    for s in [&sa, &sb] {
+        let log = &s.state.lock().unwrap().desk.log;
+        assert!(log.windows(2).all(|w| w[0]["seq"].as_u64() < w[1]["seq"].as_u64()));
+        for v in log.iter().filter(|e| e["type"] == "alert_action_void") {
+            for (q, h) in v["voided_seqs"].as_array().unwrap().iter().zip(v["voids"].as_array().unwrap()) {
+                assert_eq!(&log[q.as_u64().unwrap() as usize - 1]["hash"], h);
+            }
+        }
+    }
+}
+
+/// Two instances on `r`, a through a relay, and one live alert: (a, its state, b, its state, relay, alert id, con).
+async fn two_on_one_alert(r: &Redis, prefix: &str) -> (axum::Router, rusetect_server::AppRef, axum::Router, rusetect_server::AppRef, Link, String, redis::Connection) {
+    let ln = link(r).await;
+    let instance = |url: &str| {
+        let (app, shared) = app();
+        shared.state.lock().unwrap().live = rusetect_server::live::Live::redis(url, prefix).unwrap();
+        (app, shared)
+    };
+    let ((a, sa), (b, sb)) = (instance(&ln.1), instance(&r.1));
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (e1, e2) = pair_events("RT0");
+    for e in [&e1, &e2] {
+        assert_eq!(send(&b, e, now(), None).await.0, StatusCode::OK);
+    }
+    let rec: Value = serde_json::from_str(&redis::cmd("GET").arg(format!("{prefix}live:ev:{}", e2["event_id"].as_str().unwrap())).query::<String>(&mut con).unwrap()).unwrap();
+    let aid = rec["alert_id"].as_str().unwrap().to_string();
+    (a, sa, b, sb, ln, aid, con)
+}
+
+fn stored_version(con: &mut redis::Connection, prefix: &str, aid: &str) -> usize {
+    let stored: String = redis::cmd("HGET").arg(format!("{prefix}live:alerts")).arg(aid).query(con).unwrap();
+    rusetect_server::live::alert_version(&serde_json::from_str(&stored).unwrap())
+}
+
+/// A review whose write-back request was lost on a (503), retried word for word on b, is one decision: a's entry is
+/// voided when a reads the alert again, although the stored action has the same analyst, action and note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_identical_retry_on_another_instance_voids_the_lost_write_back() {
+    let Some(r) = redis_server() else { return };
+    let (a, sa, b, sb, ln, aid, mut con) = two_on_one_alert(&r, "ir:").await;
+    let v = stored_version(&mut con, "ir:", &aid);
+    let cut = ln.0.clone();
+    sa.state.lock().unwrap().live.before_cas = Some(Box::new(move || cut.store(2, std::sync::atomic::Ordering::SeqCst)));
+    assert_eq!(status_of(&a, review_at(&aid, "demo-analyst-1", "hold", "nonce-ir-a", v)).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    ln.set(0);
+    let (s, body) = status_of(&b, review_at(&aid, "demo-analyst-1", "hold", "nonce-ir-b", v)).await;
+    assert_eq!(s, StatusCode::OK);
+    get(&a, &format!("/api/v2/alerts/{aid}/evidence")).await;
+    assert_eq!(stored_version(&mut con, "ir:", &aid), v + 1);
+    assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1, "one stored action, one standing entry");
+    assert_eq!(voids_of(&sa, &aid)[0]["reason"], rusetect_server::live::WRITE_BACK_NOT_APPLIED);
+    let stored: Value = serde_json::from_str(&redis::cmd("HGET").arg("ir:live:alerts").arg(&aid).query::<String>(&mut con).unwrap()).unwrap();
+    assert!(stored["actions"][v]["id"].is_string() && body["actions"][v]["id"] == stored["actions"][v]["id"], "the 200 body is the alert as stored, action id included");
+}
+
+/// The write-back lands but its reply is lost; the pool reconnects and sends the same compare-and-set again. That
+/// retry is the same write, so the review answers 200 and its entry stands (not 409 stale_alert_version).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resent_write_back_that_already_landed_succeeds() {
+    let Some(r) = redis_server() else { return };
+    let (a, sa, _b, sb, ln, aid, mut con) = two_on_one_alert(&r, "rs:").await;
+    let v = stored_version(&mut con, "rs:", &aid);
+    let cut = ln.0.clone();
+    sa.state.lock().unwrap().live.before_cas = Some(Box::new(move || cut.store(3, std::sync::atomic::Ordering::SeqCst)));
+    let (s, body) = status_of(&a, review_at(&aid, "demo-analyst-1", "hold", "nonce-rs-a", v)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(stored_version(&mut con, "rs:", &aid), v + 1);
+    assert!(voids_of(&sa, &aid).is_empty());
+    assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1);
+}

@@ -1074,7 +1074,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
         }
         let nonce_ok = |s: &mut AppState| if s.nonces.use_nonce(nonce.as_deref()) { Ok(()) } else { Err(ApiError::new(409, "X-Nonce missing or already used")) };
         // the block reaches other banks only once it stands: publish after the compare-and-set, never inside `act`
-        let (alert, publish) = live::act_on_alert(&app, &alert_id, expected, nonce_ok, |s| {
+        let ((alert, publish), stored) = live::act_on_alert_stored(&app, &alert_id, expected, nonce_ok, |s| {
             let a = s.desk.act(&alert_id, &who.analyst, &action, &note).map_err(review_err)?;
             let unpublished = a.get("published").map(|p| p.is_null() || p == &json!(false) || p == &json!(0)).unwrap_or(true);
             let p = &a["payment"];
@@ -1082,6 +1082,8 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
                 .then(|| format!("{}:{}", p["to_bank"].as_str().unwrap_or(""), p["to_account"].as_str().unwrap_or("")));
             Ok((a, ident))
         })?;
+        // as stored: in Redis mode the new action's id is added after `act`
+        let alert = stored.unwrap_or(alert);
         let Some(ident) = publish else { return ok(alert) };
         let res = live::with_alert(&app, &alert_id, |s| {
             let pack_hash = s.desk.evidence(&alert_id).and_then(|e| e["pack_hash"].as_str().map(String::from));
@@ -1091,7 +1093,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
         let mut tries = 0;
         loop {
             tries += 1;
-            let r = live::act_on_alert(&app, &alert_id, None, |_| Ok(()), |s| {
+            let r = live::act_on_alert_stored(&app, &alert_id, None, |_| Ok(()), |s| {
                 // the block stands even when the ledger refuses the entry (e.g. full); the alert records why it was not shared
                 match &res {
                     Ok(e) => {
@@ -1104,7 +1106,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
                         s.desk.system_event(&alert_id, "consortium_publish_failed", "system", m, false).map_err(review_err)?;
                     }
                 }
-                ok(s.desk.alerts[&alert_id].clone())
+                Ok(s.desk.alerts[&alert_id].clone())
             });
             match r {
                 Err(e) if tries < 3 && e.detail["code"] == live::STALE_ALERT_VERSION => continue,
@@ -1115,7 +1117,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
                     a["warning"] = json!("published_record_not_saved");
                     return ok(a);
                 }
-                r => return r,
+                Ok((a, stored)) => return ok(stored.unwrap_or(a)),
             }
         }
     }).await
