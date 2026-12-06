@@ -48,7 +48,7 @@ mod tests {
             "down"
         }
         fn complete<'a>(&'a self, _req: &'a ChatReq) -> BoxFuture<'a, Result<ChatResp, AiError>> {
-            Box::pin(future::ready(Err(AiError::Unavailable("down".into()))))
+            Box::pin(future::ready(Err(AiError::Unavailable("down".into(), None))))
         }
         fn stream<'a>(&'a self, _req: &'a ChatReq) -> BoxStream<'a, Result<Delta, AiError>> {
             stream::empty().boxed()
@@ -62,9 +62,9 @@ mod tests {
         assert_eq!(p.complete(&req()).await.unwrap().parts.len(), 2);
         let got: Vec<_> = p.stream(&req()).collect().await;
         assert_eq!(got, vec![Ok(Delta::Text("ok".into())), Ok(Delta::Part(call)), Ok(Delta::End(StopReason::EndTurn))]);
-        let p = MockProvider { answer: Err(AiError::RateLimited("slow down".into())) };
-        assert_eq!(p.complete(&req()).await.unwrap_err(), AiError::RateLimited("slow down".into()));
-        assert_eq!(p.stream(&req()).collect::<Vec<_>>().await, vec![Err(AiError::RateLimited("slow down".into()))]);
+        let p = MockProvider { answer: Err(AiError::RateLimited("slow down".into(), None)) };
+        assert_eq!(p.complete(&req()).await.unwrap_err(), AiError::RateLimited("slow down".into(), None));
+        assert_eq!(p.stream(&req()).collect::<Vec<_>>().await, vec![Err(AiError::RateLimited("slow down".into(), None))]);
     }
 
     #[tokio::test]
@@ -75,7 +75,7 @@ mod tests {
         for p in &ps {
             got.push((p.id().to_string(), p.complete(&r).await.map(|c| c.parts.len())));
         }
-        assert_eq!(got, [("down".to_string(), Err(AiError::Unavailable("down".into()))), ("mock".to_string(), Ok(1))]);
+        assert_eq!(got, [("down".to_string(), Err(AiError::Unavailable("down".into(), None))), ("mock".to_string(), Ok(1))]);
     }
 
     #[test]

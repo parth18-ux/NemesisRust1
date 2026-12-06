@@ -12,7 +12,7 @@
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
-//!   /api/v2/ai/status    AI gateway status; other /api/v2/ai/* paths are 404 until AI-02 adds task endpoints (ai.rs)
+//!   /api/v2/ai/status    AI gateway status; other /api/v2/ai/* paths are 404 until a later AI change adds task endpoints (ai.rs)
 //!   /api/v2/onboard      L0 onboarding gate for a new account application (Feedzai BAF schema)
 //!   /docs                OpenAPI docs (Swagger UI), /openapi.json
 //!

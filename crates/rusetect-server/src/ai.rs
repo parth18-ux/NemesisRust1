@@ -1,6 +1,6 @@
 //! AI gateway routes (docs/AI.md). `GET /api/v2/ai/status` says whether a gateway is configured, which providers
 //! have keys (names only), the routes, routes dropped at start-up (`errors`), and what each registry model can do.
-//! No task endpoint exists yet: AI-02 adds them, and each answers `503 {"ai":"not_configured"}` through `route` when
+//! No task endpoint exists yet: a later AI change adds them, and each answers `503 {"ai":"not_configured"}` through `route` when
 //! its profile has no working route. Every other `/api/v2/ai/*` path is `404`.
 use crate::{ok, with_state, ApiError, ApiResult, AppRef, PyJson};
 use axum::extract::State;
@@ -45,7 +45,7 @@ pub async fn status(State(app): State<AppRef>) -> ApiResult {
     with_state(app, |st| ok(status_json(st.ai.as_ref()))).await
 }
 
-/// Any other `/api/v2/ai/*` path: `404`, configured or not. Only real task handlers (AI-02) answer `503`, via `route`.
+/// Any other `/api/v2/ai/*` path: `404`, configured or not. Only real task handlers (still to come) answer `503`, via `route`.
 pub async fn other() -> Response {
     ApiError::new(404, "Not Found").into_response()
 }

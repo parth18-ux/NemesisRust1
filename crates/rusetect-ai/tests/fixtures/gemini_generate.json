@@ -1,0 +1,7 @@
+{"_fixture": "hand-made, following the documented generateContent response format; not a recorded provider response",
+ "candidates": [{"index": 0, "finishReason": "STOP",
+   "content": {"role": "model", "parts": [
+     {"text": "Checking."},
+     {"functionCall": {"name": "lookup", "args": {"acct": "7"}}, "thoughtSignature": "c2ln"}]}}],
+ "usageMetadata": {"promptTokenCount": 90, "candidatesTokenCount": 20, "thoughtsTokenCount": 10, "totalTokenCount": 120},
+ "modelVersion": "gemini-test"}

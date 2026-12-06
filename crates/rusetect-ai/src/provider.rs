@@ -5,6 +5,7 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -14,7 +15,9 @@ pub enum Role {
     Assistant,
 }
 
-/// One piece of a message. Attachments are referenced by id, never inlined, so requests stay small and loggable.
+/// One piece of a message. Attachments are referenced by id (`AttachmentRef`) so requests stay small and loggable;
+/// the caller resolves a reference to `Inline` just before the request goes to a provider, and adapters refuse an
+/// unresolved reference.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -23,6 +26,8 @@ pub enum Part {
     ToolCall { id: String, name: String, input: Value },
     ToolResult { id: String, content: Value, is_error: bool },
     AttachmentRef { id: String, media_type: String },
+    /// attachment bytes, base64 (no line breaks), e.g. `image/png` or `application/pdf`
+    Inline { media_type: String, data: String },
     /// A provider-specific block passed back unchanged on the next turn to the same provider (for example an
     /// Anthropic thinking block, which must be replayed as received); `ChatReq::drop_opaque_except` removes it on a
     /// provider switch.
@@ -122,10 +127,11 @@ pub enum Delta {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum AiError {
+    /// the provider's `retry-after`, when it sent one
     #[error("rate limited: {0}")]
-    RateLimited(String),
+    RateLimited(String, Option<Duration>),
     #[error("provider unavailable: {0}")]
-    Unavailable(String),
+    Unavailable(String, Option<Duration>),
     #[error("refused by the model: {0}")]
     Refused(String),
     #[error("bad request: {0}")]

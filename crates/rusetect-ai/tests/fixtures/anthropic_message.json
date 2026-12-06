@@ -1,0 +1,9 @@
+{"_fixture": "hand-made, following the documented Messages API response format; not a recorded provider response",
+ "id": "msg_fixture01", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+ "content": [
+  {"type": "thinking", "thinking": "", "signature": "EqQBCkgIARABGAIi"},
+  {"type": "text", "text": "Checking the account."},
+  {"type": "tool_use", "id": "toolu_01A", "name": "lookup", "input": {"acct": "7"}}
+ ],
+ "stop_reason": "tool_use", "stop_sequence": null, "stop_details": null,
+ "usage": {"input_tokens": 412, "output_tokens": 96}}

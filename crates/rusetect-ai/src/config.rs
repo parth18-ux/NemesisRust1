@@ -1,8 +1,13 @@
 //! Gateway configuration, read only from the environment (docs/AI.md). Keys never leave this module except through
 //! `Gateway::key`; `Debug` hides them. With no provider key the gateway is off (`None`) and the server says so.
+use crate::http::{self, Timeouts};
+use crate::provider::Provider;
 use crate::registry::{Profile, Registry, RouteError};
+use crate::{anthropic, gemini, openai_compat};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// (provider name, env var holding its key)
 const KEY_VARS: [(&str, &str); 3] = [("anthropic", "ANTHROPIC_API_KEY"), ("openai", "OPENAI_API_KEY"), ("gemini", "GEMINI_API_KEY")];
@@ -10,6 +15,8 @@ const SELFHOSTED: &str = "selfhosted";
 const SELFHOSTED_URL: &str = "RUSETECT_AI_SELFHOSTED_URL";
 const SELFHOSTED_KEY: &str = "RUSETECT_AI_SELFHOSTED_KEY";
 const ROUTES: &str = "RUSETECT_AI_ROUTES";
+const CONNECT_TIMEOUT: &str = "RUSETECT_AI_CONNECT_TIMEOUT_SECS";
+const TOTAL_TIMEOUT: &str = "RUSETECT_AI_TIMEOUT_SECS";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
@@ -25,6 +32,10 @@ pub enum ConfigError {
     ProviderNotConfigured(String),
     #[error("RUSETECT_AI_ROUTES: {0}")]
     Route(#[from] RouteError),
+    #[error("{0} is not a whole number of seconds above 0")]
+    BadTimeout(&'static str),
+    #[error("AI HTTP client: {0}")]
+    Http(String),
 }
 
 /// One step of a route's fallback chain.
@@ -47,6 +58,8 @@ struct Creds {
 
 pub struct Gateway {
     providers: BTreeMap<&'static str, Creds>,
+    adapters: BTreeMap<&'static str, Arc<dyn Provider>>,
+    pub timeouts: Timeouts,
     /// profile -> targets in fallback order
     pub routes: BTreeMap<Profile, Vec<Target>>,
     /// routes dropped at start-up, and why (names and targets only, never a key)
@@ -55,7 +68,7 @@ pub struct Gateway {
 
 impl fmt::Debug for Gateway {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Gateway").field("providers", &self.providers.keys().collect::<Vec<_>>()).field("routes", &self.routes).field("errors", &self.errors).finish()
+        f.debug_struct("Gateway").field("providers", &self.providers.keys().collect::<Vec<_>>()).field("timeouts", &self.timeouts).field("routes", &self.routes).field("errors", &self.errors).finish()
     }
 }
 
@@ -90,7 +103,40 @@ impl Gateway {
                 Err(e) => errors.push(e),
             }
         }
-        Some(Gateway { providers, routes, errors })
+        let mut timeouts = Timeouts::default();
+        for (var, slot) in [(CONNECT_TIMEOUT, &mut timeouts.connect), (TOTAL_TIMEOUT, &mut timeouts.total)] {
+            match env(var).map(|v| v.trim().parse::<u64>()) {
+                None => {}
+                Some(Ok(n)) if n > 0 => *slot = Duration::from_secs(n),
+                Some(_) => errors.push(ConfigError::BadTimeout(var)),
+            }
+        }
+        let adapters = match http::client(timeouts) {
+            Ok(c) => Self::adapters(&providers, c),
+            Err(e) => {
+                errors.push(ConfigError::Http(e.to_string()));
+                BTreeMap::new()
+            }
+        };
+        Some(Gateway { providers, adapters, timeouts, routes, errors })
+    }
+
+    /// One adapter per provider with a key (self-hosted: a URL), sharing one HTTP client.
+    fn adapters(providers: &BTreeMap<&'static str, Creds>, c: reqwest::Client) -> BTreeMap<&'static str, Arc<dyn Provider>> {
+        providers.iter().map(|(name, cr)| {
+            let a: Arc<dyn Provider> = match *name {
+                "anthropic" => Arc::new(anthropic::Anthropic::new(c.clone(), anthropic::BASE_URL, &cr.key)),
+                "gemini" => Arc::new(gemini::Gemini::new(c.clone(), gemini::BASE_URL, &cr.key)),
+                "openai" => Arc::new(openai_compat::OpenAiCompat::new("openai", c.clone(), openai_compat::BASE_URL, &cr.key)),
+                _ => Arc::new(openai_compat::OpenAiCompat::new(SELFHOSTED, c.clone(), cr.url.as_deref().unwrap_or_default(), &cr.key)),
+            };
+            (*name, a)
+        }).collect()
+    }
+
+    /// The adapter for a provider that has a key. Not routed yet: the router and fallback arrive in AI-03.
+    pub fn provider(&self, name: &str) -> Option<Arc<dyn Provider>> {
+        self.adapters.get(name).cloned()
     }
 
     fn route(name: &str, chain: Vec<String>, reg: &Registry, providers: &BTreeMap<&str, Creds>) -> Result<(Profile, Vec<Target>), ConfigError> {
@@ -153,6 +199,17 @@ mod tests {
         let chain: Vec<String> = g.routes[&Profile::Reasoning].iter().map(|t| t.to_string()).collect();
         assert_eq!(chain, ["anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5"]);
         assert!(!format!("{g:?}").contains("sk-test-1"), "Debug must not show keys");
+        assert_eq!((g.provider("anthropic").unwrap().id(), g.provider("selfhosted").unwrap().id()), ("anthropic", "selfhosted"));
+        assert!(g.provider("openai").is_none(), "no key, no adapter");
+        assert_eq!(g.timeouts, Timeouts::default());
+    }
+
+    #[test]
+    fn timeouts_come_from_the_environment() {
+        let g = load(&[("GEMINI_API_KEY", "k"), ("RUSETECT_AI_CONNECT_TIMEOUT_SECS", "3"), ("RUSETECT_AI_TIMEOUT_SECS", "0")]).unwrap();
+        assert_eq!(g.timeouts, Timeouts { connect: Duration::from_secs(3), ..Timeouts::default() });
+        assert_eq!(g.errors, [ConfigError::BadTimeout("RUSETECT_AI_TIMEOUT_SECS")]);
+        assert_eq!(g.provider("gemini").unwrap().id(), "gemini");
     }
 
     #[test]

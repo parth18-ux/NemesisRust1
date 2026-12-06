@@ -1,6 +1,6 @@
 [package]
 name = "rusetect-ai"
-description = "RuseTect AI gateway: provider-neutral chat types, model capability registry and env configuration"
+description = "RuseTect AI gateway: provider-neutral chat types, model capability registry, env configuration and provider adapters"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "stream"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "net", "time"] }
