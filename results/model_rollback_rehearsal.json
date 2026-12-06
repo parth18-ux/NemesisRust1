@@ -1,0 +1,36 @@
+{
+ "what": "Model rollback rehearsal: release server served model A, swapped to model B, rolled back to A; each step's /api/health models_sha256 checked against the files the release folder holds",
+ "script": "tools/model_rollback_rehearsal.py",
+ "model_b": "copy of A with \"rehearsal_model\": \"B\" added to cascade_config.json (no second approved model exists)",
+ "promotion": "none: service/models is never written; releases live in a temporary folder",
+ "steps": [
+  {
+   "step": "serve A",
+   "release": "A",
+   "engine_loaded": true,
+   "ready_after_s": 0.52,
+   "cascade_config_sha256": "8cda2d5dc59249af415ac0fcad398201f8ae809fe804717acb012c410578e081",
+   "hash_check": "match"
+  },
+  {
+   "step": "swap to B",
+   "release": "B",
+   "engine_loaded": true,
+   "ready_after_s": 0.5,
+   "cascade_config_sha256": "771fbba94a4d2108a0b37f12a5a4dfe76f02d1a555d504e540494d5290549a8e",
+   "hash_check": "match"
+  },
+  {
+   "step": "roll back to A",
+   "release": "A",
+   "engine_loaded": true,
+   "ready_after_s": 0.5,
+   "cascade_config_sha256": "8cda2d5dc59249af415ac0fcad398201f8ae809fe804717acb012c410578e081",
+   "hash_check": "match"
+  }
+ ],
+ "files_differing_a_b": [
+  "service/models/cascade_config.json"
+ ],
+ "status": "passed"
+}
