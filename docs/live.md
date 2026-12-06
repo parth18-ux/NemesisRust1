@@ -219,10 +219,15 @@ full page, the API rebuilds the response from one authoritative snapshot.
   (the audit log is never truncated here), and a block publishes to the consortium only after the write-back lands; a client that sends `expected_version` (`docs/API.md`) is refused when it decided on an older version. A client
   that omits it is still last decision wins. When the write-back fails with a store error (Redis unreachable, or its
   reply lost) the review answers `503` and the instance drops its copy of the alert; the next time that instance reads
-  the stored alert, the action's entries stand if the stored alert holds the action, else an `alert_action_void` entry
-  with reason `write_back_not_applied` names them. A write whose reply was lost has landed although the client saw a
+  the stored alert, the action's entries stand if the stored alert holds the action (matched by the server-generated
+  `id` each action gets; a stored action without one never matches), else an `alert_action_void` entry with reason
+  `write_back_not_applied` names them, so the same review retried on another instance is one decision
+  (`an_identical_retry_on_another_instance_voids_the_lost_write_back`). The write-back is idempotent: when the pool
+  resends it after a dropped connection and the first one had landed, it succeeds
+  (`a_resent_write_back_that_already_landed_succeeds`). A write whose reply was lost has landed although the client saw a
   `503`; its retry at the old `expected_version` gets `409 stale_alert_version`. Until that next read, the instance's
-  `GET /api/v2/audit` lists the action as standing. Triage and case work take no version yet. If any error stops a published block's `published` record from being saved, the review answers `200` with `warning: "published_record_not_saved"`, not `409`. Open: a crash between the publish and that write-back leaves a published block whose alert has no `published` record, and publishing is not idempotent (a retry of the record could publish twice). The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
+  `GET /api/v2/audit` lists the action as standing; an unsettled entry stays standing if that instance never reads the
+  alert again, evicts it from its pending list (`MAX_UNSETTLED`), or restarts. Triage and case work take no version yet. If any error stops a published block's `published` record from being saved, the review answers `200` with `warning: "published_record_not_saved"`, not `409`. Open: a crash between the publish and that write-back leaves a published block whose alert has no `published` record, and publishing is not idempotent (a retry of the record could publish twice). The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
 - With Redis, scoring and Redis calls run outside the server's state lock on a small connection pool
   (`RUSETECT_LIVE_POOL`, default 2 x logical CPUs); payments that share a payer or a payee are scored one at a time
   (both accounts' stripes), and the state lock is held only for PRAMAAN, the alert and the desk chain
