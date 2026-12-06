@@ -83,8 +83,8 @@ static files, which need no key.
 | POST | `/api/v2/demo/reset` | 401 | 403 | 403 | 403 | 403 | demo mode only (`403 demo_route_refused` with configured keys); refused (`409`) once a live decision is in the ledger |
 | POST | `/api/v2/demo/next` | 401 | 403 | 403 | 403 | 403 | demo mode only (`403 demo_route_refused` with configured keys) |
 | GET | `/api/v2/ai/status` | 401 | yes | yes | yes | yes |  |
-| GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | `503` `{"ai":"not_configured"}` until a provider key is set, then `404` |
-| POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | `503` `{"ai":"not_configured"}` until a provider key is set, then `404` |
+| GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | always `404`: no AI task endpoint until AI-02 |
+| POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | always `404`: no AI task endpoint until AI-02 |
 | GET | `/` | open | open | open | open | open | page or file, no key |
 | GET | `/console` | open | open | open | open | open | page or file, no key |
 | GET | `/investigate` | open | open | open | open | open | page or file, no key |

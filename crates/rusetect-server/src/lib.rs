@@ -12,7 +12,7 @@
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
-//!   /api/v2/ai/status    AI gateway status; other /api/v2/ai/* paths answer 503 until it is configured (ai.rs)
+//!   /api/v2/ai/status    AI gateway status; other /api/v2/ai/* paths are 404 until AI-02 adds task endpoints (ai.rs)
 //!   /api/v2/onboard      L0 onboarding gate for a new account application (Feedzai BAF schema)
 //!   /docs                OpenAPI docs (Swagger UI), /openapi.json
 //!
@@ -201,11 +201,8 @@ impl AppState {
             msg_log: Default::default(),
             msg_seq: 0,
             models_sha256,
-            // check_config refuses to start on a bad AI configuration; here (tests, workers) it only turns the gateway off
-            ai: ai::from_env().unwrap_or_else(|e| {
-                eprintln!("{NAME} AI gateway off: {e}");
-                None
-            }),
+            // a bad AI route is dropped and listed by /api/v2/ai/status; it never stops fraud scoring
+            ai: ai::from_env(),
         }
     }
 
@@ -603,9 +600,6 @@ pub fn check_config() -> std::io::Result<()> {
     let missing = missing_production_secrets(|k| std::env::var(k).ok());
     if !missing.is_empty() {
         return err(format!("{} not set", missing.join(", ")));
-    }
-    if let Err(e) = ai::from_env() {
-        return err(e.to_string());
     }
     bad_redis_url(|k| std::env::var(k).ok()).map_or(Ok(()), err)
 }

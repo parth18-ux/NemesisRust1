@@ -49,45 +49,65 @@ pub struct Gateway {
     providers: BTreeMap<&'static str, Creds>,
     /// profile -> targets in fallback order
     pub routes: BTreeMap<Profile, Vec<Target>>,
+    /// routes dropped at start-up, and why (names and targets only, never a key)
+    pub errors: Vec<ConfigError>,
 }
 
 impl fmt::Debug for Gateway {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Gateway").field("providers", &self.providers.keys().collect::<Vec<_>>()).field("routes", &self.routes).finish()
+        f.debug_struct("Gateway").field("providers", &self.providers.keys().collect::<Vec<_>>()).field("routes", &self.routes).field("errors", &self.errors).finish()
     }
 }
 
 impl Gateway {
-    /// Read keys and routes with `env` (std::env::var in the server). `Ok(None)`: no provider key, the gateway is off.
-    /// Every route target must be in `reg`, have its profile's capabilities, and belong to a provider with a key.
-    pub fn from_env(env: impl Fn(&str) -> Option<String>, reg: &Registry) -> Result<Option<Gateway>, ConfigError> {
+    /// Read keys and routes with `env` (std::env::var in the server). `None`: no provider key, the gateway is off.
+    /// A route whose targets are not all in `reg`, with its profile's capabilities and a provider key, is dropped and
+    /// its error kept in `errors`: a bad AI route must not stop the server, which also scores fraud.
+    pub fn from_env(env: impl Fn(&str) -> Option<String>, reg: &Registry) -> Option<Gateway> {
         let env = |k: &str| env(k).filter(|v| !v.trim().is_empty());
         let mut providers: BTreeMap<&'static str, Creds> =
             KEY_VARS.iter().filter_map(|(p, var)| Some((*p, Creds { key: env(var)?, url: None }))).collect();
         if let Some(url) = env(SELFHOSTED_URL) {
             providers.insert(SELFHOSTED, Creds { key: env(SELFHOSTED_KEY).unwrap_or_default(), url: Some(url) });
         }
-        let mut routes = BTreeMap::new();
-        if let Some(raw) = env(ROUTES) {
-            let parsed: BTreeMap<String, Vec<String>> = serde_json::from_str(&raw).map_err(|e| ConfigError::RoutesJson(e.to_string()))?;
-            for (name, chain) in parsed {
-                let profile = Profile::parse(&name).ok_or(ConfigError::UnknownProfile(name.clone()))?;
-                if chain.is_empty() {
-                    return Err(ConfigError::EmptyRoute(name));
+        if providers.is_empty() {
+            return None;
+        }
+        let (mut routes, mut errors) = (BTreeMap::new(), vec![]);
+        let parsed: BTreeMap<String, Vec<String>> = match env(ROUTES).map(|raw| serde_json::from_str(&raw)) {
+            None => BTreeMap::new(),
+            Some(Ok(parsed)) => parsed,
+            Some(Err(e)) => {
+                errors.push(ConfigError::RoutesJson(e.to_string()));
+                BTreeMap::new()
+            }
+        };
+        for (name, chain) in parsed {
+            match Self::route(&name, chain, reg, &providers) {
+                Ok((profile, targets)) => {
+                    routes.insert(profile, targets);
                 }
-                let mut targets = vec![];
-                for t in chain {
-                    let (provider, model) = t.split_once(':').filter(|(p, m)| !p.is_empty() && !m.is_empty()).ok_or_else(|| ConfigError::BadTarget(t.clone()))?;
-                    reg.check(profile, provider, model)?;
-                    if !providers.contains_key(provider) {
-                        return Err(ConfigError::ProviderNotConfigured(t.clone()));
-                    }
-                    targets.push(Target { provider: provider.into(), model: model.into() });
-                }
-                routes.insert(profile, targets);
+                Err(e) => errors.push(e),
             }
         }
-        Ok((!providers.is_empty()).then_some(Gateway { providers, routes }))
+        Some(Gateway { providers, routes, errors })
+    }
+
+    fn route(name: &str, chain: Vec<String>, reg: &Registry, providers: &BTreeMap<&str, Creds>) -> Result<(Profile, Vec<Target>), ConfigError> {
+        let profile = Profile::parse(name).ok_or_else(|| ConfigError::UnknownProfile(name.into()))?;
+        if chain.is_empty() {
+            return Err(ConfigError::EmptyRoute(name.into()));
+        }
+        let mut targets = vec![];
+        for t in chain {
+            let (provider, model) = t.split_once(':').filter(|(p, m)| !p.is_empty() && !m.is_empty()).ok_or_else(|| ConfigError::BadTarget(t.clone()))?;
+            reg.check(profile, provider, model)?;
+            if !providers.contains_key(provider) {
+                return Err(ConfigError::ProviderNotConfigured(t.clone()));
+            }
+            targets.push(Target { provider: provider.into(), model: model.into() });
+        }
+        Ok((profile, targets))
     }
 
     /// Names of the providers that have a key (or, self-hosted, a URL).
@@ -111,23 +131,24 @@ mod tests {
     use super::*;
     use crate::registry::Cap;
 
-    fn load(vars: &[(&str, &str)]) -> Result<Option<Gateway>, ConfigError> {
+    fn load(vars: &[(&str, &str)]) -> Option<Gateway> {
         let vars: BTreeMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         Gateway::from_env(|k| vars.get(k).cloned(), Registry::embedded())
     }
 
     #[test]
     fn no_keys_means_no_gateway() {
-        assert!(load(&[]).unwrap().is_none());
-        assert!(load(&[("ANTHROPIC_API_KEY", "  ")]).unwrap().is_none(), "a blank key is no key");
+        assert!(load(&[]).is_none());
+        assert!(load(&[("ANTHROPIC_API_KEY", "  ")]).is_none(), "a blank key is no key");
     }
 
     #[test]
     fn keys_and_routes_load_in_fallback_order() {
         let g = load(&[("ANTHROPIC_API_KEY", "sk-test-1"), ("RUSETECT_AI_SELFHOSTED_URL", "http://llm.local"),
                        ("RUSETECT_AI_ROUTES", r#"{"reasoning":["anthropic:claude-opus-5-5","anthropic:claude-sonnet-5-5"],"fast":["anthropic:claude-haiku-5-5"]}"#)])
-            .unwrap().unwrap();
+            .unwrap();
         assert_eq!(g.providers(), ["anthropic", "selfhosted"]);
+        assert!(g.errors.is_empty());
         assert_eq!((g.key("anthropic"), g.key("selfhosted"), g.base_url("selfhosted")), (Some("sk-test-1"), Some(""), Some("http://llm.local")));
         let chain: Vec<String> = g.routes[&Profile::Reasoning].iter().map(|t| t.to_string()).collect();
         assert_eq!(chain, ["anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5"]);
@@ -135,19 +156,28 @@ mod tests {
     }
 
     #[test]
-    fn bad_routes_are_refused_with_a_typed_error() {
+    fn bad_routes_are_dropped_with_a_typed_error_and_the_rest_kept() {
         let key = ("ANTHROPIC_API_KEY", "sk-test-1");
-        let routes = |r: &'static str| load(&[key, ("RUSETECT_AI_ROUTES", r)]).unwrap_err();
-        assert!(matches!(routes("{not json"), ConfigError::RoutesJson(_)));
-        assert!(matches!(routes(r#"["anthropic:claude-opus-5-5"]"#), ConfigError::RoutesJson(_)));
-        assert_eq!(routes(r#"{"chat":["anthropic:claude-opus-5-5"]}"#), ConfigError::UnknownProfile("chat".into()));
-        assert_eq!(routes(r#"{"fast":[]}"#), ConfigError::EmptyRoute("fast".into()));
-        assert_eq!(routes(r#"{"fast":["claude-opus-5-5"]}"#), ConfigError::BadTarget("claude-opus-5-5".into()));
-        assert_eq!(routes(r#"{"fast":["anthropic:claude-opus-9"]}"#), ConfigError::Route(RouteError::UnknownModel("anthropic:claude-opus-9".into())));
-        assert_eq!(routes(r#"{"fast":["openai:claude-opus-5-5"]}"#), ConfigError::Route(RouteError::UnknownModel("openai:claude-opus-5-5".into())));
-        // a provider with no key: refused at start-up, not at the first request
-        assert_eq!(load(&[("RUSETECT_AI_ROUTES", r#"{"fast":["anthropic:claude-haiku-5-5"]}"#)]).unwrap_err(),
-                   ConfigError::ProviderNotConfigured("anthropic:claude-haiku-5-5".into()));
+        let good = r#""verify":["anthropic:claude-haiku-5-5"]"#;
+        let errors = |r: &str| {
+            let g = load(&[key, ("RUSETECT_AI_ROUTES", &format!("{{{r},{good}}}"))]).unwrap();
+            assert_eq!(g.routes.keys().copied().collect::<Vec<_>>(), [Profile::Verify], "{r}");
+            g.errors
+        };
+        assert_eq!(errors(r#""chat":["anthropic:claude-opus-5-5"]"#), [ConfigError::UnknownProfile("chat".into())]);
+        assert_eq!(errors(r#""fast":[]"#), [ConfigError::EmptyRoute("fast".into())]);
+        assert_eq!(errors(r#""fast":["claude-opus-5-5"]"#), [ConfigError::BadTarget("claude-opus-5-5".into())]);
+        // one bad target drops the whole chain, not just that step
+        assert_eq!(errors(r#""fast":["anthropic:claude-haiku-5-5","anthropic:claude-opus-9"]"#),
+                   [ConfigError::Route(RouteError::UnknownModel("anthropic:claude-opus-9".into()))]);
+        assert_eq!(errors(r#""fast":["openai:claude-opus-5-5"]"#), [ConfigError::Route(RouteError::UnknownModel("openai:claude-opus-5-5".into()))]);
+        let selfhosted = r#""fast":["selfhosted:llama"]"#;
+        assert_eq!(errors(selfhosted), [ConfigError::Route(RouteError::UnknownModel("selfhosted:llama".into()))], "needs a registry entry");
+        let g = load(&[key, ("RUSETECT_AI_ROUTES", "{not json")]).unwrap();
+        assert!(g.routes.is_empty() && matches!(g.errors[..], [ConfigError::RoutesJson(_)]));
+        // a provider with no key: the route is dropped, the anthropic gateway stays on
+        let g = load(&[("OPENAI_API_KEY", "sk-test-2"), ("RUSETECT_AI_ROUTES", r#"{"fast":["anthropic:claude-haiku-5-5"]}"#)]).unwrap();
+        assert_eq!(g.errors, [ConfigError::ProviderNotConfigured("anthropic:claude-haiku-5-5".into())]);
     }
 
     #[test]
@@ -159,7 +189,9 @@ mod tests {
             "RUSETECT_AI_ROUTES" => Some(r#"{"investigation":["anthropic:claude-opus-5-5","anthropic:claude-haiku-5-5"]}"#.to_string()),
             _ => None,
         };
-        assert_eq!(Gateway::from_env(vars, &reg).unwrap_err(), ConfigError::Route(RouteError::MissingCaps {
-            profile: "investigation", target: "anthropic:claude-haiku-5-5".into(), missing: vec![Cap::Citations] }));
+        let g = Gateway::from_env(vars, &reg).unwrap();
+        assert!(g.routes.is_empty());
+        assert_eq!(g.errors, [ConfigError::Route(RouteError::MissingCaps {
+            profile: "investigation", target: "anthropic:claude-haiku-5-5".into(), missing: vec![Cap::Citations] })]);
     }
 }
