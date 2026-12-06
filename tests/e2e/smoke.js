@@ -81,6 +81,33 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(errors.length === 0, "console errors: " + errors.join(" | "));
   });
 
+  // UI-02: /report is the React app too; every figure is a build-time fact with its source file
+  await check("report: renders under the app CSP with no console error, sections and tables", async () => {
+    errors.length = 0;
+    const r = await page.goto(BASE + "/report");
+    assert(/script-src 'self';/.test(r.headers()["content-security-policy"] || ""), "app CSP");
+    await page.waitForSelector("#models table tbody tr", {timeout: 15000});
+    for (const id of ["models", "evaluations", "holdout", "drift", "load", "bench", "audit", "rehearsals"]) assert(await page.locator(`section#${id}`).count() === 1, `section ${id}`);
+    assert(/Benchmark report/.test(await page.title()), "title " + await page.title());
+    assert(await page.locator('nav a[aria-current="page"]').textContent() === "Benchmark report", "nav marks the report");
+    assert(await page.locator("[style]").count() === 0 && await page.locator("script:not([src])").count() === 0, "inline style or script");
+    await page.waitForTimeout(300);
+    assert((await page.evaluate(() => window.__csp)).length === 0, "CSP violations");
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  await check("report: a number is shown with its source file, and the citation resolves in the sources panel", async () => {
+    const cell = (await page.locator("#models tbody tr").first().locator("td.n").first().textContent()).trim();
+    assert(/^0\.\d{3}$/.test(cell), `first model PR-AUC ${cell}`);
+    const src = page.locator("#models .src a").first();
+    assert(/^\[\d+\] results\/model_comparison_tabular\.json$/.test((await src.textContent()).trim()), "caption " + await src.textContent());
+    const target = (await src.getAttribute("href")).slice(1);
+    assert(await page.locator(`.sources li#${target} code`).textContent() === "results/model_comparison_tabular.json", "sources panel entry");
+    assert(await page.locator("#rehearsals .card").count() === 3, "three rehearsal cards");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
+  });
+
   await check("dashboard renders from the API with no console error", async () => {
     await page.goto(BASE + "/app#/dashboard");
     await page.waitForSelector(".kpi", {timeout: 15000});
@@ -971,7 +998,6 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       ["/console", async () => { await page.click("#msgSamples button.s"); await page.waitForFunction(() => /risk \d/.test(document.querySelector("#msgRes")?.textContent || ""), null, {timeout: 10000}); }],
       ["/investigate", async () => { await page.waitForFunction(() => document.querySelectorAll("#who option").length > 1); await page.click("[data-preset]");
         await page.click("#bAssess"); await page.waitForFunction(() => /^\d+$/.test(document.querySelector("#rScore")?.textContent.trim() || ""), null, {timeout: 10000}); }],
-      ["/report", async () => { await page.waitForSelector("#amlTable tbody tr"); }],
     ];
     const bad = [];
     for (const [href, works] of legacy) {

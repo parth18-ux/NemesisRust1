@@ -2,7 +2,7 @@
 //!
 //!   /                    landing page (links to the console, report and API docs)
 //!   /console             Live Console: replays recorded IBM AMLworld (synthetic) test-period payments through the live path
-//!   /report              benchmark report (21 AML models, 8 onboarding models)
+//!   /report              benchmark report (React page; every figure read from results/ files)
 //!   /api/health          engine status
 //!   /api/v2/message      L-1 lure detector: score an SMS / WhatsApp / e-mail / call transcript, decide whether to warn
 //!   /api/v2/payment      score one payment (L1 -> L2 -> decision band -> L4 case), escalated by recent lures
@@ -487,7 +487,7 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/", get(|s| page(s, "assets/ui/index.html")))
         .route("/console", get(|s| page(s, "console.html")))
         .route("/investigate", get(|s| page(s, "investigate.html")))
-        .route("/report", get(|s| page(s, "report.html")))
+        .route("/report", get(|s| page(s, "assets/ui/index.html")))
         .route("/app", get(|s| page(s, "app.html")))
         .route("/assets/{*path}", get(asset))
         .route("/favicon.svg", get(favicon))
@@ -518,7 +518,7 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "service/models/hardening.json", "service/models/hardening_xgb.json", "service/models/drift_reference.json", "service/models/auth_config.json", "service/models/auth_xgb.json",
     "service/models/sanctions_sdn.csv", "research/out/sanctions_eval.json", "research/out/sanctions_eval_v2.json",
     "research/out/payee_check_eval.json", "research/out/payee_check_eval_v2.json",
-    "service/static/console.html", "service/static/investigate.html", "service/static/report.html",
+    "service/static/console.html", "service/static/investigate.html",
     "service/static/app.html", "service/static/assets/tokens.css", "service/static/assets/app.css", "service/static/assets/js/theme.js", "service/static/assets/js/app.js",
     "service/static/assets/js/api.js", "service/static/assets/js/util.js", "service/static/assets/js/dashboard.js", "service/static/assets/js/alerts.js",
     "service/static/assets/js/network.js", "service/static/assets/js/transactions.js", "service/static/assets/js/investigations.js",
@@ -528,8 +528,7 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "service/static/assets/ui/index.html", "service/static/assets/ui/app.js", "service/static/assets/ui/app.css",
     "service/static/assets/legacy/console.css",
     "service/static/assets/legacy/console.js", "service/static/assets/legacy/investigate.css", "service/static/assets/legacy/investigate.js",
-    "service/static/assets/legacy/report.css", "service/static/assets/legacy/report.js", "service/static/assets/legacy/motion.css",
-    "service/static/assets/legacy/motion.js", "service/static/assets/vendor/cytoscape.esm.min.js", "service/static/assets/vendor/cytoscape.LICENSE.txt",
+    "service/static/assets/legacy/motion.css", "service/static/assets/legacy/motion.js", "service/static/assets/vendor/cytoscape.esm.min.js", "service/static/assets/vendor/cytoscape.LICENSE.txt",
     "service/static/favicon.svg", "fixtures/mule_replay.json", "results/message_model_eval.json",
 ];
 
@@ -705,13 +704,13 @@ async fn page(State(app): State<AppRef>, name: &'static str) -> Response {
     }
 }
 
-/// Policy for the app shell (`/app`) and the React pages built from `web/` (`/`). Their scripts and styles are files under `/assets`, so nothing inline is allowed;
+/// Policy for the app shell (`/app`) and the React pages built from `web/` (`/`, `/report`). Their scripts and styles are files under `/assets`, so nothing inline is allowed;
 /// the three font families come from Google Fonts, as on the other pages.
 pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
 font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
 frame-ancestors 'none'; form-action 'self'";
 
-/// Policy for the three older pages (`/console`, `/investigate`, `/report`). Their scripts and style sheets are
+/// Policy for the two older pages (`/console`, `/investigate`). Their scripts and style sheets are
 /// files under `/assets/legacy`, so no inline script runs; they still carry `style="..."` attributes (some built in
 /// their templates), which `style-src-attr` allows. Scripts stay limited to this origin.
 pub const LEGACY_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \

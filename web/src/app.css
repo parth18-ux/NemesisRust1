@@ -152,6 +152,12 @@ svg.funnel{display:block;width:100%;height:auto;margin-top:12px}
 @media (max-width:640px){.spec{grid-template-columns:1fr;gap:4px}}
 .kv{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px}
 .kv b{font:500 13px var(--mono);color:var(--ink);margin-left:4px}
+.kv.rows{display:block;margin-top:12px}
+.kv.rows li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--rule);font-size:14px}
+.kv.rows li span{color:var(--ink-2)}
+.kv.rows b{margin-left:0;text-align:right}
+.stack{display:grid;gap:16px;margin-top:28px}
+.stack .card h3,.feat .card h3{font:600 16px var(--sans)}
 
 svg.bars{display:block;width:100%;height:auto;margin-top:24px}
 .bars text{font:400 15px var(--sans);fill:var(--ink)}
