@@ -96,7 +96,7 @@ impl Gateway {
             }
         };
         for (name, chain) in parsed {
-            match Self::route(&name, chain, reg, &providers) {
+            match Self::route(&name, chain, reg, &|p| providers.contains_key(p)) {
                 Ok((profile, targets)) => {
                     routes.insert(profile, targets);
                 }
@@ -139,7 +139,8 @@ impl Gateway {
         self.adapters.get(name).cloned()
     }
 
-    fn route(name: &str, chain: Vec<String>, reg: &Registry, providers: &BTreeMap<&str, Creds>) -> Result<(Profile, Vec<Target>), ConfigError> {
+    /// One profile's chain, checked against the registry and `has_provider` (also used by the admin config API).
+    pub(crate) fn route(name: &str, chain: Vec<String>, reg: &Registry, has_provider: &dyn Fn(&str) -> bool) -> Result<(Profile, Vec<Target>), ConfigError> {
         let profile = Profile::parse(name).ok_or_else(|| ConfigError::UnknownProfile(name.into()))?;
         if chain.is_empty() {
             return Err(ConfigError::EmptyRoute(name.into()));
@@ -148,7 +149,7 @@ impl Gateway {
         for t in chain {
             let (provider, model) = t.split_once(':').filter(|(p, m)| !p.is_empty() && !m.is_empty()).ok_or_else(|| ConfigError::BadTarget(t.clone()))?;
             reg.check(profile, provider, model)?;
-            if !providers.contains_key(provider) {
+            if !has_provider(provider) {
                 return Err(ConfigError::ProviderNotConfigured(t.clone()));
             }
             targets.push(Target { provider: provider.into(), model: model.into() });
