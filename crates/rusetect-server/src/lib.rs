@@ -105,7 +105,14 @@ pub struct AppState {
     /// the last MSG_LOG_MAX scored messages, redacted (GET /api/v2/messages); memory of this instance only
     pub msg_log: std::collections::VecDeque<Value>,
     pub msg_seq: u64,
+    /// sha256 of each SERVED_MODELS file as read at start-up (null if absent), reported by /api/health
+    pub models_sha256: Value,
 }
+
+/// The served payment model files, the set research/out/payment_baseline.json pins (docs/RUNBOOK.md section 10).
+pub const SERVED_MODELS: [&str; 7] = ["service/models/cascade_config.json", "service/models/l1_gatekeeper.json",
+    "service/models/l2_xgb.json", "service/models/l2_lgbm.json", "service/models/hardening.json",
+    "service/models/hardening_xgb.json", "service/models/drift_reference.json"];
 
 pub struct Shared {
     pub state: Mutex<AppState>,
@@ -124,6 +131,11 @@ impl AppState {
     pub fn load() -> Self {
         let root = paths::repo_root();
         let models = root.join("service").join("models");
+        use sha2::{Digest, Sha256};
+        // shortcut: hashed in a second read, not from the bytes the engine parsed; a swap mid-start-up could mismatch
+        let models_sha256 = SERVED_MODELS.iter()
+            .map(|f| (f.to_string(), std::fs::read(root.join(f)).ok().map(|b| hex::encode(Sha256::digest(b))).into()))
+            .collect::<Map<String, Value>>().into();
         let engine = match Engine::new(&models, true) {
             Ok(e) => Some(e),
             Err(e) => {
@@ -184,6 +196,7 @@ impl AppState {
             case_seq: 0,
             msg_log: Default::default(),
             msg_seq: 0,
+            models_sha256,
         }
     }
 
@@ -746,6 +759,7 @@ async fn health(State(app): State<AppRef>) -> ApiResult {
                   "durable": s.live.durable(), "store": s.live.store_json(),
                   // reported only: drift never changes `ready`
                   "drift": s.drift.as_ref().map(|d| d.status()).unwrap_or("unavailable"),
+                  "models_sha256": s.models_sha256,
                   // ready: the engine is loaded and a configured Redis was not unreachable on this instance's last command
                   "ready": s.engine.is_some() && (!s.live.configured() || s.live.durable())}))
     }).await

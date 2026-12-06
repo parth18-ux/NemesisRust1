@@ -73,6 +73,11 @@ async fn health_and_pages() {
     let h = t.get("/api/health").await;
     assert_eq!(h["engine_loaded"], true);
     assert_eq!(h["commit"], rusetect_server::build_commit(|k| std::env::var(k).ok()));
+    // the served model hashes are the ones the ML-01 baseline pins
+    let base: Value = serde_json::from_str(&std::fs::read_to_string(paths::repo_root().join("research/out/payment_baseline.json")).unwrap()).unwrap();
+    for f in rusetect_server::SERVED_MODELS {
+        assert_eq!(h["models_sha256"][f], base["artifacts"][f]["sha256"], "{f}");
+    }
     for p in ["/", "/console", "/report", "/docs"] {
         assert_eq!(t.req("GET", p, None, &[]).await.0, StatusCode::OK, "{p}");
     }
