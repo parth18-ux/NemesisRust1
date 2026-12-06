@@ -39,6 +39,48 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   // narrow layouts hide the section menu behind the menu button
   const openMenu = async () => { if (await page.locator("#menu").isVisible()) { if ((await page.getAttribute("#menu", "aria-expanded")) !== "true") await page.click("#menu"); } };
 
+  // UI-1: the landing page is the React app built from web/ (service/static/assets/ui), under the app CSP
+  await check("landing: renders under the app CSP with health chips, the model card and no console error or violation", async () => {
+    const r = await page.goto(BASE + "/");
+    const csp = r.headers()["content-security-policy"] || "";
+    assert(/script-src 'self';/.test(csp) && !/style-src-attr/.test(csp), "CSP: " + csp);
+    await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+    for (const c of ["ready", "store", "signing", "drift", "version", "commit", "models"]) assert(await page.locator(`[data-chip="${c}"]`).count() === 1, `${c} chip`);
+    assert(/ready/.test(await page.textContent('[data-chip="ready"]')), "ready chip text");
+    assert(await page.locator('[data-chip="demo"]').count() === 1, "demo chip on a demo server");
+    await page.waitForSelector("[data-model-card] .spec", {timeout: 15000});
+    assert(await page.locator("script:not([src])").count() === 0 && await page.locator("style").count() === 0, "inline script or style");
+    assert(await page.locator("[style]").count() === 0, "style attributes");
+    await page.waitForTimeout(300);
+    const v = await page.evaluate(() => window.__csp);
+    assert(v.length === 0, "CSP violations: " + v.join(", "));
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  await check("landing: a number is shown with its source file, and the citation resolves in the sources panel", async () => {
+    const big = (await page.textContent('[data-fact="cleared"] b')).trim();
+    assert(/^\d+(\.\d)?%$/.test(big), `headline number ${big}`);
+    const src = page.locator(".funnel-card .src a").first();
+    const text = await src.textContent();
+    assert(/^\[\d+\] results\/full_eval_HI\.json$/.test(text.trim()), `caption ${text}`);
+    const target = (await src.getAttribute("href")).slice(1);
+    assert(await page.locator(`.sources li#${target} code`).textContent() === "results/full_eval_HI.json", "sources panel entry");
+    assert(await page.locator('svg.bars g').count() >= 10, "scoreboard bars");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
+  });
+
+  await check("landing: skip link is the first Tab stop and moves focus to the content", async () => {
+    await page.goto(BASE + "/?kb=1");
+    await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+    await page.keyboard.press("Tab");
+    assert(await page.evaluate(() => document.activeElement.classList.contains("skip")), "first Tab stop is the skip link");
+    assert(await page.evaluate(() => document.activeElement.getBoundingClientRect().top >= 0), "skip link visible on focus");
+    await page.keyboard.press("Enter");
+    assert(await page.evaluate(() => document.activeElement.id === "main"), "skip link moves focus to the content");
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
   await check("dashboard renders from the API with no console error", async () => {
     await page.goto(BASE + "/app#/dashboard");
     await page.waitForSelector(".kpi", {timeout: 15000});
@@ -922,11 +964,10 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (const href of ["/", "/console", "/investigate", "/report", "/docs", "/openapi.json", "/favicon.svg"]) assert((await page.request.get(BASE + href)).ok(), href);
   });
 
-  // S1: the four older pages run under their own CSP, with their scripts and styles in /assets/legacy. Each still works:
+  // S1: the three older pages run under their own CSP, with their scripts and styles in /assets/legacy. Each still works:
   // its script draws the page, one action reaches the API, and no CSP violation or console error is raised.
   await check("legacy pages: CSP set, no inline script, no violation or console error, behaviour kept", async () => {
     const legacy = [
-      ["/", async () => { await page.waitForSelector("#bars .bar"); await page.waitForSelector(".scroll-progress", {state: "attached"}); }],
       ["/console", async () => { await page.click("#msgSamples button.s"); await page.waitForFunction(() => /risk \d/.test(document.querySelector("#msgRes")?.textContent || ""), null, {timeout: 10000}); }],
       ["/investigate", async () => { await page.waitForFunction(() => document.querySelectorAll("#who option").length > 1); await page.click("[data-preset]");
         await page.click("#bAssess"); await page.waitForFunction(() => /^\d+$/.test(document.querySelector("#rScore")?.textContent.trim() || ""), null, {timeout: 10000}); }],
