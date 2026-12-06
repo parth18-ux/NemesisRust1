@@ -22,7 +22,6 @@ members = ["crates/rusetect", "crates/rusetect-server"]
 [workspace.package]
 version = "2.2.0"
 edition = "2021"
-license = "MIT"
 authors = ["Parth Sharma"]
 
 [workspace.dependencies]
