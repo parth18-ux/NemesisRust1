@@ -1,7 +1,7 @@
 {
   "name": "rusetect-e2e",
   "private": true,
-  "description": "Browser smoke tests of the RuseTect website. Used only for tests: the site itself has no build step. Start a demo server first (see README.md, Website).",
+  "description": "Browser smoke tests of the RuseTect website. Used only for tests. Start a demo server first (see README.md, Website).",
   "license": "MIT",
   "scripts": {
     "smoke": "node smoke.js",

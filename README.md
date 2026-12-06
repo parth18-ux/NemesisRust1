@@ -182,6 +182,23 @@ for v in desktop tablet phone; do BASE=http://localhost:8011 VIEWPORT=$v node sm
 SHOTS=1 BASE=http://localhost:8011 node smoke.js   # also rewrites the screenshots
 ```
 
+### Web UI (`web/`)
+
+The landing page `/` is a React and TypeScript app in `web/`, built by Vite into `service/static/assets/ui/` (fixed names
+`index.html`, `app.js`, `app.css`, no code splitting). The build output is committed and embedded in the server binary,
+so no deployment needs Node; CI (job `ui`) rebuilds it and fails if the committed files differ. Every number on the page
+is imported at build time from `results/` or `research/out/` (`web/src/lib/facts.ts`) or read from the API, and is cited
+in the sources panel. The page runs under `APP_CSP`: no inline scripts and no `style="…"` attributes.
+
+```bash
+cd web && npm ci --ignore-scripts
+npm test             # type check, then Vitest (API client, session, router, every landing number against its file)
+npm run build        # writes service/static/assets/ui/; commit the result
+# live development: start a demo server on :8000, then Vite proxies /api to it
+RUSETECT_DEMO=1 ./target/release/rusetect-server --port 8000 &
+npm run dev          # open http://localhost:5173/assets/ui/
+```
+
 CI runs the same suite (`.github/workflows/ci.yml`, job `website`). Results and what each check covers:
 `docs/FINAL_TEST_REPORT.md`.
 
