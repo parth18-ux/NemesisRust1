@@ -612,7 +612,8 @@ removed and its chain entries are truncated while they are still the chain's tai
 `decide` through the commit, so other live decisions cannot chain after them), or voided by a `live_decision_void`
 entry otherwise. When the outcome is unknown (the store was unreachable for the commit and the check), the entries
 stay, since `live:ledger` may hold them, and are voided by the next attempt on that instance that finds the event
-uncommitted. Deterministic alert ids were considered; they would not have removed the orphan chain entries. (2) The
+uncommitted. Deterministic alert ids were considered; they would not have removed the orphan chain entries. (P-02 superseded the truncation: the audit log keeps every entry, so these entries are now always voided by an
+`alert_action_void` with reason `ingest_not_committed`; `live.md`.) (2) The
 pair window's member was `eid|risk`, so a rescored retry added a second member and read its own earlier one as a prior
 payment. The window is now updated by one script that drops the event's own member before adding it, and `seen:{eid}`
 stores the features of the first scoring, so a retry is scored from them, not from state holding its own write: in

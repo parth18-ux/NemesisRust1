@@ -3,7 +3,7 @@
 // codes, what scored it, related accounts, the payee's history, the ledger timeline and links to the alert, the network
 // and the evidence. Nothing is scored here: every value is read from the engine's stored result.
 import {api} from "./api.js";
-import {$, html, num, money, fixed, words, bandPill, demoPill, applyWidths} from "./util.js";
+import {$, html, num, money, fixed, words, bandPill, demoPill, applyWidths, voidedSeqs} from "./util.js";
 import {evidenceRow, wireEvidence} from "./evidence.js";
 
 const PAGE = 50;
@@ -116,7 +116,7 @@ function reasonBars(rows) {
 
 function detailView(main, d) {
   const t = d.transaction, rk = d.risk || {}, ex = d.explanations || {}, m = d.model || {}, al = d.alert, bh = d.beneficiary_history || {};
-  const th = rk.thresholds || {};
+  const th = rk.thresholds || {}, voided = voidedSeqs(d.timeline || []);
   const evId = al?.alert_id;
   main.innerHTML = html`<div class="txd">
     <p class="small"><a href="#/transactions">&larr; All stored payments</a></p>
@@ -194,7 +194,7 @@ function detailView(main, d) {
       <ul class="log tl">
         <li><b>Payment</b> · <span class="mono small">${t.timestamp} UTC</span> · ${money(t.amount, t.currency)} to <span class="mono">${t.to_account}</span></li>
         ${(d.timeline || []).map((e) => html`<li><b>${words(e.type)}</b> · <span class="mono small">${e.at}</span>${e.analyst ? ` · ${e.analyst}` : ""}${e.action ? ` · ${words(e.action)}` : ""}
-          ${e.decision ? ` · ${e.decision}` : ""}<div class="small muted mono">ledger #${e.seq} · ${String(e.hash ?? "").slice(0, 16)}…</div></li>`)}
+          ${e.decision ? ` · ${e.decision}` : ""}${voided.has(e.seq) ? html` <span class="pill p-bad">voided (${voided.get(e.seq)})</span>` : ""}<div class="small muted mono">ledger #${e.seq} · ${String(e.hash ?? "").slice(0, 16)}…</div></li>`)}
       </ul>
       <p class="src">${d.timeline_source ?? ""}</p>
     </section></div>`;

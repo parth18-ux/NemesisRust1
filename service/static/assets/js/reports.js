@@ -4,7 +4,7 @@
 // /api/v2/audit for the ledger chain. "Verified" and "Chain valid" are shown only when those calls succeed and say so;
 // otherwise "Not verified" with the reason. "Download JSON" saves exactly the data the report shows.
 import {api, apiAll} from "./api.js";
-import {$, html, money, fixed, words, bandPill, prioPill} from "./util.js";
+import {$, html, money, fixed, words, bandPill, prioPill, voidedSeqs} from "./util.js";
 import {evidenceRow, wireEvidence, save} from "./evidence.js";
 import {narrativeBody, legend, NOTICE} from "./assistant.js";
 import {miniNetwork} from "./network.js";
@@ -73,7 +73,7 @@ async function renderReport(main, ctx, id) {
   const {d, alerts, txns, packs, narr, audit, verify} = R, inv = d.investigation;
   const mine = new Set(alerts.map((a) => a.alert_id));
   const ledger = audit.ok ? audit.ok.entries.filter((e) => e.case_id === inv.case_id || mine.has(e.alert_id)) : d.audit_entries || [];
-  const chain = chainVerdict(audit);
+  const chain = chainVerdict(audit), voided = voidedSeqs(ledger);
   const verdicts = alerts.map((a, i) => packVerdict(packs[i], verify[i]));
   const allOk = chain.ok && verdicts.length > 0 && verdicts.every((v) => v.ok);
   // relationships: each account's role across the case's payments, plus the accounts one stored payment away
@@ -166,7 +166,7 @@ async function renderReport(main, ctx, id) {
     <section class="rp-s" aria-labelledby="rp9"><h3 id="rp9">9. Audit history</h3>
       <div class="table-wrap"><table><thead><tr><th scope="col" class="r">Seq</th><th scope="col">Time</th><th scope="col">Entry</th><th scope="col">By</th><th scope="col">Hash</th></tr></thead>
         <tbody>${ledger.map((e) => html`<tr><td class="r num">${e.seq}</td><td class="mono small">${t(e.at)}</td>
-          <td>${words(e.action || e.type)} <span class="small muted mono">${e.case_id || e.alert_id || ""}</span></td><td>${e.analyst || "system"}</td>
+          <td>${words(e.action || e.type)} <span class="small muted mono">${e.case_id || e.alert_id || ""}</span>${voided.has(e.seq) ? html` <b>voided (${voided.get(e.seq)})</b>` : ""}</td><td>${e.analyst || "system"}</td>
           <td class="mono small hash">${e.hash}</td></tr>`)}</tbody></table></div>
       <p class="src">${audit.ok ? "Entries of this case and its alerts from GET /api/v2/audit." : `GET /api/v2/audit failed (${audit.err}); showing the case's own entries.`} Comment texts enter the ledger as SHA-256 hashes.</p></section>
 
