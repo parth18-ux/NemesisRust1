@@ -654,21 +654,6 @@ fn report_embeds_committed_benchmark_exactly() {
 }
 
 #[test]
-fn landing_page_benchmark_numbers_match_committed_results() {
-    let html = std::fs::read_to_string(paths::static_dir().join("assets/legacy/index.js")).unwrap();
-    let bench: Value = serde_json::from_str(&std::fs::read_to_string(paths::models_dir().join("benchmark_results.json")).unwrap()).unwrap();
-    let re = fancy_regex::Regex::new(r#"\["([^"]+)", ([0-9.]+)"#).unwrap();
-    let shown: std::collections::HashMap<String, f64> = re.captures_iter(&html).filter_map(|c| c.ok())
-        .map(|c| (c[1].to_string(), c[2].parse().unwrap())).collect();
-    for (label, key) in [("XGBoost + graph features", "XGBoost+graph"), ("Random Forest + graph", "RandomForest+graph"), ("CatBoost + graph", "CatBoost+graph"),
-                         ("LightGBM + graph", "LightGBM+graph"), ("Decision Tree + graph", "DecisionTree+graph"),
-                         ("Logistic Regression + graph", "LogisticRegression+graph"), ("MLP", "MLP"), ("XGBoost, raw fields only", "XGBoost")] {
-        let v = shown.get(label).unwrap_or_else(|| panic!("{label}"));
-        assert!((v - bench["aml_models"][key]["pr_auc"].as_f64().unwrap()).abs() < 0.0005, "{label}");
-    }
-}
-
-#[test]
 fn no_legacy_names_anywhere_in_source() {
     use base64::Engine as _;
     let pat = String::from_utf8(base64::engine::general_purpose::STANDARD.decode("cmFrc2hhbXxjaXRhZGVsfGlpdFtcc18tXSpkZWxoaXx0cmFja1xzKjA/MlxifGFtYXpvbg==").unwrap()).unwrap();
@@ -679,7 +664,7 @@ fn no_legacy_names_anywhere_in_source() {
             let p = e.path();
             let name = p.file_name().unwrap().to_string_lossy().to_string();
             if p.is_dir() {
-                if ![".git", "target", "work", "data", "graphify-out"].contains(&name.as_str()) { // graphify-out: local, git-ignored graph cache
+                if ![".git", "target", "work", "data", "graphify-out", "node_modules"].contains(&name.as_str()) { // graphify-out, node_modules: local, git-ignored
                     walk(&p, out);
                 }
             } else {

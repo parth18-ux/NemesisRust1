@@ -1,0 +1,2 @@
+# Vite build output of web/ (committed so no deployment needs Node): hidden from diffs and language stats
+service/static/assets/ui/** linguist-generated -diff
