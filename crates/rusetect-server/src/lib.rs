@@ -484,7 +484,7 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/demo/reset", post(demo_reset))
         .route("/v2/demo/next", post(demo_next));
     Router::new()
-        .route("/", get(|s| page(s, "index.html")))
+        .route("/", get(|s| page(s, "assets/ui/index.html")))
         .route("/console", get(|s| page(s, "console.html")))
         .route("/investigate", get(|s| page(s, "investigate.html")))
         .route("/report", get(|s| page(s, "report.html")))
@@ -518,14 +518,15 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "service/models/hardening.json", "service/models/hardening_xgb.json", "service/models/drift_reference.json", "service/models/auth_config.json", "service/models/auth_xgb.json",
     "service/models/sanctions_sdn.csv", "research/out/sanctions_eval.json", "research/out/sanctions_eval_v2.json",
     "research/out/payee_check_eval.json", "research/out/payee_check_eval_v2.json",
-    "service/static/index.html", "service/static/console.html", "service/static/investigate.html", "service/static/report.html",
+    "service/static/console.html", "service/static/investigate.html", "service/static/report.html",
     "service/static/app.html", "service/static/assets/tokens.css", "service/static/assets/app.css", "service/static/assets/js/theme.js", "service/static/assets/js/app.js",
     "service/static/assets/js/api.js", "service/static/assets/js/util.js", "service/static/assets/js/dashboard.js", "service/static/assets/js/alerts.js",
     "service/static/assets/js/network.js", "service/static/assets/js/transactions.js", "service/static/assets/js/investigations.js",
     "service/static/assets/js/assistant.js", "service/static/assets/js/reports.js",
     "service/static/assets/js/scam.js", "service/static/assets/js/behaviour.js",
     "service/static/assets/js/evidence.js", "service/static/assets/js/docs.js", "service/static/assets/js/pilot.js",
-    "service/static/assets/legacy/index.css", "service/static/assets/legacy/index.js", "service/static/assets/legacy/console.css",
+    "service/static/assets/ui/index.html", "service/static/assets/ui/app.js", "service/static/assets/ui/app.css",
+    "service/static/assets/legacy/console.css",
     "service/static/assets/legacy/console.js", "service/static/assets/legacy/investigate.css", "service/static/assets/legacy/investigate.js",
     "service/static/assets/legacy/report.css", "service/static/assets/legacy/report.js", "service/static/assets/legacy/motion.css",
     "service/static/assets/legacy/motion.js", "service/static/assets/vendor/cytoscape.esm.min.js", "service/static/assets/vendor/cytoscape.LICENSE.txt",
@@ -697,20 +698,20 @@ async fn page(State(app): State<AppRef>, name: &'static str) -> Response {
     let root = app.root.clone();
     match tokio::fs::read_to_string(root.join("service/static").join(name)).await {
         Ok(html) => {
-            let csp = if name == "app.html" { APP_CSP } else { LEGACY_CSP };
+            let csp = if name == "app.html" || name.starts_with("assets/ui/") { APP_CSP } else { LEGACY_CSP };
             ([("content-security-policy", csp)], axum::response::Html(html)).into_response()
         }
         Err(_) => ApiError::new(404, "Not Found").into_response(),
     }
 }
 
-/// Policy for the app shell (`/app`). Its scripts and styles are files under `/assets`, so nothing inline is allowed;
+/// Policy for the app shell (`/app`) and the Svelte pages built from `web/` (`/`). Their scripts and styles are files under `/assets`, so nothing inline is allowed;
 /// the three font families come from Google Fonts, as on the other pages.
 pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
 font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
 frame-ancestors 'none'; form-action 'self'";
 
-/// Policy for the four older pages (`/`, `/console`, `/investigate`, `/report`). Their scripts and style sheets are
+/// Policy for the three older pages (`/console`, `/investigate`, `/report`). Their scripts and style sheets are
 /// files under `/assets/legacy`, so no inline script runs; they still carry `style="..."` attributes (some built in
 /// their templates), which `style-src-attr` allows. Scripts stay limited to this origin.
 pub const LEGACY_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
@@ -725,7 +726,8 @@ object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 /// The app's embedded files under `service/static/assets/`, as (path below `/assets/`, content type).
 pub fn app_assets() -> impl Iterator<Item = (&'static str, &'static str)> {
-    ASSETS.iter().filter_map(|(p, _)| p.strip_prefix("service/static/assets/")).map(|p| {
+    // a built page (assets/ui/index.html) is served only by its route, with its policy, never as a raw asset
+    ASSETS.iter().filter_map(|(p, _)| p.strip_prefix("service/static/assets/")).filter(|p| !p.ends_with(".html")).map(|p| {
         (p, if p.ends_with(".css") { "text/css; charset=utf-8" } else if p.ends_with(".js") { "text/javascript; charset=utf-8" }
             else if p.ends_with(".txt") { "text/plain; charset=utf-8" } else { "application/octet-stream" })
     })
