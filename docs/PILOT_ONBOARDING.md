@@ -153,7 +153,7 @@ Clients send the key as `X-Analyst-Key`. With keys configured, every `/api` rout
 | `viewer` | read only (`GET`): live feed, drift, alerts, evidence packs, STR drafts, cases, audit log |
 | `channel` | read, and call the scoring routes (`POST /api/v2/assess`, `/api/v2/payment`, ...) for a channel app |
 | `analyst` | as channel, and review alerts: `release`, `verify`, `hold`, `approve_block` |
-| `supervisor` | as analyst, and the demo reset and replay routes |
+| `supervisor` | as analyst, and the demo reset and replay routes in demo mode only (refused to every role outside it) |
 
 A block needs `approve_block` from two different analysts; review actions also need a fresh `X-Nonce`. A refused key
 is logged with the first 8 hex characters of its SHA-256, never the key. Rotate keys as in [RUNBOOK.md](RUNBOOK.md)
