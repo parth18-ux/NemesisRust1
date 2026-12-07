@@ -5,7 +5,7 @@
 The AI gateway lets RuseTect call language models from more than one provider through one interface. AI-01 lays the
 foundation only: no provider adapter, router or streaming endpoint exists yet, and nothing sends a request to any
 provider. The adapters arrived in AI-02 (section 2), the router, fallback, accounting, budget and admin configuration in
-AI-03 (section 3); task endpoints come later.
+AI-03 (section 3) and the first task endpoint, the copilot, in AI-04 (section 4).
 
 ### Architecture
 
@@ -15,8 +15,8 @@ AI-03 (section 3); task endpoints come later.
 | Capability registry | `crates/rusetect-ai/models.json`, `src/registry.rs` | One entry per model: `{provider, model, caps, context, max_out}`, with `caps` = `stream`, `structured`, `tools`, `forced_tool_choice`, `image`, `pdf`, `citations`. Compiled into the binary |
 | Task profiles | `src/registry.rs` (`Profile::required`) | `reasoning` (stream, tools), `investigation` (tools, structured, citations), `fast` (stream), `multimodal` (image, pdf), `verify` (structured) |
 | Configuration | `src/config.rs` (`Gateway::from_env`) | Keys and routes from the environment, checked against the registry at start-up |
-| Server | `crates/rusetect-server/src/ai.rs` | `AppState.ai: Option<Gateway>`; `GET /api/v2/ai/status`; `route` (the `503` a task handler gives); every other `/api/v2/ai/*` path is `404` |
-| Test double | `src/mock.rs` (`MockProvider`, test builds only) | Scripted answers and errors through the trait |
+| Server | `crates/rusetect-server/src/ai.rs` | `AppState.ai: Option<Gateway>`; `GET /api/v2/ai/status`; `route` (the `503` a task handler gives); `POST /api/v2/ai/copilot` (section 4); every other `/api/v2/ai/*` path is `404` |
+| Test double | `src/mock.rs` (`MockProvider`, this crate's tests and the `mock` feature, which the server enables for its tests only) | A queue of scripted answers or errors (the last repeats), streamed with a fixed usage; records every request it receives |
 
 ### Environment variables
 
@@ -37,10 +37,9 @@ are not checked; a refused self-hosted URL alone keeps it on, with no provider, 
 ### Not configured is the default
 
 With no provider key (and no self-hosted URL) the gateway is off: `AppState.ai` is `None`,
-`GET /api/v2/ai/status` reports `"configured": false`. No AI task endpoint exists yet, so every other
-`/api/v2/ai/*` path is `404`, configured or not. A later change adds the task endpoints; each takes its route through
-`ai::route` and answers `503 {"ai":"not_configured"}` while the gateway is off or its profile has no working route
-(`a_dropped_route_is_listed_and_its_task_is_not_configured`).
+`GET /api/v2/ai/status` reports `"configured": false`, and the copilot answers `503 {"ai":"not_configured"}`, as it
+does while its profile has no working route (`a_dropped_route_is_listed_and_its_task_is_not_configured`). Every other
+`/api/v2/ai/*` path is `404`, configured or not.
 `/api/v2/ai/status` goes through the normal key gate (any role outside demo mode) and lists provider names, routes,
 profile requirements and the registry. It never shows a key or the self-hosted URL, and `Gateway`'s `Debug` hides keys
 too (`status_never_contains_a_key`).
@@ -170,8 +169,7 @@ it is `#[ignore]`d and also needs `RUSETECT_AI_IT=1` and the provider's key (pai
 ## 3. Router, fallback, accounting and admin configuration (AI-03)
 
 `Router` (`crates/rusetect-ai/src/router.rs`) holds the adapters, the routes and their revision. The server builds one
-from the gateway (`ai_ops::router`, `AppState.ai_router`); nothing calls it until a task endpoint does (AI-04), so this
-change still sends no request to any provider.
+from the gateway (`ai_ops::router`, `AppState.ai_router`); the copilot (section 4) is the first task that calls it.
 
 ### Routing and fallback
 
@@ -192,7 +190,8 @@ Before any call the router checks every target of the chain against the profile'
 (`RouterError::Caps`, `422`) and the budget (`RouterError::Budget`, `429`). A profile with no route is
 `RouterError::NotConfigured` (`503 {"ai":"not_configured"}`). If every target fails, the last error is returned.
 A success returns `CallMeta`: provider, model, configuration revision, `fallback_from` (the first target of the chain
-when another one answered), latency and usage; a stream ends with `Routed::Done(CallMeta)`.
+when another one answered), latency and usage; a stream starts with `Routed::Start(Target)` (the target that answers, sent just before its first delta) and ends
+with `Routed::Done(CallMeta)`.
 
 `ai_ops::router_error` is the answer a task handler gives: `NotConfigured` `503`, `Caps` `422 ai_route_capability`,
 `Budget` and `RateLimited` `429` (`ai_budget_exhausted`, `ai_rate_limited`), `BadRequest` `400`, `Refused` `422`, `Auth`
@@ -245,7 +244,7 @@ route (a profile left out has no route). Unknown fields are refused.
 joins the hash chain: `task`, `run_id`, `provider`, `model`, `model_version` (the id the provider reported),
 `config_rev`, `fallback_from`, `prompt_sha256` and `output_sha256` (SHA-256 of the canonical JSON of the request and of
 the output parts), `input_refs` (ids of what the model read, never contents), `usage` and `latency_ms`. No prompt or
-output text enters the ledger (`ai_output_event_holds_hashes_not_text`). AI-04's task endpoints call it.
+output text enters the ledger (`ai_output_event_holds_hashes_not_text`). The copilot calls it once per turn.
 
 ### Tests
 
@@ -255,3 +254,99 @@ the breaker opening after three failures and closing after the window, `retry-af
 Server: `ai_ops.rs` (status without keys, error answers, the provenance event, Redis token counters) and
 `tests/ai_admin.rs` (role, nonce, validation, revision, the ledger entry, status, and with Redis: persistence, a second
 instance reading it, a stale write refused, and a `PUT` at revision 0 taking effect after Redis lost the key). Redis tests start their own `redis-server` and are skipped without it.
+
+## 4. Copilot (AI-04)
+
+`POST /api/v2/ai/copilot` (`crates/rusetect-server/src/copilot.rs`) answers an analyst's question about the page in
+view. It uses the `reasoning` profile (stream, tools) through the router, so fallback, breakers, accounting and the
+daily budget apply. Before each turn it loads the route configuration from Redis (`ai_ops::sync`), so a turn uses the
+routes in force.
+
+### Contract
+
+- Access: any role, through the normal gate (it reads; outside demo mode a known key is required, `401` otherwise), and
+  a fresh `X-Nonce` (`409`).
+- Body: `{"conversation_id": "<from an earlier done>"?, "message": "<1 to 4000 characters>", "context": {"page": "...",
+  "selection": {"kind": "...", "id": "..."}?}}`; unknown fields `422`. The context goes in the user message as data.
+- `503 {"ai":"not_configured"}` when no router exists or the `reasoning` profile has no route; `404` for a conversation
+  that does not exist, has expired or belongs to another analyst.
+- Otherwise `200 text/event-stream` (axum `Sse`, a keep-alive comment every 15 s). Events, in order:
+
+| Event | Data |
+|---|---|
+| `meta` | `{run_id, conversation_id, provider, model, model_version, task: "copilot"}`; first, and again if a later round is answered by another target |
+| `delta` | `{text}`: answer text as it streams, placeholders restored |
+| `tool_call` | `{id, name, args}` |
+| `tool_result` | `{id, ok, summary, refs[]}`: `summary` is the route, status and size; `refs` are the ids a statement may cite |
+| `statement` | `{id, type, text, sources[]}` (between the `answer` call and its result) |
+| `usage` | `{input_tokens, output_tokens, tool_calls}` for the whole turn |
+| `done` | `{ledger_seq, output_sha256, conversation_id, statements, statements_dropped}`; last |
+| `error` | `{kind, message}`: the router's error kinds (`ai_unavailable`, `ai_budget_exhausted`, ...), `ai_refused`, `max_tokens`, `turn_budget`, `round_limit`; ends the stream without `done` |
+
+### Tools and limits
+
+The model has two tools. `api_get {path}` reads one of the allowlisted GET routes: `/v2/alerts`,
+`/v2/alerts/{id}/evidence`, `/v2/transactions`, `/v2/transactions/{id}`, `/v2/graph`, `/v2/dashboard`,
+`/v2/investigations/{id}`, `/v2/audit`, `/v2/model-card`, with an optional plain query string. The dispatcher
+(`check_tool`) refuses any method but GET and any other path, including `..`, encoded or unusual characters and extra
+segments. An allowed call runs in-process through the whole app (`build_app` with `tower::ServiceExt::oneshot`) with
+the caller's own `X-Analyst-Key` (and their address, so it counts against their rate limit): the gate and each
+handler's `require_reader` decide exactly as over HTTP. `answer {statements}` ends the turn. Any other tool name, such
+as `approve_block`, gets an error result: there is no tool that writes.
+
+| Limit | Value |
+|---|---|
+| `api_get` calls per turn | `MAX_TOOL_CALLS` (8); later calls get an error result |
+| model calls per turn | 10 (`round_limit` error after that) |
+| tool result seen by the model | `TOOL_RESULT_BYTES` (32 KB), cut on a character boundary and marked as cut |
+| tokens per turn | `TURN_TOKENS` (100,000 input plus output, summed over the turn's calls), on top of `RUSETECT_AI_DAILY_TOKENS` |
+| output per call | 4,096 tokens; a call stopped at that cap never runs its tools |
+
+### Answers and the source check
+
+Statements are typed as the narrative draft's types (`rusetect::narrative::TYPES`) except `analyst_conclusion`, which
+only an analyst writes, plus `recommendation`: `observed_fact`, `model_output`, `rule_finding`, `interpretation`,
+`recommendation`. The server drops a statement with another type, no text, or no sources, and any statement citing a
+source that no `api_get` call returned in this turn (an id in the result, or `GET <path>` itself). This is the
+"never invent evidence" check; `done` counts what was dropped. All model text is plain: `<` and `>` become look-alike
+characters (U+2039, U+203A) in `delta` and `statement`, so no markup survives even if a page inserts it as HTML.
+
+### Redaction
+
+Unless every target of the `reasoning` chain is named in `RUSETECT_AI_ALLOW_PII` (comma-separated providers; empty by
+default, so redaction is on), identifiers are replaced before a provider sees them: values under account, payee,
+payer, VPA and name keys (`*_account`, `account`, `from`, `to`, `payee`, `payer`, `identifier`, `*vpa*`, `*_name`; for
+`BANK:ACCOUNT` the account part), UPI ids and e-mail addresses, runs of 9 to 18 digits, and every value already known
+to the conversation wherever it appears. They become `[ACCT_n]`, `[VPA_n]`, `[NAME_n]`. The map stays on the server
+with the conversation; tokens in tool arguments, deltas and statements are restored for the caller. An identifier an
+analyst types that matches none of these rules and was not seen in a tool result is not redacted.
+
+### Conversations
+
+A conversation is kept in the provider-neutral format (`Message` and `Part`, as the providers saw them, plus the
+placeholder map) at `{prefix}ai:conv:{id}` in Redis with a 24-hour expiry, or in this instance's memory with the same
+expiry (at most 10,000). It keeps the last 40 messages, starting at a question. Because the format is neutral, a
+conversation continues when the route switches provider; another provider's `Part::Opaque` blocks (for example Anthropic
+thinking blocks) are dropped by `drop_opaque_except` before the request. Two turns at once on one conversation keep the
+later.
+
+### Safety
+
+- Prompt injection: the system prompt is a constant. Tool output and page context go only into tool results and the
+  user message, never the system prompt, and the system prompt tells the model they are data. More importantly, no
+  tool writes, so an injected instruction has nothing to call.
+- Role: the copilot can read only what the caller's key can read, because every tool call passes the gate with that key.
+- Provenance: each finished turn appends one `ai_output` entry (section 3): `task: "copilot"`, the turn's `run_id`,
+  provider and model of the last call, summed usage, hashes of the last request and of the turn's output parts, and the
+  ids read (`input_refs`, without any redacted identifier). `done` carries its `seq` and `output_sha256`.
+
+### Tests
+
+`copilot.rs`: the redaction round trip (and streamed restoration across split tokens), the dispatcher's GET-only
+allowlist, the statement types and history trimming. `tests/copilot.rs` with `MockProvider` scripted to call tools:
+`503` before configuration, `401`, `409`, `422` and `404`; the dispatcher with the caller's key (a viewer reads, no key
+and an unknown key get `401` inside the tool, supervisor-only and write routes never run); SSE event order; refused
+tools (`/v2/ai/config`, a `POST`, `approve_block`); unsupported statements dropped; plain text; no account reaching the
+provider; the `ai_output` entry; a provider switch mid-conversation (history kept, opaque parts dropped, placeholders
+restored); a prompt injection in a case title (no write, only in a tool result); the tool-call limit; a provider error;
+and, with Redis, the stored conversation and its TTL.

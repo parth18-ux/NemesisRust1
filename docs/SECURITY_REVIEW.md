@@ -14,7 +14,8 @@ Every `/api` request passes `require_key` (`crates/rusetect-server/src/lib.rs`),
 * demo mode (`RUSETECT_DEMO=1`, no `RUSETECT_ANALYST_KEYS`) is open: the public demo needs that (section 12);
 * otherwise a route in `PUBLIC_API` is open, anything else needs a known `X-Analyst-Key` (compared in constant time,
   `lookup`), and the role sets the reach: any role reads, a write needs `channel` or above, a review, triage, case or
-  consortium publish needs `analyst` or `supervisor`, and `/v2/demo/*` needs `supervisor`. A write route not named in
+  consortium publish needs `analyst` or `supervisor`, `/v2/demo/*` needs `supervisor`, and `POST /v2/ai/copilot`, a
+  read whose tools pass this gate again with the caller's key, is open to any role. A write route not named in
   the rule falls to the channel rule, so a new route is never open to a viewer.
 
 Handlers add their own checks on top (nonce, four-eyes, assignment rules, and `require_reader` on every read that names
@@ -85,8 +86,9 @@ static files, which need no key.
 | GET | `/api/v2/ai/status` | 401 | yes | yes | yes | yes |  |
 | GET | `/api/v2/ai/config` | 401 | 403 | 403 | 403 | yes | supervisor, also in demo mode |
 | PUT | `/api/v2/ai/config` | 401 | 403 | 403 | 403 | yes | supervisor; `403 demo_route_refused` in demo mode (the demo publishes its keys); `X-Nonce`; `revision` compare-and-set; checked against the registry; `ai_config_changed` ledger entry |
-| GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | always `404`: no AI task endpoint yet |
-| POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | always `404`: no AI task endpoint yet |
+| POST | `/api/v2/ai/copilot` | 401 | yes | yes | yes | yes | any role (a read); `X-Nonce`; `503` without a reasoning route; its tools are allowlisted GETs run with the caller's own key, so the gate applies again |
+| GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | always `404` |
+| POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | always `404` |
 | GET | `/` | open | open | open | open | open | page or file, no key |
 | GET | `/console` | open | open | open | open | open | page or file, no key |
 | GET | `/investigate` | open | open | open | open | open | page or file, no key |

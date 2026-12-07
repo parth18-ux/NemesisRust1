@@ -7,8 +7,8 @@ pub mod config;
 pub mod gemini;
 pub mod http;
 pub mod openai_compat;
-#[cfg(test)]
-mod mock;
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
 pub mod provider;
 pub mod registry;
 pub mod router;
