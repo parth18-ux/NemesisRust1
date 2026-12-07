@@ -112,11 +112,32 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.goto(BASE + "/app#/dashboard");
     await page.waitForSelector(".kpi", {timeout: 15000});
     const kpis = await page.locator(".kpi").count();
-    assert(kpis >= 8, `${kpis} KPI cards`);
+    assert(kpis >= 9, `${kpis} KPI cards`);
+    // a sparkline needs two activity buckets, which a fresh server has not stored yet
+    if (await page.locator("#row1 g.col").count() >= 2) assert(await page.locator(".kpi svg.spark").count() >= 3, "KPI sparklines");
+    assert(/Scoring cascade: Scored \d/.test(await page.getAttribute("#dash-cascade svg", "aria-label")), "cascade funnel with a text alternative");
+    assert(await page.locator("#dash-queue").count() === 1 && await page.locator('#main a[href="#/alerts"]').count() >= 1, "alert queue links to section F");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes in the dashboard");
     assert(await page.locator("text=Model and API health").count() === 1, "health card");
     assert(await page.locator("text=Detection performance").count() === 1, "detection card");
     assert(await page.locator(".kpi .v.na").count() >= 1, "confirmed fraud shown as not available");
     await page.waitForTimeout(300);
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  await check("dashboard: demo controls render only when the server is in demo mode", async () => {
+    await page.goto(BASE + "/app#/dashboard");
+    await page.waitForSelector("[data-demo-controls]", {timeout: 15000});
+    for (const id of ["dm-reset", "dm-run", "dm-pause", "dm-mule"]) assert(await page.locator("#" + id).count() === 1, id);
+    await page.route("**/api/v2/demo/analysts", (r) => r.fulfill({status: 200, contentType: "application/json", body: "[]"}));
+    try {
+      await page.reload();
+      await page.waitForSelector(".kpi", {timeout: 15000});
+      await page.waitForSelector("#who-key[type=password]");
+      assert(await page.locator("[data-demo-controls]").count() === 0, "controls shown on a non-demo server");
+    } finally { await page.unroute("**/api/v2/demo/analysts"); }
+    await page.reload(); // back to the real demo session for the checks that follow
+    await page.waitForSelector("[data-demo-controls]", {timeout: 15000});
     assert(errors.length === 0, "console errors: " + errors.join(" | "));
   });
 
@@ -1710,6 +1731,26 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator(".banner.demo").count() === 1, "demo banner");
     // 503 only from the report check's simulated audit outage, 422 from the refused malformed inputs, 404 from the unknown account
     // the audit searches for, 409 from the replayed nonce
+    const real = errors.filter((e) => !/status of (401|403|400|404|409|422|503)/.test(e));
+    assert(real.length === 0, real.join(" | "));
+  });
+
+  await check("dashboard: demo replay loads history, streams, pauses and shows the cascade, truth and mule fixture", async () => {
+    await page.goto(BASE + "/app#/dashboard");
+    await page.waitForSelector("#dm-reset");
+    assert(await page.isDisabled("#dm-run"), "stream waits for the history");
+    await page.click("#dm-reset");
+    await page.waitForFunction(() => /History loaded/.test(document.querySelector("#dm-status")?.textContent || ""), null, {timeout: 120000});
+    await page.click("#dm-run");
+    await page.waitForFunction(() => document.querySelector("#dm-funnel li b")?.textContent !== "0", null, {timeout: 120000});
+    if (await page.isEnabled("#dm-pause")) await page.click("#dm-pause");
+    await page.waitForFunction(() => /paused|finished/.test(document.querySelector("#dm-status")?.textContent || ""), null, {timeout: 120000});
+    assert(/\/ \d/.test(await page.textContent("#dm-truth li:nth-child(3) b")), "ground-truth line");
+    await page.click("#dm-mule");
+    await page.waitForSelector("#dm-mule-out");
+    assert(/victims pay/.test(await page.textContent("#dm-mule-out")), "mule fixture summary");
+    assert(await page.locator("#dm-err").count() === 0, "replay error");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes");
     const real = errors.filter((e) => !/status of (401|403|400|404|409|422|503)/.test(e));
     assert(real.length === 0, real.join(" | "));
   });
