@@ -8,6 +8,7 @@ import Investigations from "./Investigations";
 import Assistant from "./Assistant";
 import Behaviour from "./Behaviour";
 import Scam from "./Scam";
+import Network from "./Network";
 import {OPS_SOURCES} from "../lib/opsFacts";
 import {BH_SOURCES, simulation, typingTest} from "../lib/behaviourFacts";
 import {SCAM_SOURCES, SCAM_LIVE} from "../lib/scamFacts";
@@ -20,7 +21,7 @@ export const SECTIONS: Section[] = [
   {k: "B", id: "transactions", name: "Transaction intelligence", title: "Transaction intelligence", page: Transactions},
   {k: "C", id: "scam", name: "Scam intelligence", title: "Scam intelligence", page: Scam, sources: SCAM_SOURCES, live: SCAM_LIVE, facts: [sf.thresholds, sf.sanctionsV2, sf.payeeV2]},
   {k: "D", id: "behaviour", name: "Behavioural intelligence", title: "Behavioural intelligence", page: Behaviour, sources: BH_SOURCES, live: "POST /api/v2/behaviour/enrol and /check, /identity/check, /authenticate, /challenge/verify, /duress/register, /payments/confirm, /onboard; GET /api/v2/alerts", facts: [typingTest, simulation]},
-  {k: "E", id: "network", name: "Network intelligence", title: "Network intelligence", legacy: "network"},
+  {k: "E", id: "network", name: "Network intelligence", title: "Network intelligence", page: Network},
   {k: "F", id: "alerts", name: "Alert management", title: "Alert management", page: Alerts},
   {k: "G", id: "investigations", name: "Investigations", title: "Investigations", page: Investigations},
   {k: "H", id: "assistant", name: "AI-assisted investigation", title: "AI-assisted investigation", page: Assistant},
