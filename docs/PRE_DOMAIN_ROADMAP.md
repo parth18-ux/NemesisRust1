@@ -151,7 +151,7 @@ Each is mapped to the backlog row that closes it, so no new ID is needed unless 
 From the source roadmap, section 07, plus the open Parth actions of `SECURITY_REVIEW.md` section 14:
 
 - Approve any domain and registrar purchase (Gate B); decide the public versus private repository policy without
-  misrepresenting MIT rights already granted (`LICENSE`); verify brand and licensing of every dataset, model and
+  misrepresenting rights (copies got under the earlier MIT licence keep them); verify brand and licensing of every dataset, model and
   third-party file.
 - Engage a human security reviewer or penetration tester (S-08); obtain bank data through a written agreement (ML-04,
   Gate E); approve spend, deployments, contracts and access; name the accountable technical maintainer (S-09).
