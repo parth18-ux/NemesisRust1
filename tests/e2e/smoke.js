@@ -382,7 +382,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.check("#al-all");
     assert(/Create investigation \(\d+\)/.test(await page.textContent("#al-case")), "select all on the page");
     await page.uncheck("#al-all");
-    assert(await page.locator("#al-prev[disabled]").count() === 1, "first page: Previous disabled");
+    assert(/^\d+ of \d+ loaded/.test((await page.textContent("#al-pager")).trim()), "pager: " + await page.textContent("#al-pager"));
   });
 
   await check("alerts: the drawer's URL is the alert's deep link, and the link opens it", async () => {
@@ -502,6 +502,62 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(/block pending second approval/.test(await page.textContent("#al-rmsg")), await page.textContent("#al-rmsg"));
     assert(await holds() === before, "a stale decision left no ledger entry");
     await page.keyboard.press("Escape");
+  });
+
+  await check("alerts: Load more takes the next page by offset and keeps the rows already shown", async () => {
+    // a page of 3 instead of 25, so the demo desk has a next page
+    const small = (r) => r.continue({url: r.request().url().replace("limit=25", "limit=3")});
+    await page.route(/\/api\/v2\/alerts\?/, small);
+    try {
+      await page.goto(BASE + "/app?more=1#/alerts");
+      await page.waitForFunction(() => document.querySelectorAll("#al-table tbody tr[data-id]").length === 3);
+      assert(/^3 of \d+ loaded/.test((await page.textContent("#al-pager")).trim()), await page.textContent("#al-pager"));
+      const first = await page.locator("#al-table tbody tr[data-id]").evaluateAll((t) => t.map((r) => r.dataset.id));
+      const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/alerts\?.*offset=3/.test(x.url())), page.click("#al-more")]);
+      assert(r.status() === 200, "next page status " + r.status());
+      await page.waitForFunction(() => document.querySelectorAll("#al-table tbody tr[data-id]").length === 6);
+      const all = await page.locator("#al-table tbody tr[data-id]").evaluateAll((t) => t.map((r) => r.dataset.id));
+      assert(first.every((id, i) => all[i] === id) && new Set(all).size === 6, "rows kept, none repeated: " + all);
+    } finally { await page.unroute(/\/api\/v2\/alerts\?/, small); }
+  });
+
+  await check("alerts: a stale decision from a second browser context is refused (409) and names who decided", async () => {
+    const analysts = (await (await page.request.get(BASE + "/api/v2/demo/analysts")).json()).filter((k) => k.role === "analyst");
+    assert(analysts.length >= 2, "need two analysts");
+    const id = (await (await page.request.get(BASE + "/api/v2/alerts?status=open")).json()).alerts.at(-1).alert_id;
+    const ctxB = await browser.newContext({viewport: {width: vw, height: vh}});
+    try {
+      const pageB = await ctxB.newPage();
+      const openAs = async (p, k) => { await p.goto(BASE + "/app#/alerts"); await p.waitForSelector(`#who-key option[value="${k.key}"]`, {state: "attached"}); await p.selectOption("#who-key", k.key);
+        await p.waitForSelector("#al-table tbody [data-open]"); await p.goto(BASE + "/app#/alerts/" + id); await p.waitForSelector(`#al-drawer h2:has-text("${id}")`); };
+      await openAs(page, analysts[0]);
+      await openAs(pageB, analysts[1]);
+      await pageB.click('[data-review="hold"]');
+      await pageB.waitForSelector("#al-rmsg .msg.ok", {timeout: 10000});
+      const n0 = errors.length;
+      await page.click('[data-review="hold"]');
+      await page.waitForSelector("#al-rmsg >> text=Another analyst decided this alert", {timeout: 10000});
+      assert((await page.textContent("#al-rmsg")).includes(analysts[1].analyst), "names the analyst who decided: " + await page.textContent("#al-rmsg"));
+      assert(await page.locator("#al-rmsg[aria-live=polite]").count() === 1, "live region");
+      assert(errors.slice(n0).every((e) => /409/.test(e)), errors.slice(n0).join(" | "));
+      errors.length = n0;
+      await page.keyboard.press("Escape");
+    } finally { await ctxB.close(); }
+  });
+
+  await check("alerts: the published_record_not_saved warning is shown after a decision", async () => {
+    const id = (await (await page.request.get(BASE + "/api/v2/alerts?status=open")).json()).alerts.at(-1).alert_id;
+    // the real review runs; the answer gets the warning a failed consortium save would add
+    const warn = async (route) => { const r = await route.fetch(); await route.fulfill({response: r, json: {...(await r.json()), warning: "published_record_not_saved"}}); };
+    await page.route(/\/api\/v2\/alerts\/[^/]+\/review/, warn);
+    try {
+      await page.goto(BASE + "/app#/alerts/" + id);
+      await page.waitForSelector(`#al-drawer h2:has-text("${id}")`);
+      await page.click('[data-review="hold"]');
+      await page.waitForSelector("#al-warn", {timeout: 10000});
+      assert(/Do not decide again/.test(await page.textContent("#al-warn")), await page.textContent("#al-warn"));
+      await page.keyboard.press("Escape");
+    } finally { await page.unroute(/\/api\/v2\/alerts\/[^/]+\/review/, warn); }
   });
 
   await check("alerts: create an investigation from selected alerts", async () => {
