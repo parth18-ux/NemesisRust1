@@ -19,7 +19,7 @@ function Who({onChange}: {onChange: () => void}) {
   const s = useStore(session);
   const [key, setK] = useState(getKey());
   const input = useRef<HTMLInputElement>(null);
-  const apply = async (k: string) => { setKey(k); setK(k); if (!s.isDemo) await loadSession(); onChange(); };
+  const apply = async (k: string) => { setKey(k); setK(k); if (input.current) input.current.value = ''; if (!s.isDemo) await loadSession(); onChange(); };
   if (s.isDemo) {
     return (
       <div className="who" id="who"><label htmlFor="who-key">Acting as</label>

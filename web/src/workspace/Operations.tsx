@@ -59,6 +59,7 @@ function Live({health, drift, live, day}: {health: Res; drift: Res; live: Res; d
             <p className="src">Source: GET /api/v2/drift, {d.scope ?? ""}; window {num(d.window?.size)} of {num(d.window?.capacity)} payments (minimum {num(d.window?.min_size)});
               PSI warn {t.psi_warn}, alert {t.psi_alert}; band ratio warn {t.rate_ratio_warn}x, alert {t.rate_ratio_alert}x; reference {d.reference ?? ""} (sha256 {String(d.reference_sha256 ?? "").slice(0, 12)});
               traffic {d.traffic === "demo_stream" ? "demo replay (no real traffic past warm-up yet)" : "live and API"}; {d.status_since ? `${d.status} since ${d.status_since} (was ${d.previous_status})` : "no status change yet"}.</p>
+            <p className="src">Against the shipped synthetic reference a bank's traffic alerts from day one: rebuild it from your own validation period (<a href="https://github.com/parth18-ux/NemesisRust1/blob/main/docs/PILOT_ONBOARDING.md#9-rebuild-the-drift-reference-from-your-own-validation-period">PILOT_ONBOARDING.md section 9</a>).</p>
           </>}
         </Card>
         <div className="stack">
