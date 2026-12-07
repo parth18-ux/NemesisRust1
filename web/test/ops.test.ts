@@ -72,7 +72,7 @@ describe("workspace shell", () => {
     expect(SECTIONS.map((s) => s.k).join("")).toBe("ABCDEFGHIJ");
     expect(new Set(SECTIONS.map((s) => s.id)).size).toBe(10);
     for (const s of SECTIONS) expect(Boolean(s.legacy) !== Boolean(s.page), s.id).toBe(true);
-    expect(SECTIONS.filter((s) => s.legacy).length).toBe(2);
+    expect(SECTIONS.filter((s) => s.legacy).length).toBe(1);
   });
   it("routes: old aliases and unknown ids open a section as the old shell did", () => {
     expect([sectionOf("cases").id, sectionOf("scams").id, sectionOf("operations").id, sectionOf("").id, sectionOf("nope").id])

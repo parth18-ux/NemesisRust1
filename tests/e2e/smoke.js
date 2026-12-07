@@ -1066,6 +1066,54 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(/DRAFT/.test(s.status), "STR draft");
   });
 
+  await check("reports: the overview shows the STR drafts, the signing key and the audit trail with the server's chain state", async () => {
+    await page.goto(BASE + "/app#/reports");
+    await page.waitForSelector("[data-str-row]");
+    const key = await (await page.request.get(BASE + "/api/v2/keys/public")).json();
+    const keyCard = page.locator('section[aria-labelledby="rp-key"]');
+    await keyCard.locator(".kv").waitFor();
+    const kt = await keyCard.textContent();
+    assert(kt.includes(key.key_id) && kt.includes(key.public_key_b64) && kt.includes(key.alg), "signing key: " + kt);
+    const alerts = (await (await page.request.get(BASE + "/api/v2/alerts?limit=200")).json()).alerts;
+    assert(await page.locator("[data-str-row]").count() === alerts.length, "one STR row per alert");
+    const audit = await (await page.request.get(BASE + "/api/v2/audit")).json();
+    const card = page.locator('section[aria-labelledby="rp-aud"]');
+    await card.locator("tbody tr").first().waitFor();
+    const at = await card.textContent();
+    assert(at.includes(audit.chain_valid ? "ledger chain valid" : "ledger chain NOT valid"), "chain pill");
+    assert(at.includes("the entries appended since the last check verified"), "chain wording");
+  });
+
+  await check("reports: Verify an evidence pack shows the server's answer, and valid: false is Not verified", async () => {
+    await page.goto(BASE + "/app#/reports");
+    await page.waitForSelector("#rp-ver-out [data-ev-verify]");
+    await page.click("#rp-ver-out [data-ev-verify]");
+    await page.waitForSelector("#rp-ver-out .msg");
+    assert((await page.textContent("#rp-ver-out .msg")).startsWith("Verified"), "valid pack");
+    await page.route("**/api/v2/verify", (rt) => rt.fulfill({status: 200, contentType: "application/json", body: '{"valid":false}'}));
+    try {
+      await page.click("#rp-ver-out [data-ev-verify]");
+      await page.waitForSelector("#rp-ver-out .msg.err");
+      const t = await page.textContent("#rp-ver-out .ev-out");
+      assert(t.includes("Not verified") && !/\bVerified\b/.test(t), "valid: false shown as: " + t);
+    } finally { await page.unroute("**/api/v2/verify"); }
+  });
+
+  await check("reports: an STR draft opens from the list with its sections, stays a draft and downloads", async () => {
+    await page.goto(BASE + "/app#/reports");
+    await page.waitForSelector("[data-str-row]");
+    const id = await page.locator("[data-str-row]").first().getAttribute("data-str-row");
+    await page.locator("[data-str-row] a").first().click();
+    await page.waitForSelector(`[data-str="${id}"] #str-status`);
+    const draft = await (await page.request.get(BASE + `/api/v2/alerts/${id}/str`)).json();
+    assert((await page.textContent("#str-status")) === draft.status && /DRAFT/.test(draft.status), "status");
+    const t = await page.textContent(".rp");
+    for (const h of ["A. Reporting entity", "B. Transactions", "C. Linked accounts and alerts", "D. Grounds of suspicion", "E. Action taken", "F. Attachments"]) assert(t.includes(h), "missing: " + h);
+    assert(t.includes(draft.summary) && t.includes("Not filed"), "summary or not-filed notice");
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#str-json")]);
+    assert(JSON.parse(require("fs").readFileSync(await dl.path(), "utf8")).summary === draft.summary, "STR JSON");
+  });
+
   await check("reports: the print view hides the app chrome and prints with no console error", async () => {
     const n0 = errors.filter((e) => !/status of (401|403|400|503)/.test(e)).length;
     await report();
