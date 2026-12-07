@@ -1,0 +1,93 @@
+// Section G, Investigations: the list with tabs, SLA state and a create dialog (GET/POST /api/v2/investigations), and the one-screen
+// case workspace at #/investigations/{id} (see Case.tsx). Keeps the DOM hooks the smoke test reads (.tabs, tr[data-case], .prog).
+import {useCallback, useEffect, useRef, useState, type FormEvent} from "react";
+import {api} from "../lib/api";
+import {PRIOS, createBody, enc, shortTime, tabOf, TABS, type Inv} from "../lib/cases";
+import {PrioPill, Progress, SlaPill, StatusPill, fail} from "./CasePills";
+import {useRoute} from "../lib/router";
+import {toast} from "../lib/toast";
+import Case from "./Case";
+
+function CreateDialog({onClose}: {onClose: () => void}) {
+  const dlg = useRef<HTMLDialogElement>(null);
+  const [free, setFree] = useState<string[] | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { dlg.current?.showModal(); }, []);
+  useEffect(() => {
+    let live = true;
+    api("/v2/alerts?limit=200").then((p) => live && setFree((p.alerts || []).filter((a: Inv) => !a.case_id).map((a: Inv) => a.alert_id)), (e) => { if (live) { setFree([]); setMsg(fail(e)); } });
+    return () => { live = false; };
+  }, []);
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const {body, error} = createBody({title: String(f.get("title") || ""), priority: String(f.get("priority")), summary: String(f.get("summary") || ""), alertIds: [...picked]});
+    if (!body) { setMsg(error!); return; }
+    setBusy(true);
+    try {
+      const inv = await api("/v2/investigations", {method: "POST", body});
+      toast(`Investigation ${inv.case_id} opened with ${inv.alert_ids.length} alert(s)`);
+      location.hash = "#/investigations/" + enc(inv.case_id);
+    } catch (err) { setMsg(fail(err)); setBusy(false); }
+  };
+  return (
+    <dialog ref={dlg} aria-labelledby="iv-ch" onClose={onClose}>
+      <form id="iv-cform" onSubmit={submit}>
+        <h2 id="iv-ch">New investigation</h2>
+        <label className="field">Title<input name="title" type="text" required maxLength={200} /></label>
+        <label className="field">Priority<select name="priority" defaultValue="medium">{PRIOS.map((p) => <option key={p} value={p}>{p}</option>)}</select></label>
+        <label className="field">Summary (optional)<textarea name="summary" maxLength={2000} rows={3} /></label>
+        <fieldset className="field"><legend>Alerts (each can be in one open investigation at a time)</legend>
+          {free === null ? <p className="small muted" role="status">Loading alerts…</p> : free.length ? <ul className="plainlist">{free.map((id) => (
+            <li key={id}><label><input type="checkbox" checked={picked.has(id)} onChange={(e) => setPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(id); else n.delete(id); return n; })} /> <span className="mono">{id}</span></label></li>))}</ul>
+            : <p className="small muted">No alert outside an investigation.</p>}</fieldset>
+        <div id="iv-cmsg" role="status" aria-live="polite">{msg && <p className="msg err" role="alert">{msg}</p>}</div>
+        <div className="row"><button className="btn" type="button" onClick={() => dlg.current?.close()}>Cancel</button><button className="btn primary" type="submit" disabled={busy}>Create</button></div>
+      </form>
+    </dialog>
+  );
+}
+
+function List() {
+  const route = useRoute();
+  const tab = tabOf(route.query.get("tab"));
+  const [all, setAll] = useState<Inv[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [err, setErr] = useState("");
+  const [creating, setCreating] = useState(false);
+  const load = useCallback(() => {
+    api("/v2/investigations?limit=500").then((r) => { setAll(r.investigations || []); setTotal(r.total ?? 0); }, (e) => setErr(fail(e)));
+  }, []);
+  useEffect(load, [load]);
+  if (err) return <div className="banner err" role="alert">{err}</div>;
+  if (!all) return <p className="muted" role="status">Loading…</p>;
+  const rows = all.filter(tab[2]);
+  return (
+    <section className="card" aria-labelledby="iv-h">
+      <div className="card-h"><h2 id="iv-h">Investigations</h2>
+        <button className="btn primary" type="button" id="iv-new" onClick={() => setCreating(true)}>New investigation</button>
+        <a className="btn" href="#/alerts">Open one from Alert management</a></div>
+      <div className="tabs" role="tablist" aria-label="Investigation lists">{TABS.map(([k, label, f]) => (
+        <a key={k} role="tab" href={`#/investigations?tab=${k}`} aria-selected={k === tab[0]} aria-current={k === tab[0] ? "page" : undefined}>{label} <span className="cnt">{all.filter(f).length}</span></a>))}</div>
+      <div className="table-wrap"><table><caption className="sr">{tab[1]} investigations, {rows.length}</caption>
+        <thead><tr><th scope="col">Case</th><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Assignee</th>
+          <th scope="col" className="r">Alerts</th><th scope="col">SLA</th><th scope="col">Progress</th><th scope="col">Updated (UTC)</th></tr></thead>
+        <tbody>{rows.length ? rows.map((c) => (
+          <tr key={c.case_id} data-case={c.case_id}><td><a className="mono" href={`#/investigations/${enc(c.case_id)}`}>{c.case_id}</a></td>
+            <td className="wrap">{c.title}</td><td><StatusPill s={c.status} /></td><td><PrioPill p={c.priority} /></td><td>{c.assignee || <span className="muted">unassigned</span>}</td>
+            <td className="r num">{(c.alert_ids || []).length}</td><td><SlaPill c={c} /></td><td><Progress c={c} /></td><td className="mono small">{shortTime(c.updated_at)}</td></tr>))
+          : <tr><td colSpan={9} className="empty">{all.length ? "No investigation in this list." : "No investigation yet: select alerts in Alert management and create one."}</td></tr>}</tbody></table></div>
+      <p className="src">Source: GET /api/v2/investigations ({total.toLocaleString("en-US")} in total). SLA: overdue past <span className="mono">sla_due</span>, at risk in the last quarter of
+        the time between opening and <span className="mono">sla_due</span>. The due times are this desk's defaults (critical 4 h, high 24 h, medium 72 h, low 168 h) unless set,
+        not regulatory deadlines. Progress is the case's stage: open, in progress, pending, pending closure, closed.</p>
+      {creating && <CreateDialog onClose={() => setCreating(false)} />}
+    </section>
+  );
+}
+
+export default function Investigations() {
+  const route = useRoute();
+  return route.params[0] ? <Case key={route.params[0]} id={route.params[0]} /> : <List />;
+}

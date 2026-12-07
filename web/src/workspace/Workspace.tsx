@@ -19,7 +19,7 @@ function Who({onChange}: {onChange: () => void}) {
   const s = useStore(session);
   const [key, setK] = useState(getKey());
   const input = useRef<HTMLInputElement>(null);
-  const apply = async (k: string) => { setKey(k); setK(k); if (input.current) input.current.value = ''; if (!s.isDemo) await loadSession(); onChange(); };
+  const apply = async (k: string) => { setKey(k); setK(k); if (input.current) input.current.value = ''; await loadSession(); onChange(); };
   if (s.isDemo) {
     return (
       <div className="who" id="who"><label htmlFor="who-key">Acting as</label>
@@ -100,7 +100,7 @@ export default function Workspace() {
             {sec.page ? <sec.page /> : <LegacySection file={sec.legacy!} route={route} host={main} />}
           </main>
         </div>
-        <SourcesPanel files={sec.sources} watch={`${sec.id}:${rev}`} />
+        <SourcesPanel files={sec.sources} live={sec.live} watch={`${sec.id}:${rev}`} />
       </div>
       <div id="scrim" hidden />
       <div id="toast" role="status" aria-live="polite" />

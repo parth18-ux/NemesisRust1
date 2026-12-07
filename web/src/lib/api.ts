@@ -115,14 +115,20 @@ function paging(path: string) {
   return p;
 }
 
-/** Each page of GET /v2/alerts (by `offset`) or GET /v2/audit (by `before`), following `next` until it is null. */
-export async function* pages<T = any>(path: string): AsyncGenerator<T[]> {
+/**
+ * Each page of GET /v2/alerts (by `offset`) or GET /v2/audit (by `before`), following `next` until it is null. The generator is
+ * lazy: a caller that wants one page at a time ("Load more") just awaits `next()` again. `meta` sees each whole answer
+ * (total, assignees, ...) before its rows are yielded.
+ */
+export async function* pages<T = any>(path: string, meta?: (page: any) => void): AsyncGenerator<T[]> {
   const [items, cursor] = paging(path);
   const sep = path.includes("?") ? "&" : "?";
   let p = await api(path);
+  meta?.(p);
   yield p[items];
   while (p.next != null) {
     p = await api(`${path}${sep}${cursor}=${encodeURIComponent(p.next)}`);
+    meta?.(p);
     yield p[items];
   }
 }

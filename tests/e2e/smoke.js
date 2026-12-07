@@ -382,7 +382,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.check("#al-all");
     assert(/Create investigation \(\d+\)/.test(await page.textContent("#al-case")), "select all on the page");
     await page.uncheck("#al-all");
-    assert(await page.locator("#al-prev[disabled]").count() === 1, "first page: Previous disabled");
+    assert(/^\d+ of \d+ loaded/.test((await page.textContent("#al-pager")).trim()), "pager: " + await page.textContent("#al-pager"));
   });
 
   await check("alerts: the drawer's URL is the alert's deep link, and the link opens it", async () => {
@@ -504,6 +504,62 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.keyboard.press("Escape");
   });
 
+  await check("alerts: Load more takes the next page by offset and keeps the rows already shown", async () => {
+    // a page of 3 instead of 25, so the demo desk has a next page
+    const small = (r) => r.continue({url: r.request().url().replace("limit=25", "limit=3")});
+    await page.route(/\/api\/v2\/alerts\?/, small);
+    try {
+      await page.goto(BASE + "/app?more=1#/alerts");
+      await page.waitForFunction(() => document.querySelectorAll("#al-table tbody tr[data-id]").length === 3);
+      assert(/^3 of \d+ loaded/.test((await page.textContent("#al-pager")).trim()), await page.textContent("#al-pager"));
+      const first = await page.locator("#al-table tbody tr[data-id]").evaluateAll((t) => t.map((r) => r.dataset.id));
+      const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/alerts\?.*offset=3/.test(x.url())), page.click("#al-more")]);
+      assert(r.status() === 200, "next page status " + r.status());
+      await page.waitForFunction(() => document.querySelectorAll("#al-table tbody tr[data-id]").length === 6);
+      const all = await page.locator("#al-table tbody tr[data-id]").evaluateAll((t) => t.map((r) => r.dataset.id));
+      assert(first.every((id, i) => all[i] === id) && new Set(all).size === 6, "rows kept, none repeated: " + all);
+    } finally { await page.unroute(/\/api\/v2\/alerts\?/, small); }
+  });
+
+  await check("alerts: a stale decision from a second browser context is refused (409) and names who decided", async () => {
+    const analysts = (await (await page.request.get(BASE + "/api/v2/demo/analysts")).json()).filter((k) => k.role === "analyst");
+    assert(analysts.length >= 2, "need two analysts");
+    const id = (await (await page.request.get(BASE + "/api/v2/alerts?status=open")).json()).alerts.at(-1).alert_id;
+    const ctxB = await browser.newContext({viewport: {width: vw, height: vh}});
+    try {
+      const pageB = await ctxB.newPage();
+      const openAs = async (p, k) => { await p.goto(BASE + "/app#/alerts"); await p.waitForSelector(`#who-key option[value="${k.key}"]`, {state: "attached"}); await p.selectOption("#who-key", k.key);
+        await p.waitForSelector("#al-table tbody [data-open]"); await p.goto(BASE + "/app#/alerts/" + id); await p.waitForSelector(`#al-drawer h2:has-text("${id}")`); };
+      await openAs(page, analysts[0]);
+      await openAs(pageB, analysts[1]);
+      await pageB.click('[data-review="hold"]');
+      await pageB.waitForSelector("#al-rmsg .msg.ok", {timeout: 10000});
+      const n0 = errors.length;
+      await page.click('[data-review="hold"]');
+      await page.waitForSelector("#al-rmsg >> text=Another analyst decided this alert", {timeout: 10000});
+      assert((await page.textContent("#al-rmsg")).includes(analysts[1].analyst), "names the analyst who decided: " + await page.textContent("#al-rmsg"));
+      assert(await page.locator("#al-rmsg[aria-live=polite]").count() === 1, "live region");
+      assert(errors.slice(n0).every((e) => /409/.test(e)), errors.slice(n0).join(" | "));
+      errors.length = n0;
+      await page.keyboard.press("Escape");
+    } finally { await ctxB.close(); }
+  });
+
+  await check("alerts: the published_record_not_saved warning is shown after a decision", async () => {
+    const id = (await (await page.request.get(BASE + "/api/v2/alerts?status=open")).json()).alerts.at(-1).alert_id;
+    // the real review runs; the answer gets the warning a failed consortium save would add
+    const warn = async (route) => { const r = await route.fetch(); await route.fulfill({response: r, json: {...(await r.json()), warning: "published_record_not_saved"}}); };
+    await page.route(/\/api\/v2\/alerts\/[^/]+\/review/, warn);
+    try {
+      await page.goto(BASE + "/app#/alerts/" + id);
+      await page.waitForSelector(`#al-drawer h2:has-text("${id}")`);
+      await page.click('[data-review="hold"]');
+      await page.waitForSelector("#al-warn", {timeout: 10000});
+      assert(/Do not decide again/.test(await page.textContent("#al-warn")), await page.textContent("#al-warn"));
+      await page.keyboard.press("Escape");
+    } finally { await page.unroute(/\/api\/v2\/alerts\/[^/]+\/review/, warn); }
+  });
+
   await check("alerts: create an investigation from selected alerts", async () => {
     const free = await page.locator("#al-table tbody tr").evaluateAll((trs) => trs.filter((t) => !t.querySelector(".pill.plain.small")).map((t) => t.dataset.id));
     assert(free.length >= 2, "need two alerts outside an investigation");
@@ -576,8 +632,70 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator('#main a[href^="#/alerts/"]').count() > 0, "alert link");
     assert(await page.locator('#main a[href^="#/network?account="]').count() >= 2, "network links");
     assert(await page.locator("#main [data-ev-verify]").count() === 1, "evidence");
-    await page.click('#main a[href^="#/network?account="] >> nth=1');
+    for (const s2 of ["Cascade stages", "Not stored with a payment decision", "device or"]) assert(t.includes(s2), "missing: " + s2);
+    await page.click('#main .kv a[href^="#/network?account="] >> nth=1');
     await page.waitForFunction(() => location.hash.startsWith("#/network?account=COLL01") && document.querySelector("#nw-graph")?._cyreg?.cy?.nodes().length > 0);
+  });
+
+  await check("transactions: column sort sets aria-sort and reorders the loaded page; Back returns focus to the payment's row", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-table tbody tr a");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=time])', "aria-sort") === "descending", "time sorted newest first by default");
+    await page.click("#tx-table [data-sort=amount]");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=amount])', "aria-sort") === "descending", "amount descending");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=time])', "aria-sort") === "none", "time no longer sorted");
+    const amts = (await page.locator("#tx-table tbody td:nth-child(5)").allTextContents()).map((x) => Number(x.replace(/[^\d.]/g, "")));
+    assert(amts.length > 1 && amts.every((a, i) => i === 0 || amts[i - 1] >= a), "amounts descending: " + amts);
+    await page.click("#tx-table [data-sort=amount]");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=amount])', "aria-sort") === "ascending", "second click flips");
+    const id = await page.locator("#tx-table tbody td:nth-child(2) a").nth(1).getAttribute("data-txn");
+    await page.click(`#tx-table a[data-txn="${id}"]`);
+    await page.waitForSelector("#td-h:focus");
+    await page.goBack();
+    await page.waitForFunction((x) => document.activeElement?.dataset?.txn === x, id, {timeout: 5000});
+  });
+
+  await check("transactions: scoring a payment shows the cascade stages and features; Assess answers with the context layer", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-score-form");
+    const fill = async (acct) => { for (const [n, v] of [["from_account", "SMK" + acct], ["to_account", "SMKP" + acct], ["amount_paid", "42"]]) await page.fill(`#tx-score-form [name=${n}]`, v); };
+    await page.click("#tx-score");
+    await page.waitForSelector("#tx-score-err >> text=Payer account is needed.");
+    await fill("1");
+    const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/payment$/.test(x.url())), page.click("#tx-score")]);
+    assert(r.status() === 200, "score status " + r.status());
+    await page.waitForSelector("#tx-score-out .stages");
+    let t = await page.textContent("#tx-score-out");
+    for (const x of ["Scored", "L1 gatekeeper", "L2 XGBoost", "Served risk", "Features at scoring time (31)"]) assert(t.includes(x), "score missing: " + x);
+    await fill("2");
+    const [r2] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/assess$/.test(x.url())), page.click("#tx-assess")]);
+    assert(r2.status() === 200, "assess status " + r2.status());
+    await page.waitForSelector("#tx-score-out >> text=Assessed");
+    t = await page.textContent("#tx-score-out");
+    assert(t.includes("context band") && t.includes("does not return the feature values"), "assess output: " + t.slice(0, 200));
+    await page.fill("#tx-score-form [name=amount_paid]", "-3");
+    await page.click("#tx-score");
+    await page.waitForSelector("#tx-score-err >> text=above 0");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes");
+  });
+
+  await check("transactions: the batch upload is refused in demo mode and the page shows the server's refusal", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-batch");
+    assert((await page.textContent("#tx-batch-demo")).includes("demo_mode_ingress_refused"), "demo note");
+    await page.click("#tx-batch [type=submit]");
+    await page.waitForSelector("#tx-batch-out >> text=Choose a CSV file first.");
+    const head = "timestamp,from_bank,from_account,to_bank,to_account,amount_paid,payment_currency,payment_format";
+    await page.setInputFiles("#tx-batch [name=csv]", {name: "bad.csv", mimeType: "text/csv", buffer: Buffer.from(head + "\n")});
+    await page.click("#tx-batch [type=submit]");
+    await page.waitForSelector("#tx-batch-out >> text=no payment");
+    await page.setInputFiles("#tx-batch [name=csv]", {name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(head + "\n2026-12-07 10:00,011,A1,0300,B1,10,US Dollar,Wire\n")});
+    const n0 = errors.length;
+    const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/payments\/batch$/.test(x.url())), page.click("#tx-batch [type=submit]")]);
+    assert(r.status() === 403, "batch status " + r.status());
+    await page.waitForSelector("#tx-batch-out .msg.err");
+    assert(/demo mode/.test(await page.textContent("#tx-batch-out")), "refusal text: " + await page.textContent("#tx-batch-out"));
+    errors.length = n0;
   });
 
   await check("transactions: links in the alert and network views open in the app, not as raw JSON", async () => {
@@ -628,7 +746,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (const h of ["Alerts and their payments", "Network excerpt", "Timeline", "Audit history", "Actions", "Analyst comments", "Evidence and attachments"]) {
       assert(await page.locator(".ws h2", {hasText: h}).count() === 1, "panel: " + h);
     }
-    await page.waitForFunction(() => document.querySelector("#ws-graph")?._cyreg?.cy?.nodes(".seed").length >= 2, null, {timeout: 10000});
+    assert(await page.locator('#ws-accounts a[href^="#/network?"]').count() >= 2, "network excerpt lists the case's accounts");
     const t = await page.textContent(".ws");
     for (const s of ["due in", "case: opened", "payment", "ledger chain valid", "file upload is not supported", "four-eyes"]) assert(t.includes(s), "missing: " + s);
     assert(await page.locator('.ws a[href^="#/transactions/"]').count() > 0, "transaction links");
@@ -642,7 +760,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (entries = p.entries; p.next != null; entries = p.entries.concat(entries)) p = await (await page.request.get(BASE + "/api/v2/audit?before=" + p.next)).json();
     const want = entries.filter((e) => e.case_id === caseId || ids.has(e.alert_id)).map((e) => String(e.seq));
     assert(entries.filter((e) => ids.has(e.alert_id)).length > ids.size, "need an alert with more than one ledger entry");
-    await page.waitForFunction((n) => document.querySelectorAll('.ws tr[data-focus^="ledger-"]').length >= n, want.length).catch(() => {}); // the ledger renders after the case
+    await page.waitForFunction((n) => document.querySelectorAll('.ws tr[data-focus^="ledger-"]').length === n, want.length, {timeout: 10000}); // the ledger renders after the case
     const shown = await page.locator('.ws tr[data-focus^="ledger-"]').evaluateAll((trs) => trs.map((t) => t.dataset.focus.slice(7)));
     assert(JSON.stringify(shown) === JSON.stringify(want), `audit history shows ${shown.length} of ${want.length} entries`);
   });
@@ -691,6 +809,31 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (const s of ["request close", "approve close", "reopen"]) assert(audit.includes(s), "audit: " + s);
   });
 
+  await check("investigations: maker-checker close, B rejects A's request, then B approves a second request", async () => {
+    const a = await who("analyst", 0);
+    await ws(caseId);
+    await page.fill('[data-act="request_close"] textarea', "Second request");
+    await page.click('[data-act="request_close"] [type=submit]');
+    await page.waitForSelector('[data-do="reject_close"]', {timeout: 10000});
+    assert(await page.locator('[data-do="reject_close"][disabled]').count() === 1, "reject not disabled for the requester");
+    const b = await who("analyst", 1);
+    assert(b.name !== a.name, "two analysts");
+    await page.waitForSelector('[data-do="reject_close"]:not([disabled])');
+    assert(await page.locator("#ws-4eyes").count() === 0, "rule warning shown to the checker");
+    await page.click('[data-do="reject_close"]');
+    await page.waitForSelector('[data-act="request_close"]', {timeout: 10000});
+    assert((await page.locator(".ws table").last().textContent()).includes("reject close"), "audit: reject close");
+  });
+
+  await check("assistant: Ask Copilot is hidden while /api/v2/ai/status does not exist", async () => {
+    const st = await page.request.get(BASE + "/api/v2/ai/status");
+    await page.goto(BASE + "/app#/assistant/" + caseId);
+    await page.waitForSelector("#as-pick");
+    await page.waitForTimeout(500);
+    const shown = await page.locator("#as-copilot").count();
+    assert(st.status() === 404 ? shown === 0 : shown === 1, `status ${st.status()}, entry point shown: ${shown}`);
+  });
+
   await check("investigations: evidence Verify shows the server's real result", async () => {
     await ws(caseId);
     await page.locator("[data-ev-verify]").first().click();
@@ -730,7 +873,9 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await who("analyst");
     await ws(caseId);
     assert((await page.textContent(".nr-banner")).includes("Draft — requires analyst review. AI-assisted interpretations are not conclusions."), "banner");
+    assert((await page.textContent("#nr-template")).includes("not AI") && (await page.textContent(".nr-banner")).includes("no AI"), "template label");
     await genDraft();
+    assert((await page.textContent(".nr-out .src")).includes("template v1 (Template-generated, not AI)"), "generated_by shown as template");
     const items = await page.locator(".nr-out .nr-st[data-st]").evaluateAll((ls) => ls.map((l) => [l.className, l.querySelectorAll(".src-link").length, l.querySelector(".nb").textContent]));
     assert(items.length >= 10 && items.every(([, n]) => n >= 1), `${items.length} statements, an unsourced one: ${JSON.stringify(items.find(([, n]) => n < 1))}`);
     const kinds = new Set(items.map(([c]) => c.split(" ").find((x) => x.startsWith("nr-") && x !== "nr-st")));
@@ -983,11 +1128,41 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     }
     await page.click("#bh-if button");
     await page.waitForSelector('[data-identity="deny_otp_reverify"]');
+    // the PINs are password fields, are cleared once sent and are never shown back
+    assert(await page.locator("#bh-df input[type=password]").count() === 3, "PIN fields are password fields");
+    await page.fill("#bh-df [name=normal]", "2580");
+    await page.fill("#bh-df [name=duress]", "0852");
     await page.click("#bh-dreg");
     await page.waitForSelector("#bh-dout .msg.ok");
+    assert(!/2580|0852/.test(await page.innerText("#bh-dout")), "registered PINs shown back");
+    assert(await page.inputValue("#bh-df [name=duress]") === "", "duress PIN field not cleared");
+    await page.fill("#bh-df [name=pin]", "0852");
     await page.click("#bh-df button[type=submit]");
     await page.waitForSelector('[data-duress="duress"]');
-    assert((await page.textContent("#bh-dout")).includes("Payment successful"), "duress outcome");
+    const shown = await page.innerText("#bh-dout");
+    assert(shown.includes("Payment successful") && !/held|duress|coerc|alerted/i.test(shown), "a duress match must look like success on screen: " + shown);
+    await page.click("#bh-dout summary");
+    assert(/held/.test(await page.innerText("#bh-dout")), "operator record");
+    await page.fill("#bh-df [name=pin]", "2580");
+    await page.click("#bh-df button[type=submit]");
+    await page.waitForSelector('[data-duress="ok"]');
+    assert(await page.textContent("#bh-dout [data-customer-sees]") === "Payment successful", "normal PIN outcome");
+  });
+  await check("behaviour: onboarding scores a sample application and the model figures carry their sources", async () => {
+    await page.goto(BASE + "/app#/behaviour");
+    await page.waitForSelector("#bh-of");
+    for (const k of ["mule", "genuine"]) {
+      await page.click(`[data-sample="${k}"]`);
+      const [resp] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/onboard")), page.click("#bh-of button[type=submit]")]);
+      const r = await resp.json();
+      await page.waitForSelector("[data-onboard]");
+      assert(typeof r.risk === "number" && (await page.textContent("#bh-oout")).includes(r.risk.toFixed(3)), "shown risk differs: " + JSON.stringify(r));
+      assert(await page.getAttribute("[data-onboard]", "data-onboard") === (r.flag ? "flag" : "open"), "flag");
+    }
+    assert(await page.locator("#bh-typing-fig tbody tr").count() === 2 && await page.locator("#bh-sim-fig tbody tr").count() >= 3, "figure tables");
+    assert(await page.locator("#bh-figs .src a[href^='#src-']").count() >= 2, "figure captions cite a source");
+    const panel = await page.textContent(".sources-panel");
+    assert(/results\/aalto_eval\.json/.test(panel) && /research\/out\/pramaan_eval\.json/.test(panel), "sources panel lists the result files");
   });
   await check("behaviour: unavailable signals are labelled and no console error", async () => {
     const mouse = await page.textContent('#bh-na [data-na="mouse"]');
@@ -1184,11 +1359,16 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("#bh-pf button[type=submit]");
     await said("#bh-pout", /Amount must be a number of 0 or more/);
     await page.fill("#bh-df [name=normal]", "12");
+    await page.fill("#bh-df [name=duress]", "0852");
     await page.click("#bh-dreg");
     await said("#bh-dout", /PINs are 4 to 6 digits/);
     await page.click("#bh-reset");
     await page.click("#bh-check");
     await said("#bh-tout", /Type the sentence first/);
+    await page.click("[data-sample=genuine]");
+    await page.fill("#bh-of [name=age]", "4.5");
+    await page.click("#bh-of button[type=submit]");
+    await said("#bh-oout", /Customer age must be a whole number/);
   });
 
   await check("audit: every remaining control is exercised once (dashboard buckets, theme, filters, zoom, tabs, presets, pickers)", async () => {
@@ -1334,7 +1514,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     demoTxn = await page.locator("#tx-table tbody td:nth-child(2) a").first().getAttribute("href");
     await page.click(`#tx-table a[href="${demoTxn}"]`);
     await page.waitForSelector(".risk-box");
-    assert(await page.locator(".bars .bar-row").count() > 0, "SHAP rows");
+    assert(await page.locator(".shap-list progress.shap").count() > 0, "SHAP rows");
     assert(await page.locator(".banner.demo").count() === 1, "demo banner");
     // 503 only from the report check's simulated audit outage, 422 from the refused malformed inputs, 404 from the unknown account
     // the audit searches for, 409 from the replayed nonce
