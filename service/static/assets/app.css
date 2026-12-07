@@ -440,3 +440,8 @@ fieldset.bh-checks label{display:flex;gap:6px;align-items:center}
 details.bh-op{border:1px solid var(--rule-2);border-radius:7px;padding:8px 10px;background:var(--surface-2)}
 details.bh-op summary{cursor:pointer;font-size:12.5px;color:var(--ink-2)}
 #bh-type{width:100%}
+/* ---- C. Scam intelligence: the Messages / Screening switch (links, so each view has a deep link) and visually hidden captions */
+.sc-tabs{margin:0 0 16px}
+.sc-tabs a{padding:4px 14px;font-size:12px;font-weight:500;border-radius:999px;text-decoration:none;color:var(--ink-2)}
+.sc-tabs a[aria-current="page"]{background:var(--accent);color:var(--accent-ink)}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

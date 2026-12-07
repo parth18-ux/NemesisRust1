@@ -100,7 +100,7 @@ export default function Workspace() {
             {sec.page ? <sec.page /> : <LegacySection file={sec.legacy!} route={route} host={main} />}
           </main>
         </div>
-        <SourcesPanel files={sec.sources} live={sec.live} watch={`${sec.id}:${rev}`} />
+        <SourcesPanel files={sec.sources} facts={sec.facts} live={sec.live} watch={`${sec.id}:${rev}`} />
       </div>
       <div id="scrim" hidden />
       <div id="toast" role="status" aria-live="polite" />
