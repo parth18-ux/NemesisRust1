@@ -1727,6 +1727,16 @@ fn refuse_outside_demo(route: &str) -> Result<(), ApiError> {
         "message": format!("{route} runs only in demo mode (no RUSETECT_ANALYST_KEYS): it would change the audit log and review state")}) })
 }
 
+/// `Err(403 demo_route_refused)` in demo mode: `/v2/demo/analysts` publishes the supervisor key there, so a
+/// supervisor-only change would be open to anyone.
+pub(crate) fn refuse_with_demo_keys(route: &str) -> Result<(), ApiError> {
+    if !KEYS.demo_mode {
+        return Ok(());
+    }
+    Err(ApiError { status: 403, detail: json!({"code": DEMO_ROUTE_REFUSED,
+        "message": format!("{route} is refused in demo mode: the demo publishes its keys (set RUSETECT_ANALYST_KEYS)")}) })
+}
+
 /// Clear state, then ingest earlier payments as account history (features only, no scoring).
 async fn demo_reset(State(app): State<AppRef>, Query(q): Query<WarmQ>) -> ApiResult {
     refuse_outside_demo("the demo reset")?;

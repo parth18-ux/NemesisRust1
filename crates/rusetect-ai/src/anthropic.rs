@@ -75,6 +75,10 @@ pub(crate) fn body(req: &ChatReq, stream: bool) -> Result<Value, AiError> {
         _ => None,
     };
     if let Some(schema) = &req.schema {
+        // Anthropic structured outputs need additionalProperties:false on every object; refuse here rather than take a 400
+        if !strict_ok(schema) {
+            return Err(AiError::BadRequest("Anthropic structured output needs a closed schema: every object sets additionalProperties:false and lists its properties in required".into()));
+        }
         b.insert("output_config".into(), json!({"format": {"type": "json_schema", "schema": schema}}));
     }
     if stream {
@@ -235,7 +239,7 @@ mod tests {
             tools: vec![Tool { name: "lookup".into(), description: "find an account".into(), input_schema: json!({"type": "object"}) },
                         Tool { name: "flag".into(), description: "flag an account".into(), input_schema: json!({"type": "object",
                             "properties": {"acct": {"type": "string"}}, "required": ["acct"], "additionalProperties": false}) }],
-            schema: Some(json!({"type": "object"})),
+            schema: Some(json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false})),
             ..Default::default()
         }
     }
@@ -250,7 +254,7 @@ mod tests {
             {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"acct": 7}}]), "own thinking replayed, Gemini's dropped");
         assert_eq!(b["messages"][2]["content"][0], json!({"type": "tool_result", "tool_use_id": "toolu_1", "content": "{\"risk\":0.9}", "is_error": false}));
         assert_eq!((&b["tools"][0]["strict"], &b["tools"][1]["strict"]), (&json!(false), &json!(true)), "strict only for a closed schema");
-        assert_eq!(b["output_config"], json!({"format": {"type": "json_schema", "schema": {"type": "object"}}}));
+        assert_eq!(b["output_config"], json!({"format": {"type": "json_schema", "schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}}}));
         assert!(b.get("tool_choice").is_none() && b.get("temperature").is_none() && b.get("stream").is_none());
         assert_eq!(body(&req("claude-opus-5-5"), true).unwrap()["stream"], true);
     }
@@ -263,6 +267,8 @@ mod tests {
         assert_eq!(forced("claude-haiku-5-5").unwrap()["tool_choice"], json!({"type": "tool", "name": "lookup"}));
         let r = ChatReq { messages: vec![Message { role: Role::User, parts: vec![Part::AttachmentRef { id: "f1".into(), media_type: "image/png".into() }] }], ..req("claude-opus-5-5") };
         assert!(matches!(body(&r, false), Err(AiError::BadRequest(_))), "an unresolved attachment is refused");
+        let open = ChatReq { schema: Some(json!({"type": "object"})), ..req("claude-opus-5-5") };
+        assert!(matches!(body(&open, false), Err(AiError::BadRequest(m)) if m.contains("closed schema")), "an open output schema is refused up front");
     }
 
     #[test]

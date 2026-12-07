@@ -69,7 +69,7 @@ pub struct CallRecord {
     pub latency_ms: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// `ok` or `error`
+    /// `ok`, `error`, or `cancelled` (the caller dropped the future or stream; usage is what had arrived)
     pub outcome: &'static str,
     pub error: Option<&'static str>,
 }
@@ -177,12 +177,10 @@ impl Router {
         Ok(std::mem::replace(&mut *c, RouteConfig { revision: expected + 1, routes }))
     }
 
-    /// Take a configuration stored elsewhere (Redis) when it is newer than the one in force.
+    /// Take the configuration stored in Redis, the authority when there is one: whatever it holds replaces this
+    /// instance's copy, an older revision too (Redis lost `ai:config` and counts again from 0).
     pub fn install(&self, cfg: RouteConfig) {
-        let mut c = self.config.write().unwrap_or_else(|p| p.into_inner());
-        if cfg.revision > c.revision {
-            *c = cfg;
-        }
+        *self.config.write().unwrap_or_else(|p| p.into_inner()) = cfg;
     }
 
     fn usable(&self, t: &str, now: Instant) -> bool {
@@ -211,10 +209,11 @@ impl Router {
         }
     }
 
-    async fn record(&self, t: &Target, started: Instant, usage: Usage, err: Option<&AiError>) {
+    /// Count one call in memory now; returns the shared-store write still to run, if any.
+    fn account(&self, t: &Target, started: Instant, usage: Usage, outcome: &'static str, error: Option<&'static str>)
+               -> Option<BoxFuture<'static, Result<(), String>>> {
         let rec = CallRecord { provider: t.provider.clone(), model: t.model.clone(), latency_ms: started.elapsed().as_millis() as u64,
-                               input_tokens: usage.input_tokens, output_tokens: usage.output_tokens,
-                               outcome: if err.is_some() { "error" } else { "ok" }, error: err.map(kind) };
+                               input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, outcome, error };
         let day = today();
         let fields = vec![(format!("{}:input", t.provider), usage.input_tokens), (format!("{}:output", t.provider), usage.output_tokens)];
         {
@@ -231,10 +230,7 @@ impl Router {
             }
             a.ring.push_back(rec);
         }
-        if let (Some(s), true) = (&self.store, usage.input_tokens + usage.output_tokens > 0) {
-            // shortcut: a failed shared write is not retried, so other instances under-count it; memory still has it
-            let _ = s.add(day, fields).await;
-        }
+        self.store.as_ref().filter(|_| usage.input_tokens + usage.output_tokens > 0).map(|s| s.add(day, fields))
     }
 
     /// Today's token counters, from the shared store when it answers, else this instance's memory; and their source.
@@ -280,17 +276,19 @@ impl Router {
                 continue;
             };
             let started = Instant::now();
+            let mut call = Call { r: self, t, started, usage: Usage::default(), open: true };
             match p.complete(&Self::req_for(req, t)).await {
                 Ok(resp) => {
                     self.note(&key, Ok(()));
-                    self.record(t, started, resp.usage, None).await;
+                    call.usage = resp.usage;
+                    call.finish(None).await;
                     let meta = CallMeta { provider: t.provider.clone(), model: t.model.clone(), config_rev: c.revision, fallback_from: first_fail,
                                           latency_ms: started.elapsed().as_millis() as u64, usage: resp.usage };
                     return Ok((resp, meta));
                 }
                 Err(e) => {
                     self.note(&key, Err(&e));
-                    self.record(t, started, Usage::default(), Some(&e)).await;
+                    call.finish(Some(&e)).await;
                     if !advances(&e) {
                         return Err(RouterError::Provider(e));
                     }
@@ -324,11 +322,12 @@ impl Router {
                 continue;
             };
             let (started, r) = (Instant::now(), Self::req_for(req, t));
+            let mut call = Call { r: self, t, started, usage: Usage::default(), open: true };
             let mut s = p.stream(&r);
             let mut item = s.next().await.unwrap_or_else(|| Err(AiError::Unavailable("stream closed before any data".into(), None)));
             if let Err(e) = item {
                 self.note(&key, Err(&e));
-                self.record(t, started, Usage::default(), Some(&e)).await;
+                call.finish(Some(&e)).await;
                 if !advances(&e) {
                     return Err(RouterError::Provider(e));
                 }
@@ -337,12 +336,11 @@ impl Router {
                 continue;
             }
             // the first delta is out: from here an error ends the stream, it never falls back
-            let mut usage = Usage::default();
             loop {
                 match item {
                     Ok(d) => {
                         if let Delta::Usage(u) = &d {
-                            usage = *u;
+                            call.usage = *u;
                         }
                         let end = matches!(d, Delta::End(_));
                         if tx.send(Ok(Routed::Delta(d))).await.is_err() || end {
@@ -351,7 +349,7 @@ impl Router {
                     }
                     Err(e) => {
                         self.note(&key, Err(&e));
-                        self.record(t, started, usage, Some(&e)).await;
+                        call.finish(Some(&e)).await;
                         return Err(RouterError::Provider(e));
                     }
                 }
@@ -361,7 +359,8 @@ impl Router {
                 }
             }
             self.note(&key, Ok(()));
-            self.record(t, started, usage, None).await;
+            let usage = call.usage;
+            call.finish(None).await;
             let meta = CallMeta { provider: t.provider.clone(), model: t.model.clone(), config_rev: c.revision, fallback_from: first_fail,
                                   latency_ms: started.elapsed().as_millis() as u64, usage };
             let _ = tx.send(Ok(Routed::Done(meta))).await;
@@ -408,6 +407,39 @@ impl Router {
             "tokens_today": {"day": today(), "input": input, "output": output, "total": input + output, "by_field": tokens, "source": source},
             "budget": {"daily_tokens": self.budget, "exhausted": self.budget.is_some_and(|b| input + output >= b)},
         })
+    }
+}
+
+/// One provider call being accounted. Dropped before `finish` (the caller dropped the future or stream), it records
+/// the usage that had arrived with outcome `cancelled`.
+struct Call<'a> {
+    r: &'a Router,
+    t: &'a Target,
+    started: Instant,
+    usage: Usage,
+    open: bool,
+}
+
+impl Call<'_> {
+    async fn finish(mut self, err: Option<&AiError>) {
+        self.open = false;
+        if let Some(w) = self.r.account(self.t, self.started, self.usage, if err.is_some() { "error" } else { "ok" }, err.map(kind)) {
+            // shortcut: a failed shared write is not retried, so other instances under-count it; memory still has it
+            let _ = w.await;
+        }
+    }
+}
+
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        if !self.open {
+            return;
+        }
+        let w = self.r.account(self.t, self.started, self.usage, "cancelled", None);
+        // the shared write outlives the dropped call when a runtime is there to run it; memory is counted either way
+        if let (Some(w), Ok(h)) = (w, tokio::runtime::Handle::try_current()) {
+            h.spawn(w);
+        }
     }
 }
 
@@ -473,7 +505,7 @@ mod tests {
     }
 
     /// Fast: opus (provider "a") then haiku (provider "b"); the registry is the embedded one, under two provider names.
-    fn router(a: Arc<Script>, b: Arc<Script>) -> Router {
+    fn router(a: Arc<dyn Provider>, b: Arc<dyn Provider>) -> Router {
         static REG: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| {
             let mut r = Registry::parse(include_str!("../models.json")).unwrap();
             let mut extra = r.models.clone();
@@ -486,7 +518,7 @@ mod tests {
             r.models.extend(extra);
             r
         });
-        let providers: BTreeMap<String, Arc<dyn Provider>> = [("a".to_string(), a as Arc<dyn Provider>), ("b".to_string(), b as Arc<dyn Provider>)].into();
+        let providers: BTreeMap<String, Arc<dyn Provider>> = [("a".to_string(), a), ("b".to_string(), b)].into();
         let routes = [(Profile::Fast, vec![t("a:claude-opus-5-5"), t("b:claude-haiku-5-5")])].into();
         Router::new(providers, &REG, routes, None, None)
     }
@@ -610,7 +642,39 @@ mod tests {
         assert_eq!(r.swap(1, routes.clone()), Err(0));
         let old = r.swap(0, routes).unwrap();
         assert_eq!((old.revision, r.config().revision, r.config().routes_json()), (0, 1, json!({"verify": ["b:claude-haiku-5-5"]})));
-        r.install(RouteConfig { revision: 1, routes: BTreeMap::new() });
-        assert_eq!(r.config().routes.len(), 1, "install ignores a revision that is not newer");
+        r.install(RouteConfig { revision: 0, routes: BTreeMap::new() });
+        assert_eq!(r.config(), RouteConfig::default(), "install takes what Redis holds, an older revision too");
+    }
+
+    /// Sends some text and its usage, then never ends; `complete` never answers.
+    struct Hang;
+
+    impl Provider for Hang {
+        fn id(&self) -> &str {
+            "a"
+        }
+        fn complete<'a>(&'a self, _: &'a ChatReq) -> BoxFuture<'a, Result<ChatResp, AiError>> {
+            future::pending().boxed()
+        }
+        fn stream<'a>(&'a self, _: &'a ChatReq) -> BoxStream<'a, Result<Delta, AiError>> {
+            stream::iter([Ok(Delta::Text("par".into())), Ok(Delta::Usage(Usage { input_tokens: 10, output_tokens: 5 }))]).chain(stream::pending()).boxed()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dropped_call_is_recorded_as_cancelled_with_its_usage() {
+        let r = router(Arc::new(Hang), Script::new("b", vec![text("b")]));
+        assert!(r.complete(Profile::Fast, &req()).now_or_never().is_none());
+        let last = || lock(&r.acct).ring.back().cloned().unwrap();
+        assert_eq!((last().provider.as_str(), last().outcome, last().output_tokens), ("a", "cancelled", 0));
+        let q = req();
+        let mut s = r.stream(Profile::Fast, &q);
+        assert_eq!(s.next().await, Some(Ok(Routed::Delta(Delta::Text("par".into())))));
+        assert!(matches!(s.next().await, Some(Ok(Routed::Delta(Delta::Usage(_))))));
+        assert!(s.next().now_or_never().is_none(), "the provider hangs");
+        drop(s);
+        assert_eq!((last().outcome, last().input_tokens, last().output_tokens), ("cancelled", 10, 5));
+        assert_eq!(lock(&r.acct).ring.len(), 2);
+        assert_eq!(r.tokens_today().await.0.values().sum::<u64>(), 15, "the dropped stream's tokens count");
     }
 }

@@ -2,7 +2,7 @@
 //! `GET /api/v2/ai/status`, the supervisor's `GET/PUT /api/v2/ai/config`, the HTTP answer for a router error, and the
 //! `ai_output` ledger event a task appends for what a model produced.
 use crate::live::{Durable, Live};
-use crate::{ai, blocking, header, ok, with_state, ApiError, ApiResult, AppRef, PyJson};
+use crate::{ai, blocking, header, ok, refuse_with_demo_keys, with_state, ApiError, ApiResult, AppRef, PyJson};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -93,7 +93,8 @@ fn handles(app: &AppRef) -> (Option<Arc<Router>>, Option<Arc<Durable>>) {
     (s.ai_router.clone(), s.live.redis.clone())
 }
 
-/// Install the configuration stored in Redis when it is newer than this instance's. Ok(false): Redis did not answer.
+/// Install the configuration stored in Redis, the authority, whenever there is one; with none (Redis restarted without
+/// persistence) keep these routes at revision 0, which is what the compare-and-set expects. Ok(false): Redis did not answer.
 /// shortcut: an instance picks up another instance's change only here (status, config GET/PUT); a task routed before
 /// that uses this instance's copy. Upgrade by syncing before each task once AI-04 routes tasks.
 fn sync(r: &Router, d: &Durable) -> Result<bool, ApiError> {
@@ -104,7 +105,10 @@ fn sync(r: &Router, d: &Durable) -> Result<bool, ApiError> {
             return Ok(false);
         }
     };
-    let Some(raw) = raw else { return Ok(true) };
+    let Some(raw) = raw else {
+        r.install(RouteConfig { revision: 0, routes: r.config().routes });
+        return Ok(true);
+    };
     let stored: Result<(u64, BTreeMap<String, Vec<String>>), String> = serde_json::from_str::<Value>(&raw).map_err(|e| e.to_string()).and_then(|v| {
         Ok((v["revision"].as_u64().ok_or("no revision")?, serde_json::from_value(v["routes"].clone()).map_err(|e| e.to_string())?))
     });
@@ -185,8 +189,10 @@ fn diff(old: &BTreeMap<Profile, Vec<Target>>, new: &BTreeMap<Profile, Vec<Target
 /// `PUT /api/v2/ai/config` (supervisor, fresh `X-Nonce`): body `{"revision": n, "routes": {profile: ["provider:model"]}}`
 /// replaces every route. Checked against the registry and the providers with a key (`422`); `409` when `revision` is
 /// not the one in force. Saved in Redis (`{prefix}ai:config`) when there is a store, else in memory only; every change
-/// appends `ai_config_changed` to the ledger.
+/// appends `ai_config_changed` to the ledger. Refused in demo mode (`403 demo_route_refused`): the demo publishes its
+/// supervisor key.
 pub async fn config_put(State(app): State<AppRef>, h: HeaderMap, b: Bytes) -> ApiResult {
+    refuse_with_demo_keys("changing the AI configuration")?;
     let (key, nonce) = (header(&h, "x-analyst-key"), header(&h, "x-nonce"));
     blocking(move || {
         let who = supervisor(key.as_deref())?;

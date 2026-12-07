@@ -38,7 +38,7 @@ const HANDLER_CHECKS: [(&str, &str); 30] = [
     ("GET /api/v2/ai/{*rest}", "always `404`: no AI task endpoint yet"),
     ("POST /api/v2/ai/{*rest}", "always `404`: no AI task endpoint yet"),
     ("GET /api/v2/ai/config", "supervisor, also in demo mode"),
-    ("PUT /api/v2/ai/config", "supervisor, also in demo mode; `X-Nonce`; `revision` compare-and-set; checked against the registry; `ai_config_changed` ledger entry"),
+    ("PUT /api/v2/ai/config", "supervisor; `403 demo_route_refused` in demo mode (the demo publishes its keys); `X-Nonce`; `revision` compare-and-set; checked against the registry; `ai_config_changed` ledger entry"),
     ("POST /api/v2/demo/next", "demo mode only (`403 demo_route_refused` with configured keys)"),
 ];
 
