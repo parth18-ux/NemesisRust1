@@ -335,6 +335,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector("#al-table >> text=No alert matches these filters.");
     await alertsReq(() => page.fill("#al-q", ""));
     await alertsReq(() => page.selectOption("#al-band", "verify"));
+    // the response can land before the rows render, and the old rows stay until it does
+    await page.waitForFunction(() => { const p = [...document.querySelectorAll("#al-table tbody tr td:nth-child(3) .pill")]; return p.length > 0 && p.every((e) => e.textContent === "verify"); }).catch(() => {});
     const bands = await page.locator("#al-table tbody tr td:nth-child(3) .pill").allTextContents();
     assert(bands.length > 0 && bands.every((t) => t === "verify"), "band filter: " + bands.join(","));
     await alertsReq(() => page.selectOption("#al-band", ""));
@@ -640,6 +642,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (entries = p.entries; p.next != null; entries = p.entries.concat(entries)) p = await (await page.request.get(BASE + "/api/v2/audit?before=" + p.next)).json();
     const want = entries.filter((e) => e.case_id === caseId || ids.has(e.alert_id)).map((e) => String(e.seq));
     assert(entries.filter((e) => ids.has(e.alert_id)).length > ids.size, "need an alert with more than one ledger entry");
+    await page.waitForFunction((n) => document.querySelectorAll('.ws tr[data-focus^="ledger-"]').length >= n, want.length).catch(() => {}); // the ledger renders after the case
     const shown = await page.locator('.ws tr[data-focus^="ledger-"]').evaluateAll((trs) => trs.map((t) => t.dataset.focus.slice(7)));
     assert(JSON.stringify(shown) === JSON.stringify(want), `audit history shows ${shown.length} of ${want.length} entries`);
   });
