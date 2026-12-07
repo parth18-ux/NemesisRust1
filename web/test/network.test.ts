@@ -100,6 +100,7 @@ describe("mule rings", () => {
     edges: [{from: "0100_V1", to: "0200_MULE", amount: 900}, {from: "0200_MULE", to: "0300_COLL", amount: 800}]};
   it("maps a ring's links onto graph ids", () => {
     expect(ringNode("0200_MULE")).toBe("account:0200:MULE");
+    expect(ringNode("0200_MULE_01")).toBe("account:0200:MULE_01"); // only the first underscore separates bank from account
     const {els, accounts} = ringElements(ring, String);
     expect(accounts).toBe(3);
     expect(els.filter((e) => e.group === "edges").map((e) => [e.data.source, e.data.target, e.data.label])).toEqual([

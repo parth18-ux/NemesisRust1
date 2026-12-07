@@ -1,7 +1,8 @@
 // Section C, Scam intelligence. Messages: score a message (POST /api/v2/message), the redacted history (GET /v2/messages),
 // payments the lure memory raised and campaigns (GET /v2/alerts first page with "Load more", GET /v2/campaigns) and the model
 // card (GET /v2/message-model). Screening: sanctions (POST /v2/sanctions/screen), payee check (POST /v2/payee/check) and the
-// consortium ledger (GET /v2/consortium, POST /check and /publish). Model figures are imported from results/ and captioned.
+// consortium ledger (GET /v2/consortium, POST /check and /publish). The model card figures are live from GET /api/v2/message-model,
+// which serves results/message_model_eval.json; the sanctions and payee thresholds are imported from results/ and captioned.
 // Keeps the DOM ids the old module used (#sc-form, #sc-input, #sc-go, #sc-htable, ...). Server text is rendered as text only.
 import {useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode} from "react";
 import {api, ApiError, pages} from "../lib/api";
@@ -129,7 +130,7 @@ function ModelCard() {
           <thead><tr><th scope="col">Corpus</th><th scope="col" className="r">Precision caution+</th><th scope="col" className="r">Recall caution+</th><th scope="col" className="r">Precision high</th><th scope="col" className="r">Recall high</th></tr></thead>
           <tbody>{cardRows(c).map((r) => <tr key={r.set}><th scope="row">{r.set === "india" ? "Indian (synthetic)" : "UCI SMS (real)"}</th>
             <td className="r mono">{pct(r.cautionPrecision)}</td><td className="r mono">{pct(r.cautionRecall)}</td><td className="r mono">{pct(r.highPrecision)}</td><td className="r mono">{pct(r.highRecall)}</td></tr>)}</tbody></table></div>
-        <Src facts={[thresholds.caution]} sources={SCAM_SOURCES} />
+        <Src facts={[thresholds.caution]} list={SCAM_SOURCES} />
         <p className="src">GET /api/v2/message-model. {c.served_decision?.note ?? ""}</p></>}
     </Card>
   );
@@ -298,7 +299,7 @@ function Evals() {
           <dt>Fresh test recall</dt><dd className="mono">{fixed(sanctionsV2.recall.v, 4)}</dd>
           <dt>Adopted</dt><dd><Yes v={sanctionsV2.adopted.v} /></dd></dl>
         <Checks rows={sanctionsV2.checks} />
-        <Src facts={[sanctionsV2.threshold, sanctionsV2.precision, sanctionsV2.recall, sanctionsV2.adopted, ...sanctionsV2.checks]} sources={SCAM_SOURCES} />
+        <Src facts={[sanctionsV2.threshold, sanctionsV2.precision, sanctionsV2.recall, sanctionsV2.adopted, ...sanctionsV2.checks]} list={SCAM_SOURCES} />
       </Card>
       <Card id="py-eval" title="Payee check v2 evaluation">
         <dl className="kv"><dt>Thresholds</dt><dd className="mono">match {payeeV2.tHi.v}, close {payeeV2.tLo.v}</dd>
@@ -306,7 +307,7 @@ function Evals() {
           <dt>Same person: match or close</dt><dd className="mono">{fixed(payeeV2.sameClose.v, 4)}</dd>
           <dt>Adopted</dt><dd><Yes v={payeeV2.adopted.v} /> <span className="small muted">{payeeV2.adopted.v ? "" : "v1 stays served"}</span></dd></dl>
         <Checks rows={payeeV2.checks} />
-        <Src facts={[payeeV2.tHi, payeeV2.tLo, payeeV2.precision, payeeV2.sameClose, payeeV2.adopted, ...payeeV2.checks]} sources={SCAM_SOURCES} />
+        <Src facts={[payeeV2.tHi, payeeV2.tLo, payeeV2.precision, payeeV2.sameClose, payeeV2.adopted, ...payeeV2.checks]} list={SCAM_SOURCES} />
       </Card>
     </>
   );

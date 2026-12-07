@@ -24,7 +24,7 @@ const Wait = <T,>({s, children}: {s: Load<T>; children: (d: T) => ReactNode}) =>
 
 function StrCard({alerts}: {alerts: Load<any[]>}) {
   return (
-    <section className="card" aria-labelledby="rp-str"><div className="card-h"><h2 id="rp-str">STR drafts</h2></div>
+    <section className="card" aria-labelledby="rp-str"><div className="card-h"><h2 id="rp-str">STR drafts (per alert)</h2></div>
       <Wait s={alerts}>{(all) => { const rows = strRows(all); return <>
         <div className="table-wrap"><table aria-label="STR drafts by alert"><thead><tr><th scope="col">Alert</th><th scope="col">Payment time</th><th scope="col">To</th>
           <th scope="col" className="r">Amount</th><th scope="col">Alert status</th><th scope="col">Draft</th></tr></thead>
@@ -66,7 +66,7 @@ function AuditCard() {
   const s = useLoad(() => api("/v2/audit"));
   return (
     <section className="card" aria-labelledby="rp-aud"><div className="card-h"><h2 id="rp-aud">Audit trail</h2>
-      {s && "data" in s && <span className={`pill ${s.data.chain_valid ? "p-ok" : "p-bad"}`}>ledger chain {s.data.chain_valid ? "valid" : "NOT valid"}</span>}</div>
+      {s && "data" in s && <span className={`pill ${s.data.chain_valid ? "p-ok" : "p-bad"}`}>{s.data.chain_valid ? "new entries verified" : "chain NOT valid"}</span>}</div>
       <Wait s={s}>{(a) => <>
         <div className="table-wrap"><table aria-label="Latest ledger entries"><thead><tr><th scope="col" className="r">Seq</th><th scope="col">Time (UTC)</th><th scope="col">Actor</th><th scope="col">Event</th><th scope="col">Hash</th></tr></thead>
           <tbody>{latest(a.entries || [], 10).map((e: any) => <tr key={e.seq}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{e.analyst ?? <span className="muted">system</span>}</td>

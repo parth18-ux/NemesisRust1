@@ -20,7 +20,7 @@ export default function StrDraft({id}: {id: string}) {
   return (
     <article className="rp" aria-labelledby="str-h" data-str={id}>
       <div className="rp-bar no-print"><a href="#/reports">&larr; Reports and evidence</a> <a href={`#/alerts/${enc(id)}`}>Alert {id}</a>
-        <span className="sp" /><button className="btn" type="button" id="str-json" onClick={() => saveJson(`str-draft-${id}.json`, s)}>Download JSON</button>
+        <span className="sp" /><button className="btn" type="button" id="str-json" onClick={() => saveJson(`str-draft-${String(id).replace(/[^\w.-]/g, "_")}.json`, s)}>Download JSON</button>
         <button className="btn primary" type="button" onClick={() => window.print()}>Print or save as PDF</button></div>
       <div className="banner nr-banner" role="note"><span className="pill p-warn plain">Draft</span> <b id="str-status">{s.status}</b>{" "}
         <span className="small">Not filed. Nothing leaves RuseTect from this page.</span></div>
