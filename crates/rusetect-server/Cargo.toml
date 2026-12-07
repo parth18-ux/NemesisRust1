@@ -43,6 +43,7 @@ hmac.workspace = true
 sha2.workspace = true
 hex.workspace = true
 redis = { version = "0.27", default-features = false, features = ["tls-rustls", "tls-rustls-webpki-roots"] }
+rustls-native-certs = "0.8"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

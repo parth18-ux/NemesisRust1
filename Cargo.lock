@@ -1440,6 +1440,7 @@ dependencies = [
  "redis",
  "rusetect",
  "rusetect-ai",
+ "rustls-native-certs 0.8.5",
  "serde",
  "serde_json",
  "sha2 0.10.9",

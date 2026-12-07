@@ -8,11 +8,15 @@ use axum::response::{IntoResponse, Response};
 use rusetect_ai::{Gateway, Profile, Registry, Target};
 use serde_json::{json, Map, Value};
 
-/// The gateway from the environment; `None` when no provider key is set. Logs one stderr line per dropped route.
+/// The gateway from the environment; `None` when no provider key is set. Logs one stderr line per dropped route, and
+/// one if the system has no root certificates (the adapters' TLS trusts only the system store).
 pub fn from_env() -> Option<Gateway> {
     let gw = Gateway::from_env(|k| std::env::var(k).ok(), Registry::embedded());
     for e in gw.iter().flat_map(|g| &g.errors) {
         eprintln!("{} AI route dropped: {e}", rusetect::branding::NAME);
+    }
+    if gw.is_some() && rustls_native_certs::load_native_certs().certs.is_empty() {
+        eprintln!("{} AI: the system root certificate store is empty, so HTTPS calls to providers will fail (install ca-certificates)", rusetect::branding::NAME);
     }
     gw
 }

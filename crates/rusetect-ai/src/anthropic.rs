@@ -1,7 +1,7 @@
 //! Anthropic Messages API (`POST /v1/messages`), raw HTTP. Thinking blocks come back as `Part::Opaque` and are
 //! replayed unchanged; a `refusal` stop reason is `AiError::Refused`; no sampling parameters are sent (the pinned API
 //! version rejects them) and no `thinking` field (current models think adaptively by default).
-use crate::http::{self, as_text, bad_json, check_tool_choice, unresolved, Decoder};
+use crate::http::{self, as_text, bad_json, check_tool_choice, strict_ok, unresolved, Decoder};
 use crate::provider::{AiError, ChatReq, ChatResp, Delta, Part, Provider, Role, StopReason, ToolChoice, Usage};
 use futures_util::future::BoxFuture;
 use futures_util::stream::{self, BoxStream, StreamExt};
@@ -14,18 +14,18 @@ pub const BASE_URL: &str = "https://api.anthropic.com";
 pub const API_VERSION: &str = "2026-10-21";
 
 pub struct Anthropic {
-    http: reqwest::Client,
+    http: http::Clients,
     base: String,
     key: String,
 }
 
 impl Anthropic {
-    pub fn new(http: reqwest::Client, base: &str, key: &str) -> Self {
+    pub fn new(http: http::Clients, base: &str, key: &str) -> Self {
         Anthropic { http, base: base.trim_end_matches('/').to_string(), key: key.to_string() }
     }
 
     fn post(&self, body: &Value) -> reqwest::RequestBuilder {
-        self.http.post(format!("{}/v1/messages", self.base)).header("x-api-key", &self.key).header("anthropic-version", API_VERSION).json(body)
+        self.http.pick(body["stream"] == true).post(format!("{}/v1/messages", self.base)).header("x-api-key", &self.key).header("anthropic-version", API_VERSION).json(body)
     }
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn body(req: &ChatReq, stream: bool) -> Result<Value, AiError> {
     }
     b.insert("messages".into(), json!(messages));
     if !req.tools.is_empty() {
-        let tools: Vec<Value> = req.tools.iter().map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.input_schema, "strict": true})).collect();
+        let tools: Vec<Value> = req.tools.iter().map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.input_schema, "strict": strict_ok(&t.input_schema)})).collect();
         b.insert("tools".into(), json!(tools));
     }
     match &req.tool_choice {
@@ -232,7 +232,9 @@ mod tests {
                     Part::ToolCall { id: "toolu_1".into(), name: "lookup".into(), input: json!({"acct": 7}) }] },
                 Message { role: Role::User, parts: vec![Part::ToolResult { id: "toolu_1".into(), content: json!({"risk": 0.9}), is_error: false }] },
             ],
-            tools: vec![Tool { name: "lookup".into(), description: "find an account".into(), input_schema: json!({"type": "object"}) }],
+            tools: vec![Tool { name: "lookup".into(), description: "find an account".into(), input_schema: json!({"type": "object"}) },
+                        Tool { name: "flag".into(), description: "flag an account".into(), input_schema: json!({"type": "object",
+                            "properties": {"acct": {"type": "string"}}, "required": ["acct"], "additionalProperties": false}) }],
             schema: Some(json!({"type": "object"})),
             ..Default::default()
         }
@@ -247,7 +249,7 @@ mod tests {
         assert_eq!(b["messages"][1]["content"], json!([{"type": "thinking", "thinking": "", "signature": "sig"},
             {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"acct": 7}}]), "own thinking replayed, Gemini's dropped");
         assert_eq!(b["messages"][2]["content"][0], json!({"type": "tool_result", "tool_use_id": "toolu_1", "content": "{\"risk\":0.9}", "is_error": false}));
-        assert_eq!(b["tools"][0]["strict"], true);
+        assert_eq!((&b["tools"][0]["strict"], &b["tools"][1]["strict"]), (&json!(false), &json!(true)), "strict only for a closed schema");
         assert_eq!(b["output_config"], json!({"format": {"type": "json_schema", "schema": {"type": "object"}}}));
         assert!(b.get("tool_choice").is_none() && b.get("temperature").is_none() && b.get("stream").is_none());
         assert_eq!(body(&req("claude-opus-5-5"), true).unwrap()["stream"], true);

@@ -1,7 +1,7 @@
 //! OpenAI Chat Completions (`POST {base}/chat/completions`). The same adapter serves OpenAI and any self-hosted
 //! server that speaks this API (`RUSETECT_AI_SELFHOSTED_URL`, which then ends in `/v1`); only the provider name, the
 //! base URL and the optional key differ.
-use crate::http::{self, as_text, bad_json, check_tool_choice, unresolved, Decoder};
+use crate::http::{self, as_text, bad_json, check_tool_choice, strict_ok, unresolved, Decoder};
 use crate::provider::{AiError, ChatReq, ChatResp, Delta, Part, Provider, Role, StopReason, ToolChoice, Usage};
 use futures_util::future::BoxFuture;
 use futures_util::stream::{self, BoxStream, StreamExt};
@@ -12,19 +12,19 @@ pub const BASE_URL: &str = "https://api.openai.com/v1";
 
 pub struct OpenAiCompat {
     provider: &'static str,
-    http: reqwest::Client,
+    http: http::Clients,
     base: String,
     key: String,
 }
 
 impl OpenAiCompat {
     /// `provider` is the registry name (`openai` or `selfhosted`); an empty `key` sends no Authorization header.
-    pub fn new(provider: &'static str, http: reqwest::Client, base: &str, key: &str) -> Self {
+    pub fn new(provider: &'static str, http: http::Clients, base: &str, key: &str) -> Self {
         OpenAiCompat { provider, http, base: base.trim_end_matches('/').to_string(), key: key.to_string() }
     }
 
     fn post(&self, body: &Value) -> reqwest::RequestBuilder {
-        let rb = self.http.post(format!("{}/chat/completions", self.base)).json(body);
+        let rb = self.http.pick(body["stream"] == true).post(format!("{}/chat/completions", self.base)).json(body);
         if self.key.is_empty() { rb } else { rb.bearer_auth(&self.key) }
     }
 }
@@ -82,7 +82,7 @@ pub(crate) fn body(provider: &str, req: &ChatReq, stream: bool) -> Result<Value,
     }
     if !req.tools.is_empty() {
         let tools: Vec<Value> = req.tools.iter()
-            .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.input_schema, "strict": true}}))
+            .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.input_schema, "strict": strict_ok(&t.input_schema)}}))
             .collect();
         b.insert("tools".into(), json!(tools));
     }
@@ -93,7 +93,7 @@ pub(crate) fn body(provider: &str, req: &ChatReq, stream: bool) -> Result<Value,
         _ => None,
     };
     if let Some(schema) = &req.schema {
-        b.insert("response_format".into(), json!({"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": true}}));
+        b.insert("response_format".into(), json!({"type": "json_schema", "json_schema": {"name": "answer", "schema": schema, "strict": strict_ok(schema)}}));
     }
     if stream {
         b.insert("stream".into(), json!(true));
@@ -264,8 +264,12 @@ mod tests {
             {"role": "tool", "tool_call_id": "call_1", "content": "risk 0.9"},
             {"role": "user", "content": "and?"},
         ]));
-        assert_eq!(b["tools"][0], json!({"type": "function", "function": {"name": "lookup", "description": "find", "parameters": {"type": "object"}, "strict": true}}));
-        assert_eq!(b["response_format"]["json_schema"]["schema"], json!({"type": "object"}));
+        assert_eq!(b["tools"][0], json!({"type": "function", "function": {"name": "lookup", "description": "find", "parameters": {"type": "object"}, "strict": false}}));
+        assert_eq!(b["response_format"]["json_schema"], json!({"name": "answer", "schema": {"type": "object"}, "strict": false}));
+        let closed = json!({"type": "object", "properties": {"acct": {"type": "string"}}, "required": ["acct"], "additionalProperties": false});
+        let strict = ChatReq { tools: vec![Tool { name: "lookup".into(), description: "find".into(), input_schema: closed.clone() }], schema: Some(closed), ..req.clone() };
+        let sb = body("openai", &strict, false).unwrap();
+        assert_eq!((&sb["tools"][0]["function"]["strict"], &sb["response_format"]["json_schema"]["strict"]), (&json!(true), &json!(true)));
         assert_eq!((b["max_completion_tokens"].as_u64(), b["stream_options"]["include_usage"].as_bool()), (Some(500), Some(true)));
         let forced = ChatReq { tool_choice: ToolChoice::Any, ..req };
         assert!(matches!(body("openai", &forced, false), Err(AiError::BadRequest(_))), "no openai model in the registry allows forced tool choice yet");

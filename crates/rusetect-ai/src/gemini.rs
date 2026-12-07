@@ -14,19 +14,19 @@ pub const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 const MADE_UP: &str = "gemini-call-";
 
 pub struct Gemini {
-    http: reqwest::Client,
+    http: http::Clients,
     base: String,
     key: String,
 }
 
 impl Gemini {
-    pub fn new(http: reqwest::Client, base: &str, key: &str) -> Self {
+    pub fn new(http: http::Clients, base: &str, key: &str) -> Self {
         Gemini { http, base: base.trim_end_matches('/').to_string(), key: key.to_string() }
     }
 
     fn post(&self, model: &str, stream: bool, body: &Value) -> reqwest::RequestBuilder {
         let method = if stream { "streamGenerateContent?alt=sse" } else { "generateContent" };
-        self.http.post(format!("{}/models/{model}:{method}", self.base)).header("x-goog-api-key", &self.key).json(body)
+        self.http.pick(stream).post(format!("{}/models/{model}:{method}", self.base)).header("x-goog-api-key", &self.key).json(body)
     }
 }
 
