@@ -107,7 +107,7 @@ included) is `Unavailable`, both with the `retry-after` delay when the provider 
 |---|---|---|---|
 | System text | `system` blocks | `system` message | `systemInstruction` |
 | Tools | `tools`, `strict` for a closed schema | `tools` of type `function`, `strict` for a closed schema | `functionDeclarations` with `parametersJsonSchema` |
-| Structured output (`schema`) | `output_config.format` `json_schema` | `response_format` `json_schema`, `strict` for a closed schema | `responseMimeType: application/json` + `responseJsonSchema` |
+| Structured output (`schema`) | `output_config.format` `json_schema`; an open schema is refused (`BadRequest`) before the call, since the API needs `additionalProperties: false` on every object | `response_format` `json_schema`, `strict` for a closed schema | `responseMimeType: application/json` + `responseJsonSchema` |
 | Images and PDF (`Part::Inline`) | `image` / `document` blocks, base64 | `image_url` data URL / `file` with `file_data` | `inline_data` |
 | Streamed tool input | `input_json_delta` as `Delta::ToolInput` | `tool_calls[].function.arguments` deltas | none: calls arrive whole |
 | Replayed blocks (`Part::Opaque`) | thinking and redacted thinking blocks, unchanged | none | `thoughtSignature`, reattached to the next part; thought parts |
@@ -201,7 +201,8 @@ never the provider's message, which can quote the request.
 
 ### Accounting and budget
 
-Every provider call is recorded: provider, model, latency, input and output tokens, outcome and error kind (no request
+Every provider call is recorded: provider, model, latency, input and output tokens, outcome (`ok`, `error`, or
+`cancelled` when the caller drops the future or stream, with the usage that had arrived) and error kind (no request
 or answer text). The last `RING` (500) records stay in memory; token counters per UTC day are kept in memory and, with
 Redis (`REDIS_URL`/`KV_URL`, the live store's pool), in the hash `{prefix}ai:tokens:{YYYY-MM-DD}` (fields
 `{provider}:input` and `{provider}:output`, 3-day expiry), shared by every instance. If Redis does not answer, the
@@ -219,8 +220,10 @@ provider over the successful calls in the ring: `p50`, `p95`, `calls`), `recent_
 
 ### Admin configuration API
 
-`GET /api/v2/ai/config` and `PUT /api/v2/ai/config` are for a supervisor key only, in demo mode too (the gate refuses
-other roles outside demo mode; the handler refuses them always). `PUT` needs a fresh `X-Nonce` and the body
+`GET /api/v2/ai/config` and `PUT /api/v2/ai/config` are for a supervisor key only (the gate refuses other roles outside
+demo mode; the handler refuses them always). In demo mode `PUT` is refused to everyone with `403 demo_route_refused`:
+`/v2/demo/analysts` publishes the demo supervisor key, so anyone could otherwise change the routes. `GET` stays open to
+the demo supervisor. `PUT` needs a fresh `X-Nonce` and the body
 `{"revision": <the revision being replaced>, "routes": {"profile": ["provider:model", ...]}}`, which replaces every
 route (a profile left out has no route). Unknown fields are refused.
 
@@ -229,7 +232,9 @@ route (a profile left out has no route). Unknown fields are refused.
 - `revision` must be the one in force, else `409` (read the configuration again). The new revision is one higher.
 - With Redis the configuration is saved as `{prefix}ai:config` (`{revision, routes, updated_by, updated_at}`, no keys)
   by a Lua compare-and-set, and takes precedence over `RUSETECT_AI_ROUTES`. Other instances load it on their next
-  `/api/v2/ai/status` or `/api/v2/ai/config` request. Without Redis it lives in this instance's memory: the answer says
+  `/api/v2/ai/status` or `/api/v2/ai/config` request. Redis is the authority: what it holds replaces an instance's copy
+  whatever the revision, and when it holds nothing (restarted without persistence) the routes in force stay at revision
+  0, so a `PUT` at revision 0 takes effect. Without Redis it lives in this instance's memory: the answer says
   `"store": "memory", "persisted": false` with a note that it is lost on restart.
 - Every change appends `ai_config_changed` to the ledger: `who`, `revision`, `persisted` and `diff`
   (`{profile: {"from": [...], "to": [...]}}`, target names only). Refused requests append nothing.
@@ -249,4 +254,4 @@ the breaker opening after three failures and closing after the window, `retry-af
 (fallback before the first delta only), the capability `422`, budget exhaustion and the configuration compare-and-set.
 Server: `ai_ops.rs` (status without keys, error answers, the provenance event, Redis token counters) and
 `tests/ai_admin.rs` (role, nonce, validation, revision, the ledger entry, status, and with Redis: persistence, a second
-instance reading it and a stale write refused). Redis tests start their own `redis-server` and are skipped without it.
+instance reading it, a stale write refused, and a `PUT` at revision 0 taking effect after Redis lost the key). Redis tests start their own `redis-server` and are skipped without it.

@@ -73,6 +73,10 @@ async fn demo_mode_refuses_real_ingress_and_keeps_demo_data() {
     let live = call(&app, "GET", "/api/v2/live", Value::Null, &[]).await.1;
     assert!(!live.to_string().contains("t02-during"), "{live}");
 
+    // the demo publishes its supervisor key, so the AI configuration cannot be changed
+    let r = call(&app, "PUT", "/api/v2/ai/config", json!({"revision": 0, "routes": {}}), &[("x-analyst-key", "demo-supervisor".into()), ("x-nonce", "t02-ai-config".into())]).await;
+    assert_eq!((r.0, &r.1["detail"]["code"]), (StatusCode::FORBIDDEN, &json!("demo_route_refused")), "{r:?}");
+
     // demo seeding and the synthetic replay still work
     assert_eq!(call(&app, "POST", "/api/v2/demo/reset", json!({}), &[]).await.0, StatusCode::OK);
     let (st, next) = call(&app, "POST", "/api/v2/demo/next?n=50", json!({}), &[]).await;
