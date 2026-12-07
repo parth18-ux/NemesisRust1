@@ -1,7 +1,7 @@
 import {describe, it, expect} from "vitest";
 import cascade from "../../service/models/cascade_config.json";
 import {BATCH_MAX, L1_THRESHOLD, PAGE, batchPayments, cascadeStages, csvRows, featureRows, filtersOf, listPath, nextSort, nowStamp, pager, readQuery, reasonRows, scoreBody,
-  searchHash, sortRows, split, timelineRows} from "../src/lib/transactions";
+  searchHash, sortRows, split, timelineRows, txnHref} from "../src/lib/transactions";
 
 const form = (o: Record<string, string>) => { const d = new FormData(); for (const [k, v] of Object.entries(o)) d.set(k, v); return d; };
 
@@ -91,11 +91,27 @@ describe("batch upload", () => {
     const r = batchPayments(`﻿${head},receiving_currency\n2022-09-01 10:00,011,A1,0300,"C,1",100.5,Euro,Wire,Rupee\n`);
     expect(r.payments).toEqual([{timestamp: "2022-09-01 10:00", from_bank: "011", from_account: "A1", to_bank: "0300", to_account: "C,1", amount_paid: 100.5, payment_currency: "Euro", payment_format: "Wire", receiving_currency: "Rupee"}]);
   });
+  it("keeps only known columns, so unknown headers and __proto__ are ignored", () => {
+    const r = batchPayments(`${head},extra,__proto__\n2022-09-01 10:00,011,A1,0300,B1,5,Euro,Wire,x,{"polluted":1}\n`);
+    expect(r.payments).toEqual([{timestamp: "2022-09-01 10:00", from_bank: "011", from_account: "A1", to_bank: "0300", to_account: "B1", amount_paid: 5, payment_currency: "Euro", payment_format: "Wire"}]);
+    expect(Object.getPrototypeOf(r.payments![0])).toBe(Object.prototype);
+    expect(({} as any).polluted).toBeUndefined();
+  });
+  it("refuses a header row with a repeated column", () => {
+    expect(batchPayments(`${head},amount_paid\n1,2,3,4,5,6,7,8,9`).error).toBe('The header row repeats the column "amount_paid".');
+  });
   it("refuses what the server would: empty, missing columns, no rows, a bad amount, too many rows", () => {
     expect(batchPayments("").error).toMatch(/empty/);
     expect(batchPayments("timestamp,amount_paid\n1,2").error).toMatch(/missing: from_bank/);
     expect(batchPayments(head).error).toMatch(/no payment/);
     expect(batchPayments(`${head}\n2022-09-01,0,A,0,B,-5,Euro,Wire`).error).toBe("Row 2: amount_paid must be a number above 0.");
     expect(batchPayments(head + "\nt,a,b,c,d,1,Euro,Wire".repeat(BATCH_MAX + 1)).error).toMatch(/At most 20,000/);
+  });
+});
+
+describe("alert link", () => {
+  it("an /assess alert is stored under its alert_id (event_id null), so /v2/transactions/{id} takes the alert id", () => {
+    expect(txnHref("A-000123")).toBe("#/transactions/A-000123");
+    expect(txnHref("a/b c")).toBe("#/transactions/a%2Fb%20c");
   });
 });
