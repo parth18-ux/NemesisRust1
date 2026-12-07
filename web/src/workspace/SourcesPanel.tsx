@@ -43,7 +43,7 @@ export function SourcesPanel({files, watch}: {files?: string[]; watch: unknown})
             <li key={file} id={`src-${i + 1}`}><span className="n">{i + 1}</span><code>{file}</code>
               <div className="keys">{[...(keys.get(file) ?? [])].join(" · ")}</div></li>
           ))}
-          <li><span className="n">{files.length + 1}</span><code>GET /api/health, /api/v2/drift, /api/v2/live</code><div className="keys">read live from this server</div></li>
+          <li><span className="n">{files.length + 1}</span><code>GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/dashboard?bucket=day</code><div className="keys">read live from this server</div></li>
         </ol>
       </> : <>
         <p className="lead">The figures in this section cite their source in the caption under them; the same captions are listed here.</p>

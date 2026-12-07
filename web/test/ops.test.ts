@@ -82,3 +82,13 @@ describe("workspace shell", () => {
     expect(searchHash("  ACC 1&2 ")).toBe("#/transactions?account=ACC+1%262");
   });
 });
+
+describe("shell parity with the old pilot page", () => {
+  const src = (f: string) => readFileSync(fileURLToPath(new URL("../src/workspace/" + f, import.meta.url)), "utf8");
+  it("keeps the drift note, key clearing and the day-dashboard source", () => {
+    expect(src("Operations.tsx")).toContain("alerts from day one");
+    expect(src("Operations.tsx")).toContain("PILOT_ONBOARDING.md#9-");
+    expect(src("Workspace.tsx")).toContain("input.current.value = ''");
+    expect(src("SourcesPanel.tsx")).toContain("/api/v2/dashboard?bucket=day");
+  });
+});
