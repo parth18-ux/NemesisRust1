@@ -48,6 +48,15 @@ export function messageBody(s: Sent): {body: Record<string, string>} | {error: s
   return {body: {text: s.text, channel: s.channel, ...(s.account ? {account: s.account, bank: s.bank} : {})}};
 }
 
+/** The old console's two demo payments after a scored message: POST /v2/payment from the message's payer to a new payee or to its UPI id. */
+export const payBody = (s: Sent, toBank: string, toAccount: string, timestamp: string) =>
+  ({timestamp, from_bank: s.bank, from_account: s.account, to_bank: toBank, to_account: toAccount, amount_paid: 2500, payment_format: "ACH"});
+/** What the payment answer shows: the decision, the payment model's own decision when the lure memory raised it, the lure reasons and the payer prompt. */
+export const payShown = (r: any) => ({
+  decision: String(r?.decision ?? "n/a"), before: r?.decision_before_lure ? String(r.decision_before_lure) : "", prompt: r?.payer_prompt ? String(r.payer_prompt) : "",
+  lure: ((r?.reasons ?? []) as Array<{feature: string; display: string}>).filter((x) => /message/.test(x.feature)).map((x) => `${x.feature}: ${x.display}`),
+  tone: r?.band === "high" ? "p-bad" : r?.band === "med" ? "p-warn" : ""});
+
 /** GET /v2/messages with the history filters. */
 export const historyPath = (q: string, band: string) => "/v2/messages?" + new URLSearchParams({limit: "50", ...(q.trim() ? {q: q.trim()} : {}), ...(band ? {band} : {})});
 

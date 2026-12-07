@@ -1181,6 +1181,17 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const t = await page.textContent(".sc-res");
     for (const x of [r.workflow.label, ...r.tactics.map((y) => y.label), ...r.hard_signals.map((y) => y.label), scamModel.meta.trained_on, "no version string", "0101:W7V01"]) assert(t.includes(x), "missing: " + x);
   });
+  await check("scam: the two demo payments after a scored message show the decision and decision_before_lure", async () => {
+    for (const [btn, to] of [["#sc-pay-new", null], ["#sc-pay-upi", "upi"]]) {
+      if (await page.locator(btn).isDisabled()) { assert(btn === "#sc-pay-upi", "new-payee button disabled"); continue; }
+      const [resp] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/api/v2/payment") && x.request().method() === "POST"), page.click(btn)]);
+      const r = await resp.json();
+      assert(resp.status() === 200 && (to === null || resp.request().postDataJSON().to_bank === to), `payment ${resp.status()}`);
+      await page.waitForSelector("#sc-pay-out");
+      assert((await page.textContent("[data-pay-decision]")) === r.decision, "shown decision differs");
+      assert(r.decision_before_lure ? (await page.textContent("[data-pay-before]")) === r.decision_before_lure : (await page.locator("[data-pay-before]").count()) === 0, "decision_before_lure");
+    }
+  });
   await check("scam: a benign message scores low with nothing highlighted", async () => {
     await page.click('[data-sample="benign"]');
     await page.fill("#sc-form [name=account]", "");
