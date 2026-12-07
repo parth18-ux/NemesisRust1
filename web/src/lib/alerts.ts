@@ -116,7 +116,8 @@ export async function decide(alert: Alert, action: string, note: string): Promis
   } catch (e) {
     if (e instanceof ApiError && e.kind === "stale") {
       const fresh = await fetchAlert(alert.alert_id);
-      return {kind: "stale", alert: fresh && {...fresh, demo: alert.demo}, by: lastDecider(fresh)};
+      if (!fresh) throw e; // no reload to show: surface the original error rather than an empty status
+      return {kind: "stale", alert: {...fresh, demo: alert.demo}, by: lastDecider(fresh)};
     }
     throw e;
   }

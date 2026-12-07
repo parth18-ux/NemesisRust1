@@ -2,12 +2,12 @@
 // the next page through the client's pages()), GET /api/v2/investigations, the drawer's review, triage, evidence and timeline.
 // Keeps the DOM ids the old module used (#al-table, #al-q, #al-drawer, ...) so the smoke tests and deep links read the same.
 import {useCallback, useEffect, useRef, useState, type FormEvent} from "react";
-import {api, ApiError, getKey, pages} from "../lib/api";
+import {api, ApiError, pages} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {parseHash, useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
-import {BANDS, COLS, PRIOS, STATES, STATUSES, appendRows, caseMap, fetchAlert, listPath, money, nextSort, replayMule, toRow, words, type Alert, type Filters, type Me, type Row, type Sort} from "../lib/alerts";
+import {BANDS, COLS, PRIOS, STATES, STATUSES, appendRows, caseMap, fetchAlert, listPath, money, nextSort, replayMule, toRow, words, type Alert, type Filters, type Row, type Sort} from "../lib/alerts";
 import {AlertDrawer, Band, NetLink, PrioPill, StatusCell} from "./AlertDrawer";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
@@ -69,7 +69,6 @@ export default function Alerts() {
   const [openId, setOpenId] = useState<string | null>(hashId);
   const [opened, setOpened] = useState<Alert | null>(null);
   const [dialog, setDialog] = useState<string[] | null>(null);
-  const [me, setMe] = useState<Me>(null);
   const [seeding, setSeeding] = useState("");
   const it = useRef<AsyncGenerator<Alert[]> | null>(null);
   const cases = useRef<Record<string, string>>({});
@@ -96,7 +95,6 @@ export default function Alerts() {
     } catch (e) { if (mine === seq.current) setState({error: fail(e)}); }
   }, []);
   useEffect(() => { const t = setTimeout(() => load(f, sort), f.q !== "" ? 250 : 0); return () => clearTimeout(t); }, [f, sort, load]);
-  useEffect(() => { if (getKey()) api("/v2/whoami").then(setMe, () => setMe(null)); }, []); // a new key remounts the section
   useEffect(() => { setOpenId(hashId()); }, [route]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadMore = async () => {
@@ -194,7 +192,7 @@ export default function Alerts() {
         Risk is the display score derived from the decision, not a probability. Triage changes the workflow fields only; an alert's decision status changes only
         through review (POST /api/v2/alerts/{"{id}"}/review).</p>
       {openId && opened && opened.alert_id === openId && (
-        <AlertDrawer key={openId} alert={opened} me={me} people={s.demoAnalysts.filter((x) => x.role === "analyst" || x.role === "supervisor")} caseId={inCase(openId)} returnTo={opener}
+        <AlertDrawer key={openId} alert={opened} me={s.whoami} people={s.demoAnalysts.filter((x) => x.role === "analyst" || x.role === "supervisor")} caseId={inCase(openId)} returnTo={opener}
           onChange={changed} onClose={close} onInvestigate={() => { const id = openId; close(); setSel(new Set([id])); setDialog([id]); }} />)}
       {dialog && <CaseDialog ids={dialog} onClose={() => setDialog(null)} onDone={() => { setSel(new Set()); load(f, sort); }} />}
     </section>

@@ -84,6 +84,11 @@ describe("decide", () => {
     expect(m.ok).toBe(false);
     expect(m.text).toMatch(/Another analyst decided this alert.*block pending second approval.*bob \(approve block\)/);
   });
+  it("a 409 whose reload fails throws the original error", async () => {
+    reply(409, {detail: {code: "stale_alert_version", message: "stale", version: 1}});
+    replyError(new Error("offline"));
+    await expect(decide(alert(), "hold", "")).rejects.toMatchObject({kind: "stale"});
+  });
   it("another failure is thrown, not turned into a stale result", async () => {
     reply(403, {detail: "role"});
     await expect(decide(alert(), "release", "")).rejects.toMatchObject({status: 403});
