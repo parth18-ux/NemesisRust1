@@ -1,8 +1,8 @@
 # Demo script: ten minutes on the live demo
 
 For a bank audience (fraud-risk lead, head of payments operations, an engineer). Live site:
-[nemesis-rust1.vercel.app](https://nemesis-rust1.vercel.app), or a local copy in demo mode (below). Pages: `/console`,
-`/investigate`, the workspace `/app`. Everything on screen is synthetic data; say so at the start, and do not send real
+[nemesis-rust1.vercel.app](https://nemesis-rust1.vercel.app), or a local copy in demo mode (below). Pages: the workspace `/app`
+(`/console` and `/investigate` redirect to its dashboard and alerts). Everything on screen is synthetic data; say so at the start, and do not send real
 payments to the hosted demo.
 
 **Run it locally** (no secrets needed; `RUSETECT_DEMO=1` is the public-demo mode, with demo analyst keys and no
@@ -30,7 +30,7 @@ Before the meeting: open each page once (on the hosted demo a cold start takes a
 > synthetic payments. The pilot we propose runs it in shadow mode inside your network, on your data, deciding
 > nothing."
 
-## 0:45 to 2:30 · The payment cascade (`/console`)
+## 0:45 to 2:30 · The payment cascade (`/app#/dashboard`)
 
 1. Click **1 · Load account history**. The engine ingests recorded IBM AMLworld payments to build account history:
    the features are about each account's past (fan-in, pass-through, new payees), not the single payment.
@@ -42,7 +42,7 @@ Before the meeting: open each page once (on the hosted demo a cold start takes a
 
 > "Each reason is from the model's own feature attributions, so an analyst can check it against the account."
 
-## 2:30 to 4:00 · Scam context and the review desk (`/investigate`)
+## 2:30 to 4:00 · Scam context and the review desk (`/app#/alerts`, `/app#/scam`)
 
 1. Click **Replay mule fixture**: twelve victims pay one mule account, which forwards almost all of it to a collector.
    Show the alert and the case.
@@ -62,7 +62,7 @@ Before the meeting: open each page once (on the hosted demo a cold start takes a
 4. **Reports and evidence** (`/app#/reports`): open a case report; section 10 checks the signature and the hash chain
    at render time.
 
-## 5:30 to 7:30 · How a pilot connects (`/console` top panels, `/app#/pilot`)
+## 5:30 to 7:30 · How a pilot connects (`/app#/dashboard` live panels, `/app#/pilot`)
 
 1. **Live events**: this panel lists only events pushed to the signed webhook (`POST /api/v2/events/payment`), tagged
    `live`, with the store badge (in-memory or Redis). In a pilot your system sends a copy of each payment here; nothing

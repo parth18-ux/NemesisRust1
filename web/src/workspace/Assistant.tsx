@@ -23,6 +23,8 @@ export function focusKey(key: string) {
 
 export const TypeBadge = ({t}: {t: string}) => <span className={`nb nb-${t}`} title={t}>{TYPE_LABEL[t] ?? words(t)}</span>;
 
+export const Legend = () => <p className="nr-legend small">{Object.keys(TYPE_LABEL).map((t) => <span key={t}><TypeBadge t={t} /> </span>)}</p>;
+
 function Sources({caseId, sources}: {caseId: string; sources?: any[]}) {
   return <span className="nr-src">{(sources || []).map((s, i) => {
     const {href, label, focus} = sourceLink(caseId, s);
@@ -32,7 +34,7 @@ function Sources({caseId, sources}: {caseId: string; sources?: any[]}) {
   })}</span>;
 }
 
-function Body({n}: {n: Record<string, any>}) {
+export function Body({n}: {n: Record<string, any>}) {
   return <>
     {(n.sections || []).map((sec: any) => { const st = statementsOf(n, sec.id); return (
       <div className="nr-sec" key={sec.id}><h3>{sec.title}</h3>
@@ -106,7 +108,7 @@ export function NarrativePanel({caseId, onAccepted}: {caseId: string; onAccepted
         {state === "busy" && <p className="muted small" role="status">Generating the draft from stored data…</p>}
         {typeof state === "object" && <p className="msg err" role="alert">{state.error}</p>}
         {n && <>
-          <p className="nr-legend small">{Object.keys(TYPE_LABEL).map((t) => <span key={t}><TypeBadge t={t} /> </span>)}</p>
+          <Legend />
           <Body n={n} />
           <p className="src">GET /api/v2/investigations/{caseId}/narrative · {n.generated_by} ({TEMPLATE_LABEL}) · requires_human_review: {String(n.requires_human_review)} ·
             digest <span className="mono">{String(n.digest).slice(0, 16)}…</span> · optional LLM rephrasing: {n.llm_rephrase?.enabled ? "enabled" : "not enabled"}.</p>

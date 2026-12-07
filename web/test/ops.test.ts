@@ -68,11 +68,11 @@ describe("live mapping", () => {
 });
 
 describe("workspace shell", () => {
-  it("has sections A to J with unique ids, each a legacy module or a page", () => {
+  it("has sections A to J with unique ids, each a React page", () => {
     expect(SECTIONS.map((s) => s.k).join("")).toBe("ABCDEFGHIJ");
     expect(new Set(SECTIONS.map((s) => s.id)).size).toBe(10);
-    for (const s of SECTIONS) expect(Boolean(s.legacy) !== Boolean(s.page), s.id).toBe(true);
-    expect(SECTIONS.filter((s) => s.legacy).length).toBe(4);
+    expect(SECTIONS.every((s) => typeof s.page === "function")).toBe(true); // no legacy module is left
+    expect(SECTIONS.filter((s) => "legacy" in s).length).toBe(0);
   });
   it("routes: old aliases and unknown ids open a section as the old shell did", () => {
     expect([sectionOf("cases").id, sectionOf("scams").id, sectionOf("operations").id, sectionOf("").id, sectionOf("nope").id])

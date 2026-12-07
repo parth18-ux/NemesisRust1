@@ -1,6 +1,6 @@
 // The /app workspace shell: top bar (search, DEMO DATA pill on a demo server), the section nav A to J, the health chips, the
-// analyst key, the section itself in <main id="main"> and the sources panel. It keeps the DOM ids the legacy section modules
-// use (#main, #scrim, #toast, #nav) and the `/app#/section` hash deep links. Styled by the original tokens and app.css.
+// analyst key, the section itself in <main id="main"> and the sources panel. It keeps the DOM ids the sections use
+// (#main, #scrim, #toast, #nav) and the `/app#/section` hash deep links. Styled by the original tokens and app.css.
 import {useEffect, useRef, useState} from "react";
 import {useRoute} from "../lib/router";
 import {session, loadSession} from "../lib/session";
@@ -9,7 +9,6 @@ import {toast, toastText} from "../lib/toast";
 import {getKey, setKey} from "../lib/api";
 import {Chips} from "../components/Chips";
 import {SECTIONS, sectionOf} from "./sections";
-import {LegacySection} from "./LegacySection";
 import {SourcesPanel} from "./SourcesPanel";
 
 /** Where a top-bar search goes: the payments list filtered by the account text. */
@@ -47,7 +46,7 @@ export default function Workspace() {
   const [query, setQuery] = useState("");
   useEffect(() => { loadSession(); }, []);
   useEffect(() => { document.title = `${sec.name} · RuseTect`; }, [sec]);
-  // the toast line is #toast, which the legacy modules write to directly; mirror React-side toasts into it
+  // mirror React-side toasts into the #toast line
   useEffect(() => {
     const show = () => { const t = document.getElementById("toast"); if (t) t.textContent = toastText.get(); };
     return toastText.subscribe(show);
@@ -66,14 +65,13 @@ export default function Workspace() {
           <a className="brand" href="/">RuseTect</a>
           <nav className="links" aria-label="Site">
             <a href="/#layers">How it works</a><a href="/#session">Session and network</a><a href="/app" aria-current="page">Workspace</a>
-            <a href="/investigate">Investigator</a><a href="/report">Benchmark report</a><a href="/docs">API docs</a>
+            <a href="/report">Benchmark report</a><a href="/docs">API docs</a>
           </nav>
           <div className="top-end">
             <form className="top-search" role="search" onSubmit={(e) => { e.preventDefault(); if (query.trim()) location.hash = searchHash(query); }}>
               <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search payments by account" aria-label="Search payments by account" />
             </form>
             {s.isDemo && <span className="pill p-demo plain" data-pill="demo" title="Demonstration data: this server runs in demo mode">Demo data</span>}
-            <a className="cta-pill" href="/console">Open live console ↗</a>
           </div>
         </div>
       </header>
@@ -97,10 +95,10 @@ export default function Workspace() {
             </div>
           </div>
           <main id="main" tabIndex={-1} ref={main} key={`${sec.id}:${rev}`}>
-            {sec.page ? <sec.page /> : <LegacySection file={sec.legacy!} route={route} host={main} />}
+            <sec.page />
           </main>
         </div>
-        <SourcesPanel files={sec.sources} live={sec.live} watch={`${sec.id}:${rev}`} />
+        <SourcesPanel files={sec.sources} facts={sec.facts} live={sec.live} watch={`${sec.id}:${rev}`} />
       </div>
       <div id="scrim" hidden />
       <div id="toast" role="status" aria-live="polite" />
