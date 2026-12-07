@@ -423,3 +423,9 @@ progress.shap.lower::-moz-progress-bar{background:var(--ok-ink)}
 .stages .num{font:400 20px/1.2 var(--serif)}
 .feats{grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:8px}
 .feats dd{text-align:right}
+/* investigations (G) */
+.plainlist{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+progress.shap.stage{width:60px;height:6px;display:inline-block}
+progress.shap.stage::-webkit-progress-value{background:var(--accent)}
+progress.shap.stage::-moz-progress-bar{background:var(--accent)}
+fieldset.field{border:1px solid var(--rule-2);border-radius:var(--radius-sm);padding:8px 10px;min-width:0}
