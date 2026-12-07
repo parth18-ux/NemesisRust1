@@ -185,7 +185,11 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
       await page.waitForSelector("#who-key[type=password]");
       assert(await page.locator('[data-pill="demo"]').count() === 0, "no pill when the server lists no demo analysts");
-    } finally { await page.unroute("**/api/v2/demo/analysts"); }
+    } finally {
+      await page.unroute("**/api/v2/demo/analysts");
+      await page.reload(); // the page's session still says "no demo analysts": later steps need the real one
+      await page.waitForSelector('[data-pill="demo"]');
+    }
   });
 
   await check("operations: figures come from the results files, each captioned and cited in the sources panel", async () => {
@@ -234,6 +238,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   await check("network: empty state is labelled and loads the demonstration network", async () => {
     await page.goto(BASE + "/app#/network");
     await page.waitForSelector("#main section.card");
+    await page.waitForSelector("#nw-graph, #nw-seed, #main .empty, #nw-msg"); // the start account is picked from the API first
     assert(await page.locator("text=A connection is not evidence of wrongdoing.").count() === 1, "disclaimer caption");
     if (await page.locator("#nw-seed").count()) {
       assert(await page.locator("text=No stored payment yet").count() === 1, "empty state text");
@@ -282,7 +287,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(pays.length > 0 && pays.length < 9, `${pays.length} payments at 15000 or more`);
     await page.fill("#nw-min", "0");
     await page.dispatchEvent("#nw-min", "change");
-    assert(await counts() === before, "reset");
+    { const a = await counts(); assert(a === before, `reset: ${before} -> ${a}`); }
     await page.selectOption("#nw-dir", "out");
     assert(await counts() !== before, "direction did not change the counts");
     await page.selectOption("#nw-dir", "all");
@@ -295,8 +300,58 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click('#nw-panel button[data-node="account:0200:MULE01"]');
     await page.click('#nw-panel [data-expand="account:0200:MULE01"]');
     await page.waitForFunction((n) => document.querySelector("#nw-graph")._cyreg.cy.nodes(".account").length > n, n1, {timeout: 10000});
-    await page.selectOption("#nw-depth", "2");
+    await page.click('[data-hops="2"]');
     await page.waitForFunction(() => /depth=2/.test(location.hash));
+    assert(await page.getAttribute('[data-hops="2"]', "aria-pressed") === "true", "hops button pressed");
+  });
+
+  await check("network: risk and relationship filters, reset, and the text alternative", async () => {
+    await page.goto(BASE + "/app#/network?account=COLL01&bank=0300");
+    // the previous step left depth 2 on screen: wait for this route's own render (1 hop) before reading the counts
+    await page.waitForSelector('[data-hops="1"][aria-pressed="true"]');
+    await page.waitForFunction(() => document.querySelector("#nw-graph")?._cyreg?.cy?.edges(".pay").length > 0 && /payments/.test(document.querySelector("#nw-counts")?.textContent));
+    const before = await counts();
+    await page.fill("#nw-risk", "1");
+    assert(await counts() !== before, "minimum risk did not change the counts");
+    await page.click("#nw-reset");
+    { const a = await counts(); assert(a === before, `reset: ${before} -> ${a}`); }
+    const opts = await page.locator("#nw-rel option").evaluateAll((o) => o.map((x) => x.value));
+    assert(opts.includes("flagged") && opts.some((v) => v.startsWith("t:")), "relationship types: " + opts);
+    await page.selectOption("#nw-rel", "flagged");
+    assert(await counts() !== before || (await cyEval((cy) => cy.edges(".pay.b-allow").length)) === 0, "flagged filter");
+    await page.selectOption("#nw-rel", "");
+    // the same nodes and edges as tables, for people who cannot use the canvas
+    await page.click(".nw-list summary");
+    const n = await cyEval((cy) => [cy.nodes(".account").length, cy.edges(".pay").length]);
+    assert(await page.locator("#nw-nodes tbody tr").count() === n[0], "nodes table rows");
+    assert(await page.locator("#nw-table tbody tr").count() === n[1], "payments table rows");
+    assert(/same accounts and payments/.test(await page.getAttribute("#nw-graph", "aria-label")), "graph text alternative");
+  });
+
+  await check("network: selecting an account opens its details and the related accounts table follows", async () => {
+    await page.goto(BASE + "/app#/network?account=COLL01&bank=0300");
+    await page.waitForSelector("#nw-related tbody [data-node]");
+    const first = await page.locator("#nw-related tbody [data-node]").first().getAttribute("data-node");
+    await page.locator("#nw-related tbody [data-node]").first().click();
+    await page.waitForFunction((id) => document.querySelector("#nw-panel h3")?.textContent.includes(id.split(":")[2]), first);
+    assert((await cyEval((cy) => cy.$("node:selected").map((n) => n.id())))[0] === first, "node selected in the graph");
+    assert(/of .* ·/.test(await page.textContent("#nw-rel-h")), "heading names the account");
+    assert(await page.locator("#nw-related progress").count() > 0, "score bars");
+  });
+
+  await check("network: mule ring view lists ring cases and draws one", async () => {
+    await page.goto(BASE + "/app#/network?account=COLL01&bank=0300");
+    await page.waitForSelector("#nw-m-ring");
+    await page.click("#nw-m-ring");
+    await page.waitForFunction(() => document.querySelector("#nw-rings button") || /linked no ring case|could not/.test(document.querySelector("#nw-filters")?.textContent));
+    if (await page.locator("#nw-rings button").count()) {
+      await page.waitForFunction(() => document.querySelector("#nw-graph")._cyreg.cy.edges(".pay").length > 0);
+      assert(/Linked by the engine/.test(await page.textContent("#nw-panel")), "ring panel");
+    } else {
+      assert(/no ring case/.test(await page.textContent("#nw-filters")), "empty ring list is stated");
+    }
+    await page.click("#nw-m-net");
+    await page.waitForFunction(() => document.querySelector("#nw-graph")._cyreg.cy.nodes(".seed").length > 0);
   });
 
   await check("network: View in network from the alert drawer", async () => {
