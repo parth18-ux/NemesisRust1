@@ -1,19 +1,24 @@
 // Right pane. A React section lists the result files it cites (numbered, with the keys read from each); a legacy section lists
 // the source captions it drew into #main, since its modules cite their endpoint under each figure.
-import {useEffect, useState} from "react";
+import {useEffect, useMemo, useState} from "react";
 import type {Fact} from "../lib/facts";
 import * as o from "../lib/opsFacts";
-import {simulation, typingTest} from "../lib/behaviourFacts";
 
 function* walk(x: unknown): Generator<Fact<unknown>> {
   if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) yield x as Fact<unknown>;
   else if (Array.isArray(x)) for (const y of x) yield* walk(y);
   else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
 }
-const keys = new Map<string, Set<string>>();
-for (const f of walk([o.restored, o.rolledBack, o.rehearsal, o.loadTest, o.livePath, o.exceptions, typingTest, simulation])) {
-  if (!keys.has(f.source)) keys.set(f.source, new Set());
-  keys.get(f.source)!.add(f.key.replace(/\.\d+\./g, ".#.").replace(/\.\d+$/, ".#"));
+const OPS_FACTS = [o.restored, o.rolledBack, o.rehearsal, o.loadTest, o.livePath, o.exceptions];
+const OPS_LIVE = "GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/dashboard?bucket=day";
+/** Result file -> the keys read from it (array positions shown as #). */
+function keysOf(facts: unknown) {
+  const keys = new Map<string, Set<string>>();
+  for (const f of walk(facts)) {
+    if (!keys.has(f.source)) keys.set(f.source, new Set());
+    keys.get(f.source)!.add(f.key.replace(/\.\d+\./g, ".#.").replace(/\.\d+$/, ".#"));
+  }
+  return keys;
 }
 
 /** The text of each distinct `.src` caption in #main, as the legacy modules draw them. */
@@ -22,7 +27,8 @@ function captions(): string[] {
   return [...new Set(t)].map((s) => (s.length > 200 ? s.slice(0, 197) + "…" : s));
 }
 
-export function SourcesPanel({files, live, watch}: {files?: string[]; live?: string; watch: unknown}) {
+export function SourcesPanel({files, watch, facts = OPS_FACTS, live = OPS_LIVE}: {files?: string[]; watch: unknown; facts?: unknown; live?: string}) {
+  const keys = useMemo(() => keysOf(facts), [facts]);
   const [caps, setCaps] = useState<string[]>([]);
   useEffect(() => {
     if (files) return;
@@ -44,7 +50,7 @@ export function SourcesPanel({files, live, watch}: {files?: string[]; live?: str
             <li key={file} id={`src-${i + 1}`}><span className="n">{i + 1}</span><code>{file}</code>
               <div className="keys">{[...(keys.get(file) ?? [])].join(" · ")}</div></li>
           ))}
-          <li><span className="n">{files.length + 1}</span><code>{live ?? "GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/dashboard?bucket=day"}</code><div className="keys">read live from this server</div></li>
+          <li><span className="n">{files.length + 1}</span><code>{live}</code><div className="keys">read live from this server</div></li>
         </ol>
       </> : <>
         <p className="lead">The figures in this section cite their source in the caption under them; the same captions are listed here.</p>

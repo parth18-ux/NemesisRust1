@@ -36,7 +36,7 @@ export default function Landing() {
         <span className="eyebrow">Mule and scam payment filtration</span>
         <h1>Catch the ring.<br />Clear the rest.</h1>
         <p className="sub">A layered AI filter for mule accounts and scam money flows. A small gatekeeper model clears most payments; the rest are scored by gradient boosted trees and linked into ring cases, with reasons. Built and benchmarked on synthetic datasets.</p>
-        <div className="ctas"><a className="btn primary" href="/console">Watch a replay ↗</a><a className="btn" href="/report">Read the benchmark</a></div>
+        <div className="ctas"><a className="btn primary" href="/app#/dashboard">Watch a replay ↗</a><a className="btn" href="/report">Read the benchmark</a></div>
         <div className="card funnel-card">
           <span className="eyebrow">Full evaluation of the live models · synthetic test period</span>
           <div className="big" data-fact="cleared"><b>{fmt.pct(cleared.v)}</b><span>cleared at the first gate</span></div>
@@ -253,7 +253,7 @@ export default function Landing() {
       <section id="howto">
         <div className="head"><span className="eyebrow">How to</span><h2>Try it in three steps.</h2></div>
         <div className="how">
-          <article className="card"><span className="n">01</span><h3>Load account history</h3><p>Open the live console and load earlier payments, so every account has context, as it would in a bank.</p><a className="btn" href="/console">Open console</a></article>
+          <article className="card"><span className="n">01</span><h3>Load account history</h3><p>Open the dashboard and load earlier payments, so every account has context, as it would in a bank.</p><a className="btn" href="/app#/dashboard">Open dashboard</a></article>
           <article className="card"><span className="n">02</span><h3>Stream recorded payments</h3><p>Recorded test period payments from the synthetic IBM dataset flow through the live path. Watch clears, blocks, reasons and ring cases, checked against ground truth.</p></article>
           <article className="card"><span className="n">03</span><h3>Call the API</h3><p>Score your own payment or account application.</p>
             <pre>{`POST /api/v2/payment

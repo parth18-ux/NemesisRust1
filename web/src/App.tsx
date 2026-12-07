@@ -40,8 +40,6 @@ export default function App() {
             <a href="/#/" aria-current={!onPath && route.id === "" ? "page" : undefined}>Overview</a>
             <span className="group">Work</span>
             <a href="/app">Workspace</a>
-            <a href="/investigate">Investigator</a>
-            <a href="/console">Live console</a>
             <span className="group">Reference</span>
             <a href="/report" aria-current={onPath ? "page" : undefined}>Benchmark report</a>
             <a href="/docs">API docs</a>

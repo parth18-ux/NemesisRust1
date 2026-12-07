@@ -1,5 +1,7 @@
 # Final test report: website (stage W8)
 
+Note (Dec 2026): this is a dated record. The legacy pages it names (`/console`, `/investigate`) were later retired and now redirect to `/app#/dashboard` and `/app#/alerts`.
+
 Recorded on 17 Nov 2026 on branch `ccr-a05856fa-mavodd`, after stage W8 (server-side alert search, review actions in the
 alert drawer, per-alert demo flag, `/api/v2/whoami`, tablet layout checks, the whole-site audit and the restyle to the
 original olive-on-warm-white palette). Every number below is copied from the command's own output in this session. This
