@@ -162,14 +162,14 @@ export function elements(L: Loaded, v: ReturnType<typeof visible>, fmt: (v: numb
 // ---- mule rings: GET /api/v2/cases, one entry per ring case the engine's L4 linker built
 
 export type Ring = {case_id: string; alerts: number; accounts: number; total_amount: number; formats: string[]; edges: Array<{from: string; to: string; amount: number}>};
-/** The graph id of a ring edge's end ("0200_MULE01": bank, then account). */
+/** The graph id of a ring edge's end ("0200_MULE01": bank, then account). Only the first underscore separates them; an account id may hold more. */
 export const ringNode = (k: string) => "account:" + k.replace("_", ":");
 
 export function ringElements(r: Ring, fmt: (v: number) => string) {
   const ids = new Set<string>();
   r.edges.forEach((e) => { ids.add(e.from); ids.add(e.to); });
   const els: any[] = [...ids].map((k) => ({group: "nodes", data: {id: ringNode(k), label: k.replace("_", "\n")}, classes: "account indicator"}));
-  r.edges.forEach((e, i) => els.push({group: "edges", data: {id: `ring:${r.case_id}:${i}`, source: ringNode(e.from), target: ringNode(e.to), label: fmt(e.amount)}, classes: "pay motif b-allow"}));
+  r.edges.forEach((e, i) => els.push({group: "edges", data: {id: `ring:${r.case_id}:${i}`, source: ringNode(e.from), target: ringNode(e.to), label: fmt(e.amount)}, classes: "pay motif"}));
   return {els, accounts: ids.size};
 }
 

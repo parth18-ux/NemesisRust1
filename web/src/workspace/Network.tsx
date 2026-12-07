@@ -246,7 +246,7 @@ export default function Network() {
     const t = text.trim();
     if (!t || !q) return;
     const [b, a] = t.includes(":") ? t.split(":", 2) : ["", t];
-    const hit = view?.accts.find((n) => n.type === "account" && n.account.toLowerCase() === a.toLowerCase() && (!b || n.bank === b));
+    const hit = [...(L?.nodes.values() ?? [])].find((n) => n.type === "account" && n.account.toLowerCase() === a.toLowerCase() && (!b || n.bank === b));
     if (hit && mode === "network") pick(hit.id); else { setMode("network"); setQ({...q, account: a, bank: b}); }
   };
   const seed = async (e: React.MouseEvent<HTMLButtonElement>) => {
