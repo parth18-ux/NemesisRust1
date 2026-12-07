@@ -520,7 +520,7 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "research/out/payee_check_eval.json", "research/out/payee_check_eval_v2.json",
     "service/static/console.html", "service/static/investigate.html",
     "service/static/app.html", "service/static/assets/tokens.css", "service/static/assets/app.css", "service/static/assets/js/theme.js",
-    "service/static/assets/js/api.js", "service/static/assets/js/util.js", "service/static/assets/js/dashboard.js",
+    "service/static/assets/js/api.js", "service/static/assets/js/util.js",
     "service/static/assets/js/network.js",
     "service/static/assets/js/evidence.js", "service/static/assets/js/docs.js",
     "service/static/assets/ui/index.html", "service/static/assets/ui/app.js", "service/static/assets/ui/app.css",
