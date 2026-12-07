@@ -6,7 +6,7 @@ import {api, ApiError} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {useRoute} from "../lib/router";
-import {BANDS, CURRENCIES, FORMATS, MOTIFS, SOURCES, SORT_COLS, batchPayments, cascadeStages, featureRows, filtersOf, fixed, listPath, money, nextSort, nowStamp, num, pager, readQuery,
+import {BANDS, CSV_MAX_BYTES, CURRENCIES, FORMATS, MOTIFS, PAGE, SOURCES, SORT_COLS, batchPayments, cascadeStages, featureRows, filtersOf, fixed, listPath, money, nextSort, nowStamp, num, pager, readQuery,
   scoreBody, searchHash, sortRows, toInput, txnHref, words, type Filters, type Sort} from "../lib/transactions";
 import {Band} from "./AlertDrawer";
 import {TransactionDetail} from "./TransactionDetail";
@@ -53,6 +53,7 @@ function Results({f, offset}: {f: Filters; offset: number}) {
     <>
       {r.window?.note && <p className="small muted">{r.window.note}</p>}
       <p className="small muted">data: <span className="mono">{r.data}</span></p>
+      <p className="small muted" id="tx-sort-note">Sorting reorders the rows on this page, not the whole result. Each page holds up to {PAGE} payments.</p>
       <div className="table-wrap" id="tx-table">
         <table><caption className="sr">Stored payments, {r.total} matching. Sorting reorders the rows on this page.</caption>
           <thead><tr>{COLS.map(([k, label, cls]) => (
@@ -141,6 +142,7 @@ function BatchPanel() {
     e.preventDefault();
     const file = (new FormData(e.currentTarget).get("csv") as File | null);
     if (!file || !file.size) { setMsg({ok: false, text: "Choose a CSV file first."}); return; }
+    if (file.size > CSV_MAX_BYTES) { setMsg({ok: false, text: `That file is ${(file.size / 1048576).toFixed(1)} MB; the limit is 5 MB. Split it into smaller files.`}); return; }
     const {payments, error} = batchPayments(await file.text());
     if (!payments) { setMsg({ok: false, text: error!}); return; }
     setBusy(true); setMsg(null); setRes(null);

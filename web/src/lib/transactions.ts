@@ -14,6 +14,7 @@ export const CFG_FILE = "service/models/cascade_config.json";
 export const L1_THRESHOLD: number = cascade.l1_threshold;
 export const FORMATS = Object.keys(cascade.fmt_codes);
 export const CURRENCIES = Object.keys(cascade.cur_codes);
+export const CSV_MAX_BYTES = 5 * 1024 * 1024; // refused before the file is read
 export const BATCH_MAX = 20000; // the server's limit (POST /v2/payments/batch)
 
 const enc = encodeURIComponent;
@@ -150,6 +151,8 @@ export const nowStamp = (d = new Date()) => d.toISOString().slice(0, 16).replace
 
 export const CSV_COLUMNS = ["timestamp", "from_bank", "from_account", "to_bank", "to_account", "amount_paid", "payment_currency", "payment_format"];
 
+const KNOWN = new Set([...CSV_COLUMNS, "receiving_currency"]);
+
 /** Rows of a CSV (quoted fields, doubled quotes and CRLF handled); blank lines are skipped. */
 export function csvRows(text: string): string[][] {
   const rows: string[][] = [];
@@ -177,6 +180,8 @@ export function batchPayments(text: string): {payments?: Array<Record<string, st
   const [head, ...rows] = csvRows(text.replace(/^﻿/, ""));
   if (!head) return {error: "The file is empty."};
   const cols = head.map((h) => h.trim());
+  const dup = cols.find((c, i) => cols.indexOf(c) !== i);
+  if (dup !== undefined) return {error: `The header row repeats the column "${dup}".`};
   const missing = CSV_COLUMNS.filter((c) => !cols.includes(c));
   if (missing.length) return {error: `The header row is missing: ${missing.join(", ")}.`};
   if (!rows.length) return {error: "The file has a header row but no payment."};
@@ -184,7 +189,7 @@ export function batchPayments(text: string): {payments?: Array<Record<string, st
   const payments: Array<Record<string, string | number>> = [];
   for (const [i, r] of rows.entries()) {
     const o: Record<string, string | number> = {};
-    cols.forEach((c, j) => { const v = (r[j] ?? "").trim(); if (v !== "") o[c] = c === "amount_paid" ? Number(v) : v; });
+    cols.forEach((c, j) => { if (!KNOWN.has(c)) return; const v = (r[j] ?? "").trim(); if (v !== "") o[c] = c === "amount_paid" ? Number(v) : v; });
     if (!(Number(o.amount_paid) > 0)) return {error: `Row ${i + 2}: amount_paid must be a number above 0.`};
     payments.push(o);
   }
