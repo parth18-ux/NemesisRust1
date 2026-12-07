@@ -19,6 +19,7 @@ const OUT = path.join(__dirname, "..", "..", "docs", "screenshots");
 const results = [];
 
 async function check(name, fn) {
+  if (process.env.ONLY && !name.includes(process.env.ONLY)) return; // ONLY=<text>: run just the checks whose name has it
   const t0 = Date.now();
   try { await fn(); results.push(["PASS", name, `${Date.now() - t0} ms`]); } catch (e) { results.push(["FAIL", name, e.message.split("\n")[0]]); }
 }

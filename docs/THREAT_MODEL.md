@@ -99,7 +99,7 @@ Test-only and benchmark-only names (`UPDATE_ROUTE_TABLE`, `RUSETECT_BENCH_*`) ar
 | Redis (V2, V3) | `live:ev:{id}` idempotency (7 day TTL, `live.rs:65`), claims (60 s, `live.rs:66`), `live:ledger`, `live:alerts`, `live:alerts_rev`, `live:alerts_n`, `live:alerts_history`, `live:cases`, investigations, scale-mode account state, pair windows and streams | Ledger `LEDGER_MAX` (`live.rs:68`); `live:alerts` has no expiry | `rediss://` on Upstash; at-rest encryption, backup and region are provider settings, unreviewed. `deploy/docker-compose.yml` runs Redis without password or TLS |
 | Embedded assets | Models, pages, fixtures (`ASSETS`, `lib.rs:500`) | Fixed at build | Unpacked to a temporary folder when no repository root exists (`ensure_root`) |
 | Logs (stderr) | `auth_failure_line` (key fingerprint only), `live store:` start-up line, `drift_status` | Platform retention | Not shipped to a SIEM |
-| Browser `sessionStorage` | Analyst key typed into the website (`assets/js/api.js`) | Tab lifetime | Readable by script on the origin; protected by CSP |
+| Browser `sessionStorage` | Analyst key typed into the website (`web/src/lib/api.ts`) | Tab lifetime | Readable by script on the origin; protected by CSP |
 
 ## 5. HTTP routes
 

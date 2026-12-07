@@ -5,23 +5,28 @@ import {money, saveJson} from "../lib/alerts";
 import {NOTICE, enc, voidedSeqs, voidLabel, words} from "../lib/cases";
 import {fixed} from "../lib/transactions";
 import {allVerified, chainVerdict, errOf, gather, notesOf, okOf, packVerdict, reason, relationships, reportData, reportLedger, roleText, seedsOf, stamp, type Gathered} from "../lib/reports";
+import {cyStyle, loadCytoscape} from "../lib/cytoscape";
+import {hashOf, snapshot} from "../lib/network";
 import {Body, Legend} from "./Assistant";
 import {Evidence} from "./Evidence";
 
-/** The network snapshot (cytoscape) is drawn by the shared module /assets/js/network.js, loaded at run time. */
-// TODO: draw the snapshot with lib/network.ts and lib/cytoscape.ts, then delete assets/js/network.js, api.js and util.js.
+/** The network snapshot: the same graph module and styles as the Network section, depth 1 around each account above. */
 function Snapshot({seeds}: {seeds: Array<{bank: string; account: string}>}) {
   const box = useRef<HTMLDivElement>(null);
   const [msg, setMsg] = useState("Network snapshot from GET /api/v2/graph (depth 1 around each account above).");
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    let live = true;
-    import(/* @vite-ignore */ `/assets/js/${"network"}.js`).then(async (m: any) => {
-      const g = await m.miniNetwork(el, seeds);
-      if (live && g.failed) setMsg((t) => `${t} ${g.failed} account(s) could not be loaded.`);
+    let live = true, cy: any;
+    Promise.all([loadCytoscape(), snapshot(seeds, money)]).then(([cytoscape, g]) => {
+      if (!live) return;
+      cy = cytoscape({container: el, style: cyStyle(), elements: g.els, minZoom: 0.2, maxZoom: 3, boxSelectionEnabled: false});
+      cy.layout({name: "cose", animate: false, padding: 24, nodeRepulsion: () => 3e6}).run();
+      if (cy.zoom() > 1.3) { cy.zoom(1.3); cy.center(); }
+      cy.on("tap", "node.account", (e: any) => { location.hash = hashOf({account: e.target.id().split(":").slice(2).join(":"), bank: e.target.id().split(":")[1], depth: 1, from: "", to: ""}); });
+      setMsg(`Network snapshot from GET /api/v2/graph: ${g.accounts} account(s), ${g.payments} payment(s), depth 1 around each account above.${g.failed ? ` ${g.failed} account(s) could not be loaded.` : ""}`);
     }).catch((e) => { if (live) setMsg(`Network snapshot unavailable: ${reason(e)}`); });
-    return () => { live = false; (el as any)._cyreg?.cy?.destroy?.(); };
+    return () => { live = false; cy?.destroy(); };
   }, [seeds]);
   return <><div ref={box} id="rp-graph" className="ws-graph rp-graph" role="img" aria-label="Network snapshot of the accounts in this investigation" />
     <p className="small muted" id="rp-gmsg">{msg}</p></>;
