@@ -1,14 +1,15 @@
 //! RuseTect API (port of service/server.py): layered filtration cascade for mule accounts and scam money flows.
 //!
-//!   /                    landing page (links to the console, report and API docs)
-//!   /console             Live Console: replays recorded IBM AMLworld (synthetic) test-period payments through the live path
+//!   /                    landing page (links to the workspace, report and API docs)
+//!   /app                 React workspace (dashboard with demo replay, alerts, investigations, reports, operations ...)
+//!   /console, /investigate  302 to /app#/dashboard and /app#/alerts (the retired Live Console and Investigator pages)
 //!   /report              benchmark report (React page; every figure read from results/ files)
 //!   /api/health          engine status
 //!   /api/v2/message      L-1 lure detector: score an SMS / WhatsApp / e-mail / call transcript, decide whether to warn
 //!   /api/v2/payment      score one payment (L1 -> L2 -> decision band -> L4 case), escalated by recent lures
 //!   /api/v2/assess       payment cascade + context layer + session domain, signed verdict, review alert
 //!   /api/v2/events/payment  signed ingest webhook: score, decide, alert, ledger and commit one payment event (live.rs)
-//!   /api/v2/live         latest live decisions for the console
+//!   /api/v2/live         latest live decisions (Operations section)
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
@@ -485,8 +486,8 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/demo/next", post(demo_next));
     Router::new()
         .route("/", get(|s| page(s, "assets/ui/index.html")))
-        .route("/console", get(|s| page(s, "console.html")))
-        .route("/investigate", get(|s| page(s, "investigate.html")))
+        .route("/console", get(|| async { moved("/app#/dashboard") }))
+        .route("/investigate", get(|| async { moved("/app#/alerts") }))
         .route("/report", get(|s| page(s, "assets/ui/index.html")))
         .route("/app", get(|s| page(s, "app.html")))
         .route("/assets/{*path}", get(asset))
@@ -518,15 +519,12 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "service/models/hardening.json", "service/models/hardening_xgb.json", "service/models/drift_reference.json", "service/models/auth_config.json", "service/models/auth_xgb.json",
     "service/models/sanctions_sdn.csv", "research/out/sanctions_eval.json", "research/out/sanctions_eval_v2.json",
     "research/out/payee_check_eval.json", "research/out/payee_check_eval_v2.json",
-    "service/static/console.html", "service/static/investigate.html",
     "service/static/app.html", "service/static/assets/tokens.css", "service/static/assets/app.css", "service/static/assets/js/theme.js",
     "service/static/assets/js/api.js", "service/static/assets/js/util.js",
     "service/static/assets/js/network.js",
-    "service/static/assets/js/evidence.js", "service/static/assets/js/docs.js",
+    "service/static/assets/js/docs.js",
     "service/static/assets/ui/index.html", "service/static/assets/ui/app.js", "service/static/assets/ui/app.css",
-    "service/static/assets/legacy/console.css",
-    "service/static/assets/legacy/console.js", "service/static/assets/legacy/investigate.css", "service/static/assets/legacy/investigate.js",
-    "service/static/assets/legacy/motion.css", "service/static/assets/legacy/motion.js", "service/static/assets/vendor/cytoscape.esm.min.js", "service/static/assets/vendor/cytoscape.LICENSE.txt",
+    "service/static/assets/vendor/cytoscape.esm.min.js", "service/static/assets/vendor/cytoscape.LICENSE.txt",
     "service/static/favicon.svg", "fixtures/mule_replay.json", "results/message_model_eval.json",
 ];
 
@@ -690,13 +688,17 @@ async fn rate_limit(State(app): State<AppRef>, req: Request, next: Next) -> Resp
 
 // ---------------------------------------------------------------- pages
 
+/// The retired Live Console and Investigator pages: a 302 to the workspace section that replaced each.
+fn moved(to: &'static str) -> Response {
+    (StatusCode::FOUND, [("location", to)]).into_response()
+}
+
 /// A page from `service/static`, served with its content security policy.
 async fn page(State(app): State<AppRef>, name: &'static str) -> Response {
     let root = app.root.clone();
     match tokio::fs::read_to_string(root.join("service/static").join(name)).await {
         Ok(html) => {
-            let csp = if name == "app.html" || name.starts_with("assets/ui/") { APP_CSP } else { LEGACY_CSP };
-            ([("content-security-policy", csp)], axum::response::Html(html)).into_response()
+            ([("content-security-policy", APP_CSP)], axum::response::Html(html)).into_response()
         }
         Err(_) => ApiError::new(404, "Not Found").into_response(),
     }
@@ -707,13 +709,6 @@ async fn page(State(app): State<AppRef>, name: &'static str) -> Response {
 pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
 font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
 frame-ancestors 'none'; form-action 'self'";
-
-/// Policy for the two older pages (`/console`, `/investigate`). Their scripts and style sheets are
-/// files under `/assets/legacy`, so no inline script runs; they still carry `style="..."` attributes (some built in
-/// their templates), which `style-src-attr` allows. Scripts stay limited to this origin.
-pub const LEGACY_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
-style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; \
-object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 /// Policy for `/docs` (Swagger UI): its two files come from jsDelivr, pinned to one version with subresource
 /// integrity (`openapi::DOCS_HTML`); the start-up script is `/assets/js/docs.js`.

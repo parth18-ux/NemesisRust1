@@ -70,20 +70,16 @@ async fn app_shell_and_assets() {
     }
     let (_, _, js) = get(&app, "/assets/ui/app.js").await;
     assert!(!js.contains("style=\"") && !js.contains("setAttribute(\"style\""), "the built script must not set style attributes");
-    // the two older pages carry their own policy and no inline script or <style>; every file they link is embedded
-    for page in ["/console", "/investigate"] {
-        let (status, h, html) = get(&app, page).await;
-        assert_eq!(status, StatusCode::OK, "{page}");
-        assert_eq!(h["content-security-policy"], rusetect_server::LEGACY_CSP, "{page}");
-        assert!(!html.contains("<style") && !html.contains(" onclick=") && !html.contains("javascript:"), "{page}");
-        assert_eq!(html.matches("<script").count(), html.matches("<script src=\"/assets/").count()
-                   + html.matches("<script id=\"motion-js\" src=\"/assets/").count(), "{page}: inline script");
-        for link in html.split("=\"/assets/").skip(1) {
-            let name = link.split('"').next().unwrap();
-            assert!(assets.iter().any(|(p, _)| *p == name), "{page} links {name}, which is not embedded");
-        }
+    // the retired Live Console and Investigator pages answer 302 with a Location to the workspace section that replaced each
+    for (page, to) in [("/console", "/app#/dashboard"), ("/investigate", "/app#/alerts")] {
+        let (status, h, _) = get(&app, page).await;
+        assert_eq!(status, StatusCode::FOUND, "{page}");
+        assert_eq!(h["location"], to, "{page}");
     }
-    for csp in [rusetect_server::APP_CSP, rusetect_server::LEGACY_CSP, rusetect_server::DOCS_CSP] {
+    for gone in ["console.html", "investigate.html", "legacy/console.js", "legacy/investigate.js", "js/evidence.js"] {
+        assert!(!assets.iter().any(|(p, _)| *p == gone), "{gone} is retired");
+    }
+    for csp in [rusetect_server::APP_CSP, rusetect_server::DOCS_CSP] {
         let script = csp.split(';').find(|d| d.trim().starts_with("script-src")).unwrap();
         assert!(!script.contains("unsafe"), "{csp}");
         assert!(csp.contains("object-src 'none'") && csp.contains("frame-ancestors 'none'") && csp.contains("base-uri 'none'"));

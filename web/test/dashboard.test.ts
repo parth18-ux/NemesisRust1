@@ -42,7 +42,7 @@ describe("dashboard mapping", () => {
   });
   it("section A is a React page", () => {
     const a = SECTIONS.find((s) => s.k === "A")!;
-    expect([a.page !== undefined, a.legacy, sectionOf("").id]).toEqual([true, undefined, "dashboard"]);
+    expect([a.page !== undefined, sectionOf("").id]).toEqual([true, "dashboard"]);
   });
 });
 

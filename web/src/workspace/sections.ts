@@ -1,5 +1,4 @@
-// The workspace sections A to J. A section is either a legacy module (service/static/assets/js/<legacy>.js, mounted by
-// LegacySection through mod.render) or a React page; a later PR replaces one `legacy` entry with a `page` at a time.
+// The workspace sections A to J, each a React page.
 import type {ComponentType} from "react";
 import Dashboard from "./Dashboard";
 import Operations from "./Operations";
@@ -16,7 +15,7 @@ import {BH_SOURCES, simulation, typingTest} from "../lib/behaviourFacts";
 import {SCAM_SOURCES, SCAM_LIVE} from "../lib/scamFacts";
 import * as sf from "../lib/scamFacts";
 
-export type Section = {k: string; id: string; name: string; title: string; legacy?: string; page?: ComponentType; sources?: string[]; live?: string; facts?: unknown};
+export type Section = {k: string; id: string; name: string; title: string; page: ComponentType; sources?: string[]; live?: string; facts?: unknown};
 
 export const SECTIONS: Section[] = [
   {k: "A", id: "dashboard", name: "Executive dashboard", title: "Executive dashboard", page: Dashboard, live: "GET /api/v2/dashboard, /v2/stats, /v2/alerts/summary, /v2/drift, /v2/model-card, /v2/transactions; demo server only: POST /v2/demo/reset, /v2/demo/next, GET /v2/fixtures/mule"},

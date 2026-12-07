@@ -174,7 +174,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   });
 
   // UI-03: the /app shell is React; the nine older sections are mounted by an adapter and keep the DOM ids they use
-  await check("shell: nav A to J, deep link, health chips, sources panel, legacy ids and no style attribute", async () => {
+  await check("shell: nav A to J, deep link, health chips, sources panel, DOM ids and no style attribute", async () => {
     await page.goto(BASE + "/app#/alerts");
     await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
     assert((await page.locator('#nav a[href^="#/"]').allTextContents()).map((t) => t.trim()[0]).join("") === "ABCDEFGHIJ", "nav letters");
@@ -1101,7 +1101,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const card = page.locator('section[aria-labelledby="rp-aud"]');
     await card.locator("tbody tr").first().waitFor();
     const at = await card.textContent();
-    assert(at.includes(audit.chain_valid ? "ledger chain valid" : "ledger chain NOT valid"), "chain pill");
+    assert(at.includes(audit.chain_valid ? "new entries verified" : "chain NOT valid"), "chain pill");
     assert(at.includes("the entries appended since the last check verified"), "chain wording");
   });
 
@@ -1449,32 +1449,25 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     });
   }
 
-  await check("audit: the CSP header is set on the app and the legacy pages keep working", async () => {
+  await check("audit: the CSP header is set on the app and every page route still answers", async () => {
     const r = await page.request.get(BASE + "/app");
     const csp = r.headers()["content-security-policy"] || "";
     assert(/script-src 'self'/.test(csp) && !/unsafe-inline'[^;]*script|script-src[^;]*unsafe/.test(csp), "CSP: " + csp);
     for (const href of ["/", "/console", "/investigate", "/report", "/docs", "/openapi.json", "/favicon.svg"]) assert((await page.request.get(BASE + href)).ok(), href);
   });
 
-  // S1: the three older pages run under their own CSP, with their scripts and styles in /assets/legacy. Each still works:
-  // its script draws the page, one action reaches the API, and no CSP violation or console error is raised.
-  await check("legacy pages: CSP set, no inline script, no violation or console error, behaviour kept", async () => {
-    const legacy = [
-      ["/console", async () => { await page.click("#msgSamples button.s"); await page.waitForFunction(() => /risk \d/.test(document.querySelector("#msgRes")?.textContent || ""), null, {timeout: 10000}); }],
-      ["/investigate", async () => { await page.waitForFunction(() => document.querySelectorAll("#who option").length > 1); await page.click("[data-preset]");
-        await page.click("#bAssess"); await page.waitForFunction(() => /^\d+$/.test(document.querySelector("#rScore")?.textContent.trim() || ""), null, {timeout: 10000}); }],
-    ];
+  // The retired Live Console and Investigator pages answer 302 to the workspace section that replaced each.
+  await check("retired pages: /console and /investigate redirect (302) to the workspace and land under the app CSP with no console error", async () => {
     const bad = [];
-    for (const [href, works] of legacy) {
+    for (const [href, to, hash] of [["/console", "/app#/dashboard", "#/dashboard"], ["/investigate", "/app#/alerts", "#/alerts"]]) {
+      const r = await page.request.get(BASE + href, {maxRedirects: 0});
+      if (r.status() !== 302 || r.headers()["location"] !== to) bad.push(`${href}: ${r.status()} ${r.headers()["location"]}`);
       errors.length = 0;
-      const r = await page.goto(BASE + href);
-      const csp = r.headers()["content-security-policy"] || "";
-      if (!/script-src 'self';/.test(csp) || /script-src[^;]*unsafe/.test(csp)) bad.push(`${href}: CSP ${csp || "missing"}`);
-      if (await page.locator("script:not([src])").count()) bad.push(`${href}: inline script`);
-      if (await page.locator("style").count()) bad.push(`${href}: inline <style>`);
-      await works().catch((e) => bad.push(`${href}: ${e.message.split("\n")[0]}`));
+      await page.goto(BASE + href);
+      await page.waitForFunction((h) => location.pathname === "/app" && location.hash === h, hash, {timeout: 10000}).catch(() => bad.push(`${href}: did not land on ${to}`));
+      await page.waitForSelector("#main > *:not([role=status])", {timeout: 10000});
       await page.waitForTimeout(300);
-      const v = await page.evaluate(() => window.__csp);
+      const v = await page.evaluate(() => window.__csp || []);
       if (v.length) bad.push(`${href}: CSP violation ${v.join(", ")}`);
       if (errors.length) bad.push(`${href}: console ${errors.join(" | ")}`);
     }

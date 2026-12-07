@@ -8,7 +8,8 @@ import {allVerified, chainVerdict, errOf, gather, notesOf, okOf, packVerdict, re
 import {Body, Legend} from "./Assistant";
 import {Evidence} from "./Evidence";
 
-/** The network snapshot (cytoscape) is drawn by the shared legacy module, loaded at run time from /assets/js like LegacySection does. */
+/** The network snapshot (cytoscape) is drawn by the shared module /assets/js/network.js, loaded at run time. */
+// TODO: draw the snapshot with lib/network.ts and lib/cytoscape.ts, then delete assets/js/network.js, api.js and util.js.
 function Snapshot({seeds}: {seeds: Array<{bank: string; account: string}>}) {
   const box = useRef<HTMLDivElement>(null);
   const [msg, setMsg] = useState("Network snapshot from GET /api/v2/graph (depth 1 around each account above).");
@@ -56,13 +57,13 @@ export default function CaseReport({id}: {id: string}) {
   return (
     <article className="rp" aria-labelledby="rp-title">
       <div className="rp-bar no-print"><a href="#/reports">&larr; All reports</a> <a href={`#/investigations/${enc(id)}`}>Case workspace</a>
-        <span className="sp" /><button className="btn" type="button" id="rp-json" onClick={() => saveJson(`report-${inv.case_id}.json`, reportData(R, ledger, chain, verdicts))}>Download JSON</button>
+        <span className="sp" /><button className="btn" type="button" id="rp-json" onClick={() => saveJson(`report-${String(inv.case_id).replace(/[^\w.-]/g, "_")}.json`, reportData(R, ledger, chain, verdicts))}>Download JSON</button>
         <button className="btn primary" type="button" id="rp-print" onClick={() => window.print()}>Print or save as PDF</button></div>
       <header className="rp-head">
         <p className="rp-kicker">RuseTect investigation report · for analyst and compliance review</p>
         <h2 id="rp-title"><span className="mono">{inv.case_id}</span> · {inv.title}</h2>
         <p className="small">Rendered {stamp(R.renderedAt)} from the stored case data. Nothing in this report blocked or changed a decision.</p>
-        <p className={`rp-verdict ${allOk ? "ok" : "bad"}`} id="rp-verdict">{allOk ? "Evidence verified and ledger chain valid at render time." : "Not fully verified at render time: see Verification."}</p>
+        <p className={`rp-verdict ${allOk ? "ok" : "bad"}`} id="rp-verdict">{allOk ? "Pack signatures accepted by the server; ledger entries appended since the last check verified." : "Not fully verified at render time: see Verification."}</p>
       </header>
 
       <section className="rp-s" aria-labelledby="rp1"><h3 id="rp1">1. Case details</h3>
