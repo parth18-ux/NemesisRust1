@@ -328,6 +328,10 @@ a.src-link:hover,a.src-link:focus-visible{text-decoration:underline}
 .rp-list .rp-v{list-style:none;margin-left:-18px}
 .rp-notice{background:var(--warn-soft);color:var(--warn-ink);padding:6px 10px;border-radius:7px;font-size:13px}
 .hash{overflow-wrap:anywhere;white-space:normal}
+.rp-page{display:grid;gap:16px}
+.str-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;align-items:start}
+.str-main{display:grid;gap:12px}
+@media (max-width:1100px){.str-grid{grid-template-columns:minmax(0,1fr)}}
 .rp-graph{height:300px}
 @media print{
   .no-print,.nr-accept,[data-nr-gen]{display:none!important}

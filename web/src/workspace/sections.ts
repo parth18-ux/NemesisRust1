@@ -9,6 +9,7 @@ import Assistant from "./Assistant";
 import Behaviour from "./Behaviour";
 import Scam from "./Scam";
 import Network from "./Network";
+import Reports from "./Reports";
 import {OPS_SOURCES} from "../lib/opsFacts";
 import {BH_SOURCES, simulation, typingTest} from "../lib/behaviourFacts";
 import {SCAM_SOURCES, SCAM_LIVE} from "../lib/scamFacts";
@@ -25,7 +26,7 @@ export const SECTIONS: Section[] = [
   {k: "F", id: "alerts", name: "Alert management", title: "Alert management", page: Alerts},
   {k: "G", id: "investigations", name: "Investigations", title: "Investigations", page: Investigations},
   {k: "H", id: "assistant", name: "AI-assisted investigation", title: "AI-assisted investigation", page: Assistant},
-  {k: "I", id: "reports", name: "Reports and evidence", title: "Reports and evidence", legacy: "reports"},
+  {k: "I", id: "reports", name: "Reports and evidence", title: "Reports and evidence", page: Reports},
   {k: "J", id: "pilot", name: "Operations", title: "Operations · pilot health", page: Operations, sources: OPS_SOURCES},
 ];
 
