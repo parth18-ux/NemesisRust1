@@ -1128,11 +1128,41 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     }
     await page.click("#bh-if button");
     await page.waitForSelector('[data-identity="deny_otp_reverify"]');
+    // the PINs are password fields, are cleared once sent and are never shown back
+    assert(await page.locator("#bh-df input[type=password]").count() === 3, "PIN fields are password fields");
+    await page.fill("#bh-df [name=normal]", "2580");
+    await page.fill("#bh-df [name=duress]", "0852");
     await page.click("#bh-dreg");
     await page.waitForSelector("#bh-dout .msg.ok");
+    assert(!/2580|0852/.test(await page.innerText("#bh-dout")), "registered PINs shown back");
+    assert(await page.inputValue("#bh-df [name=duress]") === "", "duress PIN field not cleared");
+    await page.fill("#bh-df [name=pin]", "0852");
     await page.click("#bh-df button[type=submit]");
     await page.waitForSelector('[data-duress="duress"]');
-    assert((await page.textContent("#bh-dout")).includes("Payment successful"), "duress outcome");
+    const shown = await page.innerText("#bh-dout");
+    assert(shown.includes("Payment successful") && !/held|duress|coerc|alerted/i.test(shown), "a duress match must look like success on screen: " + shown);
+    await page.click("#bh-dout summary");
+    assert(/held/.test(await page.innerText("#bh-dout")), "operator record");
+    await page.fill("#bh-df [name=pin]", "2580");
+    await page.click("#bh-df button[type=submit]");
+    await page.waitForSelector('[data-duress="ok"]');
+    assert(await page.textContent("#bh-dout [data-customer-sees]") === "Payment successful", "normal PIN outcome");
+  });
+  await check("behaviour: onboarding scores a sample application and the model figures carry their sources", async () => {
+    await page.goto(BASE + "/app#/behaviour");
+    await page.waitForSelector("#bh-of");
+    for (const k of ["mule", "genuine"]) {
+      await page.click(`[data-sample="${k}"]`);
+      const [resp] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/onboard")), page.click("#bh-of button[type=submit]")]);
+      const r = await resp.json();
+      await page.waitForSelector("[data-onboard]");
+      assert(typeof r.risk === "number" && (await page.textContent("#bh-oout")).includes(r.risk.toFixed(3)), "shown risk differs: " + JSON.stringify(r));
+      assert(await page.getAttribute("[data-onboard]", "data-onboard") === (r.flag ? "flag" : "open"), "flag");
+    }
+    assert(await page.locator("#bh-typing-fig tbody tr").count() === 2 && await page.locator("#bh-sim-fig tbody tr").count() >= 3, "figure tables");
+    assert(await page.locator("#bh-figs .src a[href^='#src-']").count() >= 2, "figure captions cite a source");
+    const panel = await page.textContent(".sources-panel");
+    assert(/results\/aalto_eval\.json/.test(panel) && /research\/out\/pramaan_eval\.json/.test(panel), "sources panel lists the result files");
   });
   await check("behaviour: unavailable signals are labelled and no console error", async () => {
     const mouse = await page.textContent('#bh-na [data-na="mouse"]');
@@ -1329,11 +1359,16 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("#bh-pf button[type=submit]");
     await said("#bh-pout", /Amount must be a number of 0 or more/);
     await page.fill("#bh-df [name=normal]", "12");
+    await page.fill("#bh-df [name=duress]", "0852");
     await page.click("#bh-dreg");
     await said("#bh-dout", /PINs are 4 to 6 digits/);
     await page.click("#bh-reset");
     await page.click("#bh-check");
     await said("#bh-tout", /Type the sentence first/);
+    await page.click("[data-sample=genuine]");
+    await page.fill("#bh-of [name=age]", "4.5");
+    await page.click("#bh-of button[type=submit]");
+    await said("#bh-oout", /Customer age must be a whole number/);
   });
 
   await check("audit: every remaining control is exercised once (dashboard buckets, theme, filters, zoom, tabs, presets, pickers)", async () => {

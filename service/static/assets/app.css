@@ -429,3 +429,14 @@ progress.shap.stage{width:60px;height:6px;display:inline-block}
 progress.shap.stage::-webkit-progress-value{background:var(--accent)}
 progress.shap.stage::-moz-progress-bar{background:var(--accent)}
 fieldset.field{border:1px solid var(--rule-2);border-radius:var(--radius-sm);padding:8px 10px;min-width:0}
+/* ---- D. Behavioural intelligence: group headings, the enrolment progress bar, folded server record, checkbox groups */
+.bh-group{font:600 13px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin:20px 0 10px}
+progress.bh-prog{display:block;width:100%;height:8px;appearance:none;border:0;border-radius:4px;background:var(--surface-2);overflow:hidden}
+progress.bh-prog::-webkit-progress-bar{background:var(--surface-2)}
+progress.bh-prog::-webkit-progress-value{background:var(--ok-ink)}
+progress.bh-prog::-moz-progress-bar{background:var(--ok-ink)}
+fieldset.bh-checks{border:0;margin:0;padding:0;min-width:0}
+fieldset.bh-checks label{display:flex;gap:6px;align-items:center}
+details.bh-op{border:1px solid var(--rule-2);border-radius:7px;padding:8px 10px;background:var(--surface-2)}
+details.bh-op summary{cursor:pointer;font-size:12.5px;color:var(--ink-2)}
+#bh-type{width:100%}

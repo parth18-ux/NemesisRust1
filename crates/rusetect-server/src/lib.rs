@@ -523,7 +523,7 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "service/static/assets/js/api.js", "service/static/assets/js/util.js", "service/static/assets/js/dashboard.js",
     "service/static/assets/js/network.js",
     "service/static/assets/js/assistant.js", "service/static/assets/js/reports.js",
-    "service/static/assets/js/scam.js", "service/static/assets/js/behaviour.js",
+    "service/static/assets/js/scam.js",
     "service/static/assets/js/evidence.js", "service/static/assets/js/docs.js",
     "service/static/assets/ui/index.html", "service/static/assets/ui/app.js", "service/static/assets/ui/app.css",
     "service/static/assets/legacy/console.css",
