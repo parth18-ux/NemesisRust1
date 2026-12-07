@@ -1,0 +1,28 @@
+// The workspace sections A to J. A section is either a legacy module (service/static/assets/js/<legacy>.js, mounted by
+// LegacySection through mod.render) or a React page; a later PR replaces one `legacy` entry with a `page` at a time.
+import type {ComponentType} from "react";
+import Operations from "./Operations";
+import {OPS_SOURCES} from "../lib/opsFacts";
+
+export type Section = {k: string; id: string; name: string; title: string; legacy?: string; page?: ComponentType; sources?: string[]};
+
+export const SECTIONS: Section[] = [
+  {k: "A", id: "dashboard", name: "Executive dashboard", title: "Executive dashboard", legacy: "dashboard"},
+  {k: "B", id: "transactions", name: "Transaction intelligence", title: "Transaction intelligence", legacy: "transactions"},
+  {k: "C", id: "scam", name: "Scam intelligence", title: "Scam intelligence", legacy: "scam"},
+  {k: "D", id: "behaviour", name: "Behavioural intelligence", title: "Behavioural intelligence", legacy: "behaviour"},
+  {k: "E", id: "network", name: "Network intelligence", title: "Network intelligence", legacy: "network"},
+  {k: "F", id: "alerts", name: "Alert management", title: "Alert management", legacy: "alerts"},
+  {k: "G", id: "investigations", name: "Investigations", title: "Investigations", legacy: "investigations"},
+  {k: "H", id: "assistant", name: "AI-assisted investigation", title: "AI-assisted investigation", legacy: "assistant"},
+  {k: "I", id: "reports", name: "Reports and evidence", title: "Reports and evidence", legacy: "reports"},
+  {k: "J", id: "pilot", name: "Operations", title: "Operations · pilot health", page: Operations, sources: OPS_SOURCES},
+];
+
+const ALIAS: Record<string, string> = {cases: "investigations", scams: "scam", operations: "pilot"};
+
+/** The section a route id names (old aliases kept); an empty or unknown id opens the dashboard, as the old shell did. */
+export const sectionOf = (id: string): Section => {
+  const want = ALIAS[id] ?? id;
+  return SECTIONS.find((s) => s.id === want) ?? SECTIONS[0];
+};

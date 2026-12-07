@@ -1,0 +1,17 @@
+{
+  "source": "docs/SECURITY_REVIEW.md section 6",
+  "accepted": [
+    {
+      "advisory": "RUSTSEC-2026-0543",
+      "why_accepted": "Unmaintained notice, no vulnerability, no fixed release; replace with `time` or `jiff` when convenient",
+      "owner": "Parth",
+      "expires": "2027-03-01 (proposed)"
+    },
+    {
+      "advisory": "RUSTSEC-2025-0134",
+      "why_accepted": "Unmaintained notice, no vulnerability; goes away with a `redis` upgrade",
+      "owner": "Parth",
+      "expires": "2027-03-01 (proposed)"
+    }
+  ]
+}

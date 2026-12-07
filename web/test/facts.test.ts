@@ -18,14 +18,9 @@ const at = (json: any, key: string) => {
   }
   return o;
 };
-function* walk(x: unknown): Generator<Fact<unknown>> {
-  if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) yield x as Fact<unknown>;
-  else if (Array.isArray(x)) for (const y of x) yield* walk(y);
-  else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
-}
 
 describe("landing facts", () => {
-  const list = [...walk(Object.values(facts).filter((v) => typeof v !== "function"))];
+  const list = [...facts.walk(Object.values(facts).filter((v) => typeof v !== "function"))];
   it("there are facts, each from results/ or research/out/ and each with a citation number", () => {
     expect(list.length).toBeGreaterThan(40);
     for (const f of list) {

@@ -14,37 +14,8 @@
 <script src="/assets/js/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="top">
-  <div class="top-in">
-    <a class="brand" href="/">RuseTect</a>
-    <nav class="links" aria-label="Site">
-      <a href="/#layers">How it works</a><a href="/#session">Session and network</a><a href="/app" aria-current="page">Workspace</a><a href="/investigate">Investigator</a><a href="/report">Benchmark report</a><a href="/docs">API docs</a>
-    </nav>
-    <a class="cta-pill" href="/console">Open live console ↗</a>
-  </div>
-</header>
-<div class="shell">
-  <aside class="side" aria-label="Sections">
-    <p class="eyebrow">Workspace</p>
-    <nav class="nav" id="nav" aria-label="Workspace"></nav>
-    <p class="side-foot">Decision support for analysts, part of NEMESIS. Nothing here blocks a payment on its own.</p>
-  </aside>
-  <div class="main">
-    <div class="page-h">
-      <h1 id="title">RuseTect</h1>
-      <div class="page-meta">
-        <div class="chips" id="chips" aria-label="Instance status"></div>
-        <div class="who" id="who"></div>
-        <button class="btn icon" id="theme" type="button" aria-label="Switch colour theme"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
-      </div>
-    </div>
-    <main id="main" tabindex="-1"></main>
-  </div>
-</div>
-<div id="scrim" hidden></div>
-<div id="toast" role="status" aria-live="polite"></div>
+<div id="app"></div>
 <noscript>RuseTect Workspace needs JavaScript. The API is documented at /docs.</noscript>
-<script type="module" src="/assets/js/app.js"></script>
+<script type="module" src="/assets/ui/app.js"></script>
 </body>
 </html>

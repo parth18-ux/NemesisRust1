@@ -2,18 +2,19 @@
 
     cargo audit -D warnings $(python3 -I tools/audit_exceptions.py)
     python3 -I tools/audit_exceptions.py --self-test
+    python3 -I tools/audit_exceptions.py --json     # the accepted rows as JSON (committed as results/audit_exceptions.json)
 
 A row is accepted unless its "Why accepted" cell starts with "Not accepted". Every accepted row needs a nonblank
 "Why accepted", an Owner and an Expires date (YYYY-MM-DD, extra words allowed after it); a missing column, rationale,
 owner or date, or a date before today exits 1, so CI fails and the exception must be reviewed. Standard library only.
 """
-import datetime, pathlib, re, sys
+import datetime, json, pathlib, re, sys
 
 DOC = pathlib.Path(__file__).resolve().parent.parent / "docs" / "SECURITY_REVIEW.md"
 
 
-def exceptions(text, today):
-    """(ignore ids, errors) from the section 6 table of `text`."""
+def rows_and_errors(text, today):
+    """(accepted rows as dicts, errors) from the section 6 table of `text`."""
     if "## 6." not in text:
         return [], ["no section 6"]
     section = text.split("## 6.", 1)[-1].split("\n## ", 1)[0]
@@ -25,7 +26,7 @@ def exceptions(text, today):
         return [], ["section 6 table has no Owner or Expires column"]
     if "why accepted" not in head:
         return [], ["section 6 table has no Why accepted column"]
-    ids, errors = [], []
+    out, errors = [], []
     for row in rows[1:]:
         cell = dict(zip(head, row))
         adv, why = cell.get("advisory", ""), cell.get("why accepted", "").strip("*_ \t")
@@ -40,8 +41,14 @@ def exceptions(text, today):
             errors.append(f"{adv}: no expiry date")
         elif datetime.date.fromisoformat(date.group()) < today:
             errors.append(f"{adv}: expired on {date.group()}")
-        ids.append(adv)
-    return ids, errors
+        out.append({"advisory": adv, "why_accepted": why, "owner": cell.get("owner", ""), "expires": cell.get("expires", "")})
+    return out, errors
+
+
+def exceptions(text, today):
+    """(ignore ids, errors) from the section 6 table of `text`."""
+    out, errors = rows_and_errors(text, today)
+    return [r["advisory"] for r in out], errors
 
 
 def self_test():
@@ -59,18 +66,22 @@ def self_test():
     no_why = "## 6. x\n| Advisory | Owner | Expires |\n|---|---|---|\n| RUSTSEC-2026-0001 | Parth | 2027-03-01 |\n"
     assert exceptions(no_why, d) == ([], ["section 6 table has no Why accepted column"])
     assert exceptions(t.replace("## 6.", "## 5."), d) == ([], ["no section 6"])
+    assert rows_and_errors(ok, d)[0] == [{"advisory": "RUSTSEC-2026-0001", "why_accepted": "fine", "owner": "Parth", "expires": "2027-03-01 (proposed)"}]
     print("audit_exceptions self-test passed")
 
 
 def main():
     if sys.argv[1:] == ["--self-test"]:
         return self_test()
-    ids, errors = exceptions(DOC.read_text(encoding="utf-8"), datetime.date.today())
+    rows, errors = rows_and_errors(DOC.read_text(encoding="utf-8"), datetime.date.today())
     for e in errors:
         print(f"audit exception: {e} ({DOC.name} section 6)", file=sys.stderr)
     if errors:
         sys.exit(1)
-    print(" ".join(f"--ignore {i}" for i in ids))
+    if sys.argv[1:] == ["--json"]:  # no date inside, so the committed file stays current until the table changes
+        print(json.dumps({"source": "docs/SECURITY_REVIEW.md section 6", "accepted": rows}, indent=2))
+    else:
+        print(" ".join(f"--ignore {r['advisory']}" for r in rows))
 
 
 if __name__ == "__main__":
