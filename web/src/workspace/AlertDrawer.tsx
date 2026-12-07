@@ -1,0 +1,178 @@
+// The alert drawer (deep link #/alerts/{id}): score and reason codes, the decision (maker-checker review), the transaction
+// timeline, the evidence pack and triage. Focus moves in on open, Tab stays inside, Escape closes (Workspace owns #scrim).
+import {useEffect, useRef, useState, type FormEvent} from "react";
+import {api, ApiError} from "../lib/api";
+import {REVIEW, PRIOS, STATES, decide, decisionMessage, money, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
+import {toast} from "../lib/toast";
+import {Evidence} from "./Evidence";
+
+const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
+export const Band = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{band}</span> : <span className="muted">n/a</span>);
+const PRIO: Record<string, string> = {critical: "p-bad", high: "p-warn", medium: "p-info", low: ""};
+export const PrioPill = ({p}: {p: string}) => (p ? <span className={`pill ${PRIO[p] ?? ""}`}>{p}</span> : <span className="muted">none</span>);
+export const StatusCell = ({status, state}: {status: string; state: string}) => (
+  <><span className={`pill ${status === "blocked" ? "p-bad" : status === "released" ? "p-ok" : "p-info"}`}>{status}</span> <span className="small muted">{words(state)}</span></>);
+export const NetLink = ({bank, account, short}: {bank?: string; account?: string; short?: boolean}) => (account
+  ? <a className="small" href={`#/network?${new URLSearchParams({account, bank: bank ?? ""})}`} title={`View ${bank ?? ""}:${account} in the network`}>{short ? "network" : "View in network"}</a> : null);
+const enc = encodeURIComponent;
+
+type Msg = {ok: boolean; text: string; warning: string | null} | null;
+
+export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onClose, onInvestigate}: {
+  alert: Alert; me: Me; returnTo: React.RefObject<HTMLElement | null>; people: Array<{analyst: string; role: string}>; caseId: string;
+  onChange: (a: Alert) => void; onClose: () => void; onInvestigate: () => void;
+}) {
+  const root = useRef<HTMLElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  const clicked = useRef<HTMLButtonElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [rmsg, setRmsg] = useState<Msg>(null);
+  const [tmsg, setTmsg] = useState<{ok: boolean; text: string} | null>(null);
+  const [timeline, setTimeline] = useState<any[] | {error: string} | null>(null);
+  const row = toRow(alert, caseId ? {[alert.alert_id]: caseId} : {});
+  const a = alert, as = a.assessed || {}, p = a.payment || {}, wf = a.workflow || {};
+  const reasons: any[] = as.payment?.reasons || [], ctx: string[] = as.context?.reasons || [];
+  const maxImpact = Math.max(0, ...reasons.map((x) => Math.abs(Number(x.impact)) || 0));
+  const gate = reviewGate(a, me);
+  const version = a.actions?.length ?? 0;
+
+  // the drawer owns the shell's scrim while it is open
+  useEffect(() => {
+    const scrim = document.getElementById("scrim");
+    if (scrim) { scrim.hidden = false; scrim.addEventListener("click", onClose); }
+    closeBtn.current?.focus();
+    return () => { if (scrim) { scrim.hidden = true; scrim.removeEventListener("click", onClose); } };
+  }, [onClose]);
+  // focus goes back to what opened the drawer, in the same commit that removes it
+  useEffect(() => () => returnTo.current?.focus?.(), [returnTo]);
+  // Escape closes wherever focus is (a button disabled while saving drops focus to the page); an open dialog takes Escape itself
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) onClose(); };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [onClose]);
+  useEffect(() => {
+    let live = true;
+    api(`/v2/transactions/${enc(row.txn)}`).then((d) => live && setTimeline(d.timeline || []), (e) => live && setTimeline({error: fail(e)}));
+    return () => { live = false; };
+  }, [row.txn, version]);
+
+  const trap = (e: React.KeyboardEvent) => {
+    if (e.key !== "Tab" || !root.current) return;
+    const f = [...root.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])")];
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1)?.focus(); }
+    else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0]?.focus(); }
+  };
+
+  const onReview = async (action: string, btn: HTMLButtonElement, note: string) => {
+    clicked.current = btn;
+    setBusy(true); setRmsg(null);
+    try {
+      const d = await decide(a, action, note);
+      if (d.alert) onChange(d.alert);
+      const m = decisionMessage(d, action);
+      setRmsg(m);
+      if (d.kind === "ok") toast(`Alert ${a.alert_id}: ${words(d.alert.status)}`);
+    } catch (e) {
+      setRmsg({ok: false, text: fail(e), warning: null});
+      setTimeout(() => clicked.current?.focus(), 0); // the buttons come back enabled after this render
+    } finally { setBusy(false); }
+  };
+
+  const onTriage = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), s = (k: string) => String(f.get(k) || "");
+    const {body, error} = triageBody(wf, {assignee: s("assignee"), state: s("state"), priority: s("priority"), sla: s("sla_hours"), comment: s("comment")});
+    if (!body) { setTmsg({ok: false, text: error!}); return; }
+    setBusy(true);
+    try {
+      const u = {...(await triage(a.alert_id, body)), demo: a.demo};
+      onChange(u);
+      setTmsg({ok: true, text: `Saved: ${Object.keys(body).join(", ")}.`});
+      toast(`Alert ${a.alert_id} updated`);
+    } catch (err) { setTmsg({ok: false, text: fail(err)}); } finally { setBusy(false); }
+  };
+
+  return (
+    <aside id="al-drawer" className="drawer al-drawer" role="dialog" aria-modal="true" aria-labelledby="al-dh" ref={root} onKeyDown={trap}>
+      <div className="drawer-h"><h2 id="al-dh">Alert <span className="mono">{a.alert_id}</span></h2>
+        {a.demo && <span className="pill p-demo plain" title="Demonstration data">Demo</span>}
+        <button className="btn icon" type="button" id="al-close" ref={closeBtn} aria-label="Close details" onClick={onClose}>&#10005;</button></div>
+      <div className="drawer-b">
+        <dl className="kv">
+          <dt>Risk score</dt><dd><span className="num">{row.score ?? "n/a"}</span> <Band band={row.band} /> <span className="small muted">{as.risk_score?.note ?? ""}</span></dd>
+          <dt>Shown decision</dt><dd>{a.shown_decision}</dd>
+          <dt>Engine decision</dt><dd>{as.payment_decision ?? as.payment?.decision ?? "n/a"} <span className="small muted">model risk {as.payment?.risk ?? "n/a"}, exit {as.payment?.layer_exit ?? "n/a"}</span></dd>
+          <dt>Context band</dt><dd>{as.context_band ?? "n/a"} {as.raised_by_context && <span className="small muted">(raised by context)</span>}</dd>
+          <dt>Status</dt><dd><StatusCell status={row.status} state={row.state} /></dd>
+          <dt>Payer</dt><dd><span className="mono">{row.payer}</span> <NetLink bank={p.from_bank} account={p.from_account} /></dd>
+          <dt>Payee</dt><dd><span className="mono">{row.entity}</span> <NetLink bank={p.to_bank} account={p.to_account} /></dd>
+          <dt>Amount</dt><dd className="num">{money(p.amount_paid, p.payment_currency)} · {p.payment_format ?? ""}</dd>
+          <dt>Payment time</dt><dd className="mono">{p.timestamp} UTC</dd>
+          <dt>Source</dt><dd>{row.source}{a.event_id && <> · event <span className="mono">{a.event_id}</span></>}</dd>
+          <dt>Transaction</dt><dd><a className="mono" href={`#/transactions/${enc(row.txn)}`}>{row.txn}</a> <span className="small muted">risk, reasons, related accounts, history</span></dd>
+          <dt>Investigation</dt><dd>{caseId ? <a className="mono" href={`#/investigations/${enc(caseId)}`}>{caseId}</a>
+            : <button className="btn" type="button" id="al-open-inv" onClick={onInvestigate}>Open investigation</button>}</dd>
+          <dt>SLA due</dt><dd className="mono">{wf.sla_due ?? "not set"}</dd>
+        </dl>
+
+        <section className="sect"><h3>Model reasons</h3>
+          {reasons.length ? <ul className="shap-list">{reasons.map((x, i) => {
+            const imp = Number(x.impact);
+            return <li key={i}>{x.display ?? x.feature}{x.feature && x.display && <span className="small muted"> ({x.feature}, impact {x.impact})</span>}
+              {Number.isFinite(imp) && maxImpact > 0 && <progress className={`shap ${imp >= 0 ? "raise" : "lower"}`} max={maxImpact} value={Math.abs(imp)} aria-label={`${imp >= 0 ? "Raises" : "Lowers"} the score by ${Math.abs(imp)}`} />}</li>;
+          })}</ul> : <p className="small muted">No model reason codes on this alert.</p>}</section>
+        <section className="sect"><h3>Context reasons</h3>{ctx.length ? <ul>{ctx.map((x, i) => <li key={i}>{x}</li>)}</ul> : <p className="small muted">None.</p>}</section>
+        {as.intervention && <section className="sect"><h3>Customer intervention</h3>
+          <p className="small">{as.intervention.screen?.en?.title ?? as.intervention.show}: {as.intervention.screen?.en?.question ?? ""}</p>
+          <p className="small muted">Funds: {as.intervention.funds ?? "n/a"}{as.intervention.step_up?.length ? ` · step-up: ${as.intervention.step_up.join(", ")}` : ""}</p></section>}
+
+        <section className="sect" aria-labelledby="al-rh"><h3 id="al-rh">Decision</h3>
+          <p className="small muted">Decides the payment. A block needs two different analysts (four-eyes); release and block are final.
+            Block approvals: {gate.approvals.length ? gate.approvals.join(", ") : "none"}{a.status === "block_pending_second_approval" ? " (waiting for a second analyst)" : ""}.</p>
+          <form id="al-review" className="form" key={`r${version}`} noValidate onSubmit={(e) => e.preventDefault()}>
+            <label className="field full">Note (optional)<textarea name="note" maxLength={500} rows={2} disabled={!!gate.why} /></label>
+            <div className="full btn-row">{REVIEW.map(([k, label]) => (
+              <button key={k} className={`btn ${k === "approve_block" ? "danger" : ""}`} type="button" data-review={k} disabled={busy || !!gate.why || (k === "approve_block" && gate.mine)}
+                onClick={(e) => onReview(k, e.currentTarget, String(new FormData(e.currentTarget.form!).get("note") || "").trim())}>{label}</button>))}</div>
+            {gate.why ? <p className="full small muted" id="al-rwhy">{gate.why}</p>
+              : gate.mine ? <p className="full small muted" id="al-rwhy">You approved the block; a different analyst must give the second approval.</p> : null}
+          </form>
+          <div id="al-rmsg" role="status" aria-live="polite">
+            {rmsg && (rmsg.ok ? <p className="msg ok">{rmsg.text}</p> : <p className="msg err" role="alert">{rmsg.text}</p>)}
+            {rmsg?.warning && <p className="msg err" id="al-warn">{rmsg.warning}</p>}
+          </div></section>
+
+        <section className="sect" aria-labelledby="al-tl"><h3 id="al-tl">Transaction timeline</h3>
+          {timeline === null ? <p className="small muted">Loading…</p> : "error" in (timeline as any) ? <p className="small muted">Timeline unavailable: {(timeline as any).error}</p>
+            : (timeline as any[]).length ? <ul className="log tl">{timelineRows(timeline as any[]).map(({e, voided}, i) => (
+              <li key={i}><b>{words(e.type)}</b> · <span className="mono small">{e.at}</span>{e.analyst ? ` · ${e.analyst}` : ""}{e.action ? ` · ${words(e.action)}` : ""}
+                {voided && <> <span className="pill p-bad">{voided}</span></>}
+                <div className="small muted mono">ledger #{e.seq} · {String(e.hash ?? "").slice(0, 16)}…</div></li>))}</ul>
+              : <p className="small muted">No ledger entry yet.</p>}</section>
+
+        <section className="sect"><h3>Evidence</h3><ul className="ev-list"><Evidence id={a.alert_id} /></ul>
+          {as.signature && <p className="small muted">Assessment signed {as.signature.alg}, key <span className="mono">{as.signature.key_id}</span>.</p>}</section>
+
+        <section className="sect" aria-labelledby="al-th"><h3 id="al-th">Triage</h3>
+          <form id="al-triage" className="form" key={`t${version}`} noValidate onSubmit={onTriage}>
+            <label className="field">Assignee
+              {people.length ? <select name="assignee" defaultValue=""><option value="">(unchanged)</option>{people.map((x) => <option key={x.analyst} value={x.analyst}>{x.analyst} ({x.role})</option>)}</select>
+                : <input name="assignee" type="text" maxLength={64} defaultValue={wf.assignee ?? ""} placeholder="analyst id" />}</label>
+            <label className="field">Status<select name="state" defaultValue={wf.state || "new"}>{STATES.map((s) => <option key={s} value={s}>{words(s)}</option>)}</select></label>
+            <label className="field">Priority<select name="priority" defaultValue={wf.priority ?? ""}><option value="">{wf.priority ? "(unchanged)" : "none"}</option>{PRIOS.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
+            <label className="field">SLA hours (optional)<input name="sla_hours" type="text" inputMode="decimal" placeholder="desk default" /></label>
+            <label className="field full">Comment<textarea name="comment" maxLength={1000} rows={2} /></label>
+            <div className="full"><button className="btn primary" type="submit" disabled={busy}>Save triage</button>{" "}
+              <span className="small muted">{me ? `as ${me.analyst} (${me.role})` : "needs an analyst or supervisor key"}</span></div>
+          </form>
+          <div id="al-tmsg" role="status" aria-live="polite">{tmsg && <p className={`msg ${tmsg.ok ? "ok" : "err"}`} role={tmsg.ok ? undefined : "alert"}>{tmsg.text}</p>}</div></section>
+
+        <section className="sect"><h3>History</h3>{a.actions?.length ? <ul className="log">{[...a.actions].reverse().map((x: any, i: number) => (
+          <li key={i}><b>{x.analyst}</b> · {words(x.action)} · <span className="mono small">{x.at}</span>
+            {x.changes && <div className="small muted">{Object.entries(x.changes).map(([k, v]) => `${k}: ${v}`).join(" · ")}</div>}{x.note && <div>{x.note}</div>}</li>))}</ul>
+          : <p className="small muted">No action yet.</p>}</section>
+      </div>
+    </aside>
+  );
+}

@@ -2,6 +2,7 @@
 // LegacySection through mod.render) or a React page; a later PR replaces one `legacy` entry with a `page` at a time.
 import type {ComponentType} from "react";
 import Operations from "./Operations";
+import Alerts from "./Alerts";
 import {OPS_SOURCES} from "../lib/opsFacts";
 
 export type Section = {k: string; id: string; name: string; title: string; legacy?: string; page?: ComponentType; sources?: string[]};
@@ -12,7 +13,7 @@ export const SECTIONS: Section[] = [
   {k: "C", id: "scam", name: "Scam intelligence", title: "Scam intelligence", legacy: "scam"},
   {k: "D", id: "behaviour", name: "Behavioural intelligence", title: "Behavioural intelligence", legacy: "behaviour"},
   {k: "E", id: "network", name: "Network intelligence", title: "Network intelligence", legacy: "network"},
-  {k: "F", id: "alerts", name: "Alert management", title: "Alert management", legacy: "alerts"},
+  {k: "F", id: "alerts", name: "Alert management", title: "Alert management", page: Alerts},
   {k: "G", id: "investigations", name: "Investigations", title: "Investigations", legacy: "investigations"},
   {k: "H", id: "assistant", name: "AI-assisted investigation", title: "AI-assisted investigation", legacy: "assistant"},
   {k: "I", id: "reports", name: "Reports and evidence", title: "Reports and evidence", legacy: "reports"},

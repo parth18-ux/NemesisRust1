@@ -1,0 +1,111 @@
+import {describe, it, expect, beforeEach} from "vitest";
+import {calls, reply, replyError, reset} from "./setup";
+import {setKey} from "../src/lib/api";
+import {appendRows, caseMap, decide, decisionMessage, listPath, nextSort, reviewGate, timelineRows, toRow, triageBody, versionOf, PAGE} from "../src/lib/alerts";
+
+beforeEach(reset);
+
+const alert = (o: any = {}) => ({alert_id: "A1", status: "open", actions: [], block_approvals: [], demo: true, workflow: {}, payment: {to_bank: "0300", to_account: "COLL01"}, ...o});
+
+describe("row mapping", () => {
+  it("maps the alert's fields, the typology motifs and the open case", () => {
+    const r = toRow(alert({shown_decision: "hold", event_id: "E9", assessed: {risk_score: {score: 71, band: "hold"}, payment: {reasons: [{motifs: ["fan_in", "pass_through"]}, {motifs: ["fan_in"]}]}},
+      workflow: {assignee: "ana", state: "in_progress", priority: "high"}}), {A1: "INV-1"});
+    expect([r.score, r.band, r.source, r.typology, r.entity, r.txn, r.assignee, r.state, r.prio, r.case]).toEqual([71, "hold", "live", "fan in, pass through", "0300:COLL01", "E9", "ana", "in_progress", "high", "INV-1"]);
+  });
+  it("falls back to the decision's band, assess source and new state", () => {
+    const r = toRow(alert({shown_decision: "block payment"}));
+    expect([r.score, r.band, r.source, r.txn, r.state]).toEqual([null, "block", "assess", "A1", "new"]);
+  });
+  it("keeps open investigations' alerts only", () => {
+    expect(caseMap([{case_id: "I1", status: "open", alert_ids: ["A1"]}, {case_id: "I2", status: "closed", alert_ids: ["A2"]}])).toEqual({A1: "I1"});
+    expect(caseMap({investigations: [{case_id: "I3", alert_ids: ["A3"]}]})).toEqual({A3: "I3"});
+  });
+});
+
+describe("queue", () => {
+  it("asks the server for search, filters, sort and order; priority sorts as `priority`", () => {
+    const q = new URLSearchParams(listPath({q: " COLL01 ", band: "hold", status: "", state: "new", prio: "none", assignee: "unassigned"}, {key: "prio", dir: -1}).split("?")[1]);
+    expect(Object.fromEntries(q)).toEqual({sort: "priority", order: "desc", limit: String(PAGE), q: "COLL01", band: "hold", state: "new", priority: "none", assigned_to: "unassigned"});
+  });
+  it("first click sorts time, risk and priority descending, the rest ascending; a second click flips", () => {
+    expect(nextSort({key: "id", dir: 1}, "score")).toEqual({key: "score", dir: -1});
+    expect(nextSort({key: "score", dir: -1}, "score")).toEqual({key: "score", dir: 1});
+    expect(nextSort({key: "score", dir: 1}, "entity")).toEqual({key: "entity", dir: 1});
+  });
+  it("Load more adds a page without repeating a row that arrived meanwhile", () => {
+    const row = (id: string) => toRow(alert({alert_id: id}));
+    expect(appendRows([row("A1"), row("A2")], [row("A2"), row("A3")]).map((r) => r.id)).toEqual(["A1", "A2", "A3"]);
+  });
+});
+
+describe("review gate", () => {
+  const me = {analyst: "ana", role: "analyst"};
+  it("is open for an analyst or supervisor and for a key-less viewer of a read-only page", () => {
+    expect(reviewGate(alert(), me).why).toBe("");
+    expect(reviewGate(alert(), {analyst: "v", role: "supervisor"}).why).toBe("");
+    expect(reviewGate(alert(), null).why).toBe("");
+  });
+  it("is closed with a reason for a viewer and for a final alert", () => {
+    expect(reviewGate(alert(), {analyst: "v", role: "viewer"}).why).toMatch(/cannot decide alerts/);
+    expect(reviewGate(alert({status: "blocked"}), me).why).toMatch(/final/);
+  });
+  it("a block needs a second analyst: the first approver cannot approve again", () => {
+    const g = reviewGate(alert({status: "block_pending_second_approval", block_approvals: ["ana"]}), me);
+    expect([g.mine, g.approvals]).toEqual([true, ["ana"]]);
+    expect(reviewGate(alert({block_approvals: ["ana"]}), {analyst: "bob", role: "analyst"}).mine).toBe(false);
+  });
+});
+
+describe("decide", () => {
+  it("sends expected_version (the action count), the note and a nonce, and returns the new alert with its demo flag", async () => {
+    setKey("k-123456789012345");
+    reply(200, {alert_id: "A1", status: "held", actions: [{}, {}, {}]});
+    const d = await decide(alert({actions: [{}, {}]}), "hold", "n");
+    const [url, init] = calls[0];
+    expect(url).toBe("/api/v2/alerts/A1/review");
+    expect(JSON.parse(String(init.body))).toEqual({action: "hold", note: "n", expected_version: 2});
+    expect(init.headers["X-Nonce"]).toBeTruthy();
+    expect(d).toMatchObject({kind: "ok", warning: null, alert: {status: "held", demo: true}});
+    expect(decisionMessage(d, "hold").text).toBe("Recorded: hold. Status is now held.");
+  });
+  it("shows the published_record_not_saved notice", async () => {
+    reply(200, {alert_id: "A1", status: "blocked", actions: [], warning: "published_record_not_saved"});
+    const d = await decide(alert(), "approve_block", "");
+    expect(decisionMessage(d, "approve_block").warning).toMatch(/published record wasn't saved/);
+  });
+  it("a 409 stale_alert_version reloads the alert and names who decided it", async () => {
+    reply(409, {detail: {code: "stale_alert_version", message: "stale", version: 1}});
+    reply(200, {alerts: [alert({status: "block_pending_second_approval", actions: [{analyst: "bob", action: "approve_block"}]})]});
+    const d = await decide(alert(), "hold", "");
+    expect(calls[1][0]).toMatch(/^\/api\/v2\/alerts\?.*q=A1/);
+    expect(d).toMatchObject({kind: "stale", by: "bob (approve block)", alert: {status: "block_pending_second_approval", demo: true}});
+    const m = decisionMessage(d, "hold");
+    expect(m.ok).toBe(false);
+    expect(m.text).toMatch(/Another analyst decided this alert.*block pending second approval.*bob \(approve block\)/);
+  });
+  it("another failure is thrown, not turned into a stale result", async () => {
+    reply(403, {detail: "role"});
+    await expect(decide(alert(), "release", "")).rejects.toMatchObject({status: 403});
+    replyError(new Error("offline"));
+    await expect(decide(alert(), "release", "")).rejects.toMatchObject({status: 0});
+  });
+  it("the version is the number of actions", () => {
+    expect([versionOf(alert()), versionOf({actions: [1, 2, 3]}), versionOf({})]).toEqual([0, 3, 0]);
+  });
+});
+
+describe("timeline and triage", () => {
+  it("labels an entry an alert_action_void entry names, with its reason", () => {
+    const rows = timelineRows([{seq: 1, type: "analyst_action"}, {seq: 2, type: "analyst_action"}, {seq: 3, type: "alert_action_void", voided_seqs: [2], reason: "stale_alert_version"}]);
+    expect(rows.map((r) => r.voided)).toEqual([null, "voided (stale_alert_version)", null]);
+  });
+  it("sends only what changed", () => {
+    expect(triageBody({assignee: "a", state: "new", priority: "low"}, {assignee: "a", state: "in_progress", priority: "low", sla: "", comment: " hi "}).body).toEqual({state: "in_progress", comment: "hi"});
+  });
+  it("refuses SLA hours outside 0 to 2160 and an empty change", () => {
+    for (const sla of ["abc", "-5", "0", "99999"]) expect(triageBody({}, {assignee: "", state: "new", priority: "", sla, comment: ""}).error).toMatch(/SLA hours must be/);
+    expect(triageBody({}, {assignee: "", state: "new", priority: "", sla: "", comment: ""}).error).toMatch(/Nothing changed/);
+    expect(triageBody({}, {assignee: "", state: "new", priority: "", sla: "2160", comment: ""}).body).toEqual({sla_hours: 2160});
+  });
+});
