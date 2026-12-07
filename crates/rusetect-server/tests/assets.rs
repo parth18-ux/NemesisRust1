@@ -22,7 +22,8 @@ async fn app_shell_and_assets() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(h["content-security-policy"], rusetect_server::APP_CSP);
     assert!(h["content-type"].to_str().unwrap().starts_with("text/html"));
-    assert!(html.contains("<title>RuseTect Workspace</title>") && html.contains("part of NEMESIS"));
+    // the shell itself is React (assets/ui/app.js), mounted on #app; the old section modules stay in assets/js
+    assert!(html.contains("<title>RuseTect Workspace</title>") && html.contains("<div id=\"app\"></div>") && html.contains("/assets/ui/app.js"));
     // the policy allows no inline code, so the shell must carry none
     assert!(!html.contains("<style") && !html.contains("style=\"") && !html.contains("onclick="));
     assert!(html.matches("<script").count() == html.matches("<script src=").count() + html.matches("<script type=\"module\" src=").count());

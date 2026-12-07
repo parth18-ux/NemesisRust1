@@ -1,11 +1,12 @@
 // Shell: skip link, the left nav, the workspace with the instance health chips, the sources panel, and the toast live region.
 import {useEffect, useRef, type ComponentType} from "react";
 import {useRoute} from "./lib/router";
-import {session, loadSession} from "./lib/session";
+import {loadSession} from "./lib/session";
 import {useStore} from "./lib/store";
-import {toast, toastText} from "./lib/toast";
+import {toastText} from "./lib/toast";
 import {theme, applyTheme} from "./lib/theme";
 import {Sources} from "./components/Sources";
+import {Chips} from "./components/Chips";
 import Landing from "./routes/Landing";
 import Report from "./routes/Report";
 import * as reportFacts from "./lib/reportFacts";
@@ -13,42 +14,6 @@ import * as reportFacts from "./lib/reportFacts";
 const ROUTES: Record<string, {name: string; Page: ComponentType}> = {"": {name: "Overview", Page: Landing}};
 // Pages with their own path (the server serves this one app for each); the rest of the app routes by hash.
 const PATHS: Record<string, {name: string; Page: ComponentType}> = {"/report": {name: "Benchmark report", Page: Report}};
-const short = (h: string) => String(h).slice(0, 12);
-
-function Chips() {
-  const s = useStore(session);
-  const h = s.health;
-  if (!h) return s.healthError ? <span className="chip" data-chip="ready"><span className="dot bad" />health unavailable</span> : null;
-  const copy = async (text: string, what: string) => {
-    try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { toast(`Could not copy ${what}`); }
-  };
-  return (
-    <>
-      <span className="chip" data-chip="ready"><span className={`dot ${h.ready ? "ok" : "bad"}`} />{h.ready ? "ready" : "not ready"}</span>
-      <span className="chip" data-chip="store" title="Where decisions are stored">store: {h.store?.kind ?? "n/a"}</span>
-      <span className="chip" data-chip="signing" title="Evidence signing key">key {h.signing?.key_id ?? "n/a"}{h.signing?.ephemeral ? " (ephemeral)" : ""}</span>
-      <span className="chip" data-chip="drift">drift: {h.drift ?? "n/a"}</span>
-      <span className="chip" data-chip="version">v{h.version ?? "?"}</span>
-      <span className="chip" data-chip="commit">commit {h.commit ? short(h.commit) : "n/a"}</span>
-      {h.models_sha256 && (
-        <details className="chip models" data-chip="models">
-          <summary>models sha256</summary>
-          <ul>
-            {Object.entries(h.models_sha256).map(([file, sha]) => {
-              const name = file.split("/").pop()!;
-              return (
-                <li key={file}><span className="mono">{name}</span> <code title={sha}>{short(sha)}</code>
-                  <button type="button" className="copy" onClick={() => copy(sha, `${name} hash`)} aria-label={`Copy the sha256 of ${file}`}>copy</button></li>
-              );
-            })}
-          </ul>
-        </details>
-      )}
-      {s.isDemo && <span className="chip demo" data-chip="demo">public demo</span>}
-    </>
-  );
-}
-
 export default function App() {
   const route = useRoute();
   const t = useStore(theme);
