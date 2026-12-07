@@ -89,6 +89,13 @@ export const takeover = {
   rule: fact(P, pramaan, ["without_behaviour", "rusetect", "attack_requests_stopped"]),
 };
 
+/** Every fact inside any nested value (objects, arrays), in order. */
+export function* walk(x: unknown): Generator<Fact<unknown>> {
+  if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) yield x as Fact<unknown>;
+  else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
+}
+export const collect = (x: unknown) => [...walk(x)];
+
 /** Formatting: numbers as the files hold them, shown in a fixed style. */
 export const fmt = {
   int: (n: number) => n.toLocaleString("en-US"),
@@ -99,8 +106,8 @@ export const fmt = {
 /** Every source file the facts above use, in a fixed order: the numbers of the citations in the sources panel. */
 export const SOURCES = [F, T, S, LP, "results/message_model_eval.json", L0, "results/aalto_eval.json", "results/e2e_bench.json", P];
 /** The citation number of a fact's file (1-based). */
-export const citeNo = (f: Fact<unknown>) => {
-  const i = SOURCES.indexOf(f.source);
-  if (i < 0) throw new Error(`${f.source} is not in SOURCES`);
+export const citeNo = (f: Fact<unknown>, list = SOURCES) => {
+  const i = list.indexOf(f.source);
+  if (i < 0) throw new Error(`${f.source} is not in its sources list`);
   return i + 1;
 };

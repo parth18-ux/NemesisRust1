@@ -5,9 +5,14 @@
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
+    "facts": "node scripts/extract-facts.mjs",
+    "predev": "npm run facts",
     "dev": "vite",
+    "prebuild": "npm run facts",
     "build": "vite build",
+    "pretypecheck": "npm run facts",
     "typecheck": "tsc --noEmit",
+    "pretest": "npm run facts",
     "test": "tsc --noEmit && vitest run"
   },
   "dependencies": {

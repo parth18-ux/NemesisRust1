@@ -81,6 +81,33 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(errors.length === 0, "console errors: " + errors.join(" | "));
   });
 
+  // UI-02: /report is the React app too; every figure is a build-time fact with its source file
+  await check("report: renders under the app CSP with no console error, sections and tables", async () => {
+    errors.length = 0;
+    const r = await page.goto(BASE + "/report");
+    assert(/script-src 'self';/.test(r.headers()["content-security-policy"] || ""), "app CSP");
+    await page.waitForSelector("#models table tbody tr", {timeout: 15000});
+    for (const id of ["models", "evaluations", "holdout", "drift", "load", "bench", "audit", "rehearsals"]) assert(await page.locator(`section#${id}`).count() === 1, `section ${id}`);
+    assert(/Benchmark report/.test(await page.title()), "title " + await page.title());
+    assert(await page.locator('nav a[aria-current="page"]').textContent() === "Benchmark report", "nav marks the report");
+    assert(await page.locator("[style]").count() === 0 && await page.locator("script:not([src])").count() === 0, "inline style or script");
+    await page.waitForTimeout(300);
+    assert((await page.evaluate(() => window.__csp)).length === 0, "CSP violations");
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  await check("report: a number is shown with its source file, and the citation resolves in the sources panel", async () => {
+    const cell = (await page.locator("#models tbody tr").first().locator("td.n").first().textContent()).trim();
+    assert(/^0\.\d{3}$/.test(cell), `first model PR-AUC ${cell}`);
+    const src = page.locator("#models .src a").first();
+    assert(/^\[\d+\] results\/model_comparison_tabular\.json$/.test((await src.textContent()).trim()), "caption " + await src.textContent());
+    const target = (await src.getAttribute("href")).slice(1);
+    assert(await page.locator(`.sources li#${target} code`).textContent() === "results/model_comparison_tabular.json", "sources panel entry");
+    assert(await page.locator("#rehearsals .card").count() === 3, "three rehearsal cards");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
+  });
+
   await check("dashboard renders from the API with no console error", async () => {
     await page.goto(BASE + "/app#/dashboard");
     await page.waitForSelector(".kpi", {timeout: 15000});
@@ -123,6 +150,80 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(over <= 0, `page scrolls sideways by ${over}px`);
     assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  // UI-03: the /app shell is React; the nine older sections are mounted by an adapter and keep the DOM ids they use
+  await check("shell: nav A to J, deep link, health chips, sources panel, legacy ids and no style attribute", async () => {
+    await page.goto(BASE + "/app#/alerts");
+    await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+    assert((await page.locator('#nav a[href^="#/"]').allTextContents()).map((t) => t.trim()[0]).join("") === "ABCDEFGHIJ", "nav letters");
+    assert(await page.locator('#nav a[href="#/alerts"][aria-current="page"]').count() === 1, "deep link opens its section");
+    assert((await page.textContent("#title")).includes("Alert management"), "title");
+    for (const c of ["ready", "store", "version", "commit", "models"]) assert(await page.locator(`#chips [data-chip="${c}"]`).count() === 1, `${c} chip`);
+    assert(/^store: \w+/.test((await page.textContent('[data-chip="store"]')).trim()), "store kind");
+    assert(/^v\d/.test((await page.textContent('[data-chip="version"]')).trim()), "version");
+    await page.click('[data-chip="models"] summary');
+    assert(await page.locator('[data-chip="models"] li code').count() >= 1 && /^[0-9a-f]{12}$/.test(await page.textContent('[data-chip="models"] li code')), "short sha256");
+    assert(await page.locator('[data-chip="models"] button.copy').count() >= 1, "copy button");
+    assert(await page.locator("input[type=search][aria-label]").count() === 1, "top-bar search");
+    assert(await page.locator(".sources-panel").count() === 1, "sources panel");
+    for (const id of ["main", "scrim", "toast", "nav"]) assert(await page.locator("#" + id).count() === 1, `#${id}`);
+    await page.fill("input[type=search]", "ACC9");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => location.hash === "#/transactions?account=ACC9");
+    assert(await page.locator("[style]").count() === 0 && await page.locator("script:not([src])").count() === 0, "inline style or script");
+  });
+
+  await check("shell: the DEMO DATA pill shows on a demo server and not on any other", async () => {
+    await page.goto(BASE + "/app#/dashboard");
+    await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+    await page.waitForSelector('[data-pill="demo"]');
+    assert(/demo data/i.test(await page.textContent('[data-pill="demo"]')), "pill text");
+    await page.route("**/api/v2/demo/analysts", (r) => r.fulfill({status: 200, contentType: "application/json", body: "[]"}));
+    try {
+      await page.reload(); // a hash-only goto would keep the page, and its session, as they are
+      await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+      await page.waitForSelector("#who-key[type=password]");
+      assert(await page.locator('[data-pill="demo"]').count() === 0, "no pill when the server lists no demo analysts");
+    } finally { await page.unroute("**/api/v2/demo/analysts"); }
+  });
+
+  await check("operations: figures come from the results files, each captioned and cited in the sources panel", async () => {
+    const R = (f) => require("../../results/" + f);
+    const load = R("load_test.json"), restore = R("standalone_restore.json"), reh = R("pilot_rehearsal.json"), roll = R("model_rollback_rehearsal.json");
+    const exc = R("audit_exceptions.json");
+    await page.goto(BASE + "/app#/pilot");
+    await page.waitForSelector("#ops-load");
+    assert((await page.textContent("#title")).includes("Operations"), "title");
+    const t = (id) => page.textContent("#" + id);
+    const nf = (n) => n.toLocaleString("en-US");
+    assert((await t("ops-load")).includes(`${load.latency_ms.p95.toFixed(1)}`) && (await t("ops-load")).includes(nf(load.requests)), "load test figures");
+    assert((await t("ops-rehearsal")).includes(nf(reh.first_pass.sent)) && (await t("ops-rehearsal")).includes(reh.latency_ms.server_p95.toFixed(2)), "rehearsal figures");
+    assert((await t("ops-rollback")).includes(roll.steps[0].cascade_config_sha256.slice(0, 12)), "rollback hash");
+    assert((await t("ops-restore")).includes(nf(restore.fixture_payments)), "restore figures");
+    assert((await t("ops-audit")).includes(exc.accepted[0].advisory), "audit exceptions");
+    for (const id of ["ops-load", "ops-rehearsal", "ops-rollback", "ops-restore", "ops-live-path", "ops-audit"]) {
+      const a = page.locator(`#${id} .src a`).first();
+      assert(/^\[\d+\] results\/[\w.]+\.json$/.test((await a.textContent()).trim()), `${id} caption`);
+      const target = (await a.getAttribute("href")).slice(1);
+      const file = (await a.textContent()).trim().replace(/^\[\d+\] /, "");
+      assert((await page.locator(`.sources-panel li#${target} code`).textContent()) === file, `${id} citation resolves`);
+    }
+    for (const id of ["pl-drift", "pl-latency", "pl-volume", "ops-health"]) assert(await page.locator("#" + id).count() === 1, id + " live card");
+    assert(await page.locator("#ops-health tbody tr").count() >= 1, "models_sha256 rows");
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(over <= 0, `page scrolls sideways by ${over}px`);
+  });
+
+  await check("operations: the restore audit gap is shown, not hidden", async () => {
+    const restore = require("../../results/standalone_restore.json");
+    await page.goto(BASE + "/app#/pilot");
+    await page.waitForSelector("#restore-gap");
+    const text = (await page.textContent("#restore-gap")).replace(/\s+/g, " ");
+    assert(/audit continuity not preserved/i.test(text), "gap headline");
+    assert(text.includes(`${restore.app_audit_entries_after} of ${restore.app_audit_entries_before} application audit entries`), "application entries");
+    assert(text.includes(`${restore.evidence_audit_entries_after} of ${restore.evidence_audit_entries_before} evidence audit entries`), "evidence entries");
+    assert(await page.locator("#restore-gap[role=alert]").count() === 1, "announced as an alert");
   });
 
   // ---- network intelligence (W4). The Cytoscape instance is read from its container (_cyreg) to find where an
@@ -234,6 +335,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector("#al-table >> text=No alert matches these filters.");
     await alertsReq(() => page.fill("#al-q", ""));
     await alertsReq(() => page.selectOption("#al-band", "verify"));
+    // the response can land before the rows render, and the old rows stay until it does
+    await page.waitForFunction(() => { const p = [...document.querySelectorAll("#al-table tbody tr td:nth-child(3) .pill")]; return p.length > 0 && p.every((e) => e.textContent === "verify"); }).catch(() => {});
     const bands = await page.locator("#al-table tbody tr td:nth-child(3) .pill").allTextContents();
     assert(bands.length > 0 && bands.every((t) => t === "verify"), "band filter: " + bands.join(","));
     await alertsReq(() => page.selectOption("#al-band", ""));
@@ -539,6 +642,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (entries = p.entries; p.next != null; entries = p.entries.concat(entries)) p = await (await page.request.get(BASE + "/api/v2/audit?before=" + p.next)).json();
     const want = entries.filter((e) => e.case_id === caseId || ids.has(e.alert_id)).map((e) => String(e.seq));
     assert(entries.filter((e) => ids.has(e.alert_id)).length > ids.size, "need an alert with more than one ledger entry");
+    await page.waitForFunction((n) => document.querySelectorAll('.ws tr[data-focus^="ledger-"]').length >= n, want.length).catch(() => {}); // the ledger renders after the case
     const shown = await page.locator('.ws tr[data-focus^="ledger-"]').evaluateAll((trs) => trs.map((t) => t.dataset.focus.slice(7)));
     assert(JSON.stringify(shown) === JSON.stringify(want), `audit history shows ${shown.length} of ${want.length} entries`);
   });
@@ -971,7 +1075,6 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       ["/console", async () => { await page.click("#msgSamples button.s"); await page.waitForFunction(() => /risk \d/.test(document.querySelector("#msgRes")?.textContent || ""), null, {timeout: 10000}); }],
       ["/investigate", async () => { await page.waitForFunction(() => document.querySelectorAll("#who option").length > 1); await page.click("[data-preset]");
         await page.click("#bAssess"); await page.waitForFunction(() => /^\d+$/.test(document.querySelector("#rScore")?.textContent.trim() || ""), null, {timeout: 10000}); }],
-      ["/report", async () => { await page.waitForSelector("#amlTable tbody tr"); }],
     ];
     const bad = [];
     for (const [href, works] of legacy) {

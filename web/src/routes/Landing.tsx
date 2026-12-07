@@ -210,7 +210,7 @@ export default function Landing() {
             ))}
           </tbody>
         </table></div>
-        <p className="note">PR-AUC (average precision) summarises precision across all recall levels. With {fmt.pct(dataset.testPrevalence.v, 2)} positives, a model that flags nothing is {fmt.pct(1 - dataset.testPrevalence.v, 2)} accurate, so accuracy is meaningless here. A fresh comparison is in the <a href="/report#why">report</a>. <Src facts={[dataset.testPrevalence]} /></p>
+        <p className="note">PR-AUC (average precision) summarises precision across all recall levels. With {fmt.pct(dataset.testPrevalence.v, 2)} positives, a model that flags nothing is {fmt.pct(1 - dataset.testPrevalence.v, 2)} accurate, so accuracy is meaningless here. A fresh comparison is in the <a href="/report#models">report</a>. <Src facts={[dataset.testPrevalence]} /></p>
       </section>
 
       <section id="specs">

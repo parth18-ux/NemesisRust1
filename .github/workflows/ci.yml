@@ -42,6 +42,8 @@ jobs:
       - name: cargo audit
         run: |
           python3 -I tools/audit_exceptions.py --self-test
+          # the Operations page shows this file: it must match the table in SECURITY_REVIEW.md
+          python3 -I tools/audit_exceptions.py --json | diff - results/audit_exceptions.json
           cargo install cargo-audit --locked --version 0.23.0
           ignores=$(python3 -I tools/audit_exceptions.py)
           cargo audit -D warnings $ignores
