@@ -1070,7 +1070,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert((await page.textContent("#sc-out .msg.err")).includes("the text is empty"), "empty");
     await page.evaluate(() => { document.querySelector("#sc-input").value = "x".repeat(5001); });
     await page.click("#sc-go");
-    await page.waitForSelector("#sc-out .msg.err >> text=input was refused");
+    await page.waitForSelector("#sc-out .msg.err >> text=not valid");
     assert((await page.textContent("#sc-out .msg.err")).includes("at most 5000"), await page.textContent("#sc-out"));
     await page.fill("#sc-input", "hello");
     await page.fill("#sc-form [name=account]", "X1");
@@ -1090,6 +1090,95 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("#sc-hf button");
     await page.waitForFunction(() => [...document.querySelectorAll("#sc-htable [data-band]")].every((b) => b.dataset.band === "high"));
     assert(await page.locator("#sc-htable tbody tr").count() >= 1, "no high row");
+  });
+  await check("scam: the page loads one page of alerts, Load more takes the next, and the model card has its source", async () => {
+    const urls = [];
+    const on = (r) => { if (r.url().includes("/api/v2/alerts?")) urls.push(r.url()); };
+    page.on("request", on);
+    try {
+      await page.goto(BASE + "/app#/scam");
+      await page.reload(); // a hash-only goto from the same section would keep the page, and its requests, as they are
+      await page.waitForSelector("#sc-links .sect >> text=Scam campaigns");
+      await page.waitForSelector("#sc-card table");
+      assert(urls.length === 1 && !/offset=/.test(urls[0]) && /limit=50/.test(urls[0]), "first page only: " + urls.join(" "));
+      assert((await page.textContent("#sc-card")).includes("results/message_model_eval.json"), "model card source caption");
+      if (await page.locator("#sc-more").count()) {
+        await page.click("#sc-more");
+        await page.waitForFunction(() => document.querySelector("#sc-links")?.textContent.includes("Looked at"));
+        assert(urls.length === 2 && /offset=/.test(urls[1]), "Load more asks for the next page: " + urls.join(" "));
+      }
+    } finally { page.off("request", on); }
+  });
+  await check("scam: server text is shown as text, not as markup", async () => {
+    await page.goto(BASE + "/app#/scam");
+    await page.waitForSelector("#sc-form");
+    const [resp] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/v2/message")),
+      (async () => { await page.fill("#sc-input", "<img src=x onerror=window.__xss=1> pay now"); await page.click("#sc-go"); })()]);
+    assert(resp.ok(), "scored");
+    await page.waitForSelector(".sc-res");
+    assert(await page.locator("#sc-text img, #sc-htable img").count() === 0 && !(await page.evaluate(() => window.__xss)), "markup was rendered");
+    assert((await page.textContent("#sc-text")).includes("<img src=x"), "text shown literally");
+  });
+  await check("screening: a listed name is a hit and an unrelated one is not, from the sanctions endpoint", async () => {
+    await page.goto(BASE + "/app#/scam/screening");
+    await page.waitForSelector("#sn");
+    const list = require("fs").readFileSync(path.join(__dirname, "..", "..", "service", "models", "sanctions_sdn.csv"), "utf8").split("\n")[1] || "";
+    const listed = list.split(",")[1]; // the first listed name
+    const screen = async (name) => {
+      await page.fill("#sn input[name=name]", name);
+      const [r] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/sanctions/screen")), page.click("#sn button[type=submit]")]);
+      await page.waitForSelector("#sn-out");
+      return r.json();
+    };
+    const hit = await screen(listed);
+    assert(await page.getAttribute("#sn-out", "data-hit") === String(hit.hit) && hit.matches.length >= 1, "shown hit differs");
+    assert((await page.textContent("#sn-out")).includes(hit.matches[0].list_id), "list id shown");
+    const miss = await screen("Zzqx Wvut");
+    assert(miss.hit === false && await page.getAttribute("#sn-out", "data-hit") === "false", "unrelated name flagged");
+    await page.fill("#sn input[name=name]", "");
+    await page.click("#sn button[type=submit]");
+    assert(await page.evaluate(() => document.querySelector("#sn input[name=name]").validity.valueMissing), "empty name accepted");
+    assert((await page.textContent("#sn-eval")).includes("research/out/sanctions_eval_v2.json"), "evaluation source caption");
+  });
+  await check("screening: the payee check gives a verdict and the evaluation card cites its file", async () => {
+    await page.goto(BASE + "/app#/scam/screening");
+    await page.waitForSelector("#py");
+    const ask = async (entered, holder) => {
+      await page.fill("#py input[name=entered_name]", entered);
+      await page.fill("#py input[name=account_name]", holder);
+      const [r] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/payee/check")), page.click("#py button[type=submit]")]);
+      await page.waitForSelector("#py-out");
+      return r.json();
+    };
+    const same = await ask("Priya Sharma", "Priya Sharma");
+    assert(same.verdict === "match" && await page.getAttribute("#py-out", "data-verdict") === "match", JSON.stringify(same));
+    const other = await ask("Priya Sharma", "Rahul Verma Traders");
+    assert(other.verdict === "no_match" && (await page.textContent("#py-out")).includes(other.score.toFixed(4)), JSON.stringify(other));
+    assert((await page.textContent("#py-eval")).includes("research/out/payee_check_eval_v2.json"), "evaluation source caption");
+  });
+  await check("screening: consortium check and publish; a viewer is refused, an analyst publishes and the ledger shows the entry", async () => {
+    await page.goto(BASE + "/app#/scam/screening");
+    await page.waitForSelector("#cs-ledger, #cs .empty");
+    const settle = async (role) => { await who(role); await page.waitForTimeout(500); await page.waitForSelector("#cs-ledger, #cs .empty"); }; // a new key remounts the section
+    const id = "0101:SMK" + Date.now();
+    await page.fill('form[aria-label="Check an identifier"] input[name=identifier]', id);
+    await page.click('form[aria-label="Check an identifier"] button');
+    await page.waitForSelector("#cs-out[data-flagged=false]");
+    const pub = async () => { await page.fill('form[aria-label="Publish a flag"] input[name=identifier]', id);
+      await page.fill('form[aria-label="Publish a flag"] input[name=reason]', "smoke");
+      await page.click('form[aria-label="Publish a flag"] button'); };
+    await settle("viewer");
+    await pub();
+    await page.waitForSelector("#cs .msg.err");
+    assert((await page.textContent("#cs .msg.err")).includes("Not allowed for this role"), await page.textContent("#cs .msg.err"));
+    await settle("analyst");
+    await pub();
+    await page.waitForSelector("#cs-pub");
+    await page.fill('form[aria-label="Check an identifier"] input[name=identifier]', id);
+    await page.click('form[aria-label="Check an identifier"] button');
+    await page.waitForSelector("#cs-out[data-flagged=true]");
+    assert(await page.locator("#cs-ledger tbody tr").count() >= 1 && (await page.textContent("#cs")).includes("chain valid"), "ledger");
+    assert(!(await page.textContent("#cs-ledger")).includes(id), "raw identifier in the ledger");
   });
   await check("behaviour: typed keystroke capture and the synthetic demo return the server's real result", async () => {
     await page.goto(BASE + "/app#/behaviour");
@@ -1211,7 +1300,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     out.csp = window.__csp;
     return out;
   });
-  const auditRoutes = () => ["dashboard", "transactions", `transactions/${triaged}`, "scam", "behaviour", "network?account=MULE01&bank=0200", "alerts", `alerts/${triaged}`,
+  const auditRoutes = () => ["dashboard", "transactions", `transactions/${triaged}`, "scam", "scam/screening", "behaviour", "network?account=MULE01&bank=0200", "alerts", `alerts/${triaged}`,
     "investigations", `investigations/${caseId}`, `assistant/${caseId}`, "reports", `reports/${caseId}`, "pilot"];
   for (const theme of ["light", "dark"]) {
     await check(`audit (${theme} theme): every route is console-error-free, CSP-clean, labelled, named, AA contrast and fits the width`, async () => {

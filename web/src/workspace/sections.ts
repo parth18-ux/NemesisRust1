@@ -7,16 +7,19 @@ import Transactions from "./Transactions";
 import Investigations from "./Investigations";
 import Assistant from "./Assistant";
 import Behaviour from "./Behaviour";
+import Scam from "./Scam";
 import {OPS_SOURCES} from "../lib/opsFacts";
-import {BH_SOURCES} from "../lib/behaviourFacts";
+import {BH_SOURCES, simulation, typingTest} from "../lib/behaviourFacts";
+import {SCAM_SOURCES, SCAM_LIVE} from "../lib/scamFacts";
+import * as sf from "../lib/scamFacts";
 
-export type Section = {k: string; id: string; name: string; title: string; legacy?: string; page?: ComponentType; sources?: string[]; live?: string};
+export type Section = {k: string; id: string; name: string; title: string; legacy?: string; page?: ComponentType; sources?: string[]; live?: string; facts?: unknown};
 
 export const SECTIONS: Section[] = [
   {k: "A", id: "dashboard", name: "Executive dashboard", title: "Executive dashboard", legacy: "dashboard"},
   {k: "B", id: "transactions", name: "Transaction intelligence", title: "Transaction intelligence", page: Transactions},
-  {k: "C", id: "scam", name: "Scam intelligence", title: "Scam intelligence", legacy: "scam"},
-  {k: "D", id: "behaviour", name: "Behavioural intelligence", title: "Behavioural intelligence", page: Behaviour, sources: BH_SOURCES, live: "POST /api/v2/behaviour/enrol and /check, /identity/check, /authenticate, /challenge/verify, /duress/register, /payments/confirm, /onboard; GET /api/v2/alerts"},
+  {k: "C", id: "scam", name: "Scam intelligence", title: "Scam intelligence", page: Scam, sources: SCAM_SOURCES, live: SCAM_LIVE, facts: [sf.thresholds, sf.sanctionsV2, sf.payeeV2]},
+  {k: "D", id: "behaviour", name: "Behavioural intelligence", title: "Behavioural intelligence", page: Behaviour, sources: BH_SOURCES, live: "POST /api/v2/behaviour/enrol and /check, /identity/check, /authenticate, /challenge/verify, /duress/register, /payments/confirm, /onboard; GET /api/v2/alerts", facts: [typingTest, simulation]},
   {k: "E", id: "network", name: "Network intelligence", title: "Network intelligence", legacy: "network"},
   {k: "F", id: "alerts", name: "Alert management", title: "Alert management", page: Alerts},
   {k: "G", id: "investigations", name: "Investigations", title: "Investigations", page: Investigations},
