@@ -36,7 +36,7 @@ export default function Landing() {
         <span className="eyebrow">Mule and scam payment filtration</span>
         <h1>Catch the ring.<br />Clear the rest.</h1>
         <p className="sub">A layered AI filter for mule accounts and scam money flows. A small gatekeeper model clears most payments; the rest are scored by gradient boosted trees and linked into ring cases, with reasons. Built and benchmarked on synthetic datasets.</p>
-        <div className="ctas"><a className="btn primary" href="/console">Watch a replay ↗</a><a className="btn" href="/report">Read the benchmark</a></div>
+        <div className="ctas"><a className="btn primary" href="/app#/dashboard">Watch a replay ↗</a><a className="btn" href="/report">Read the benchmark</a></div>
         <div className="card funnel-card">
           <span className="eyebrow">Full evaluation of the live models · synthetic test period</span>
           <div className="big" data-fact="cleared"><b>{fmt.pct(cleared.v)}</b><span>cleared at the first gate</span></div>

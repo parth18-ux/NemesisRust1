@@ -181,7 +181,7 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 
 - **Source**: `S/lib.rs` (router, middleware, handlers), `S/live.rs`, `S/validate.rs`, `S/inputs.rs`,
   `S/openapi.rs`, `S/main.rs`, `api/rusetect.rs` (Vercel), `S/scale/*` + `bin/worker.rs`, `bin/replay.rs`.
-- **Pages**: `/`, `/console`, `/investigate`, `/report`, `/favicon.svg`, `/openapi.json`, `/docs`.
+- **Pages**: `/`, `/app`, `/report`, `/console` and `/investigate` (302 to `/app#/dashboard` and `/app#/alerts`; the old pages are removed), `/favicon.svg`, `/openapi.json`, `/docs`.
 - **State**: one `Mutex<AppState>` per process; memory store by default, Redis (`REDIS_URL` or `KV_URL`) for the live
   path. Models and pages are embedded in the binary (`ASSETS`) and unpacked to a temp folder on a cold start.
 - **Security**: fail-closed start-up (`check_config`), constant-time key lookup, `X-Nonce` replay guard on reviews,

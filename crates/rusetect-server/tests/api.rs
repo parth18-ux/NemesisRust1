@@ -78,7 +78,7 @@ async fn health_and_pages() {
     for f in rusetect_server::SERVED_MODELS {
         assert_eq!(h["models_sha256"][f], base["artifacts"][f]["sha256"], "{f}");
     }
-    for p in ["/", "/console", "/report", "/docs"] {
+    for p in ["/", "/app", "/report", "/docs"] {
         assert_eq!(t.req("GET", p, None, &[]).await.0, StatusCode::OK, "{p}");
     }
 }
@@ -608,7 +608,7 @@ async fn typing_check_endpoint_uses_the_verifier() {
 #[tokio::test]
 async fn pages_use_the_name_and_api_identity() {
     let t = T::new();
-    for (path, title) in [("/", "<title>RuseTect</title>"), ("/console", "<title>RuseTect Live Console</title>"), ("/report", "<title>RuseTect</title>")] {
+    for (path, title) in [("/", "<title>RuseTect</title>"), ("/app", "<title>RuseTect Workspace</title>"), ("/report", "<title>RuseTect</title>")] {
         let html = t.req("GET", path, None, &[]).await.2;
         assert!(html.contains(title) && html.contains("href=\"/favicon.svg\""), "{path}");
     }

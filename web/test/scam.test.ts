@@ -43,7 +43,6 @@ describe("scam facts", () => {
   it("section C is a React page that cites those files", () => {
     const c = SECTIONS.find((s) => s.id === "scam")!;
     expect(c.page).toBeTypeOf("function");
-    expect(c.legacy).toBeUndefined();
     expect(c.sources).toEqual(sf.SCAM_SOURCES);
   });
 });
