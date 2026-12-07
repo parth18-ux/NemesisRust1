@@ -307,7 +307,7 @@ function Figures() {
             <thead><tr><th scope="col">Typed</th><th scope="col" className="r">ROC AUC</th><th scope="col" className="r">Equal error</th><th scope="col" className="r">False alarms</th><th scope="col" className="r">Impostors caught</th></tr></thead>
             <tbody>{([["1 sentence", t.one], ["3 sentences", t.three]] as const).map(([n, r]) => <tr key={n}><td>{n} <span className="small muted">({fmt.int(r.attempts.v)} attempts)</span></td>
               <td className="num r">{fmt.dec(r.auc.v, 4)}</td><td className="num r">{fmt.dec(r.eer.v, 4)}</td><td className="num r">{pct(r.falseAlarm.v)}</td><td className="num r">{pct(r.caught.v)}</td></tr>)}</tbody></table></div>
-          <Src facts={[t.chosen, t.people, t.one.auc, t.one.eer, t.one.falseAlarm, t.one.caught, t.three.auc, t.three.caught]} sources={BH_SOURCES} />
+          <Src facts={[t.chosen, t.people, t.one.auc, t.one.eer, t.one.falseAlarm, t.one.caught, t.three.auc, t.three.caught]} list={BH_SOURCES} />
           <p className="small muted">Collected on a typing test website ({t.dataset.v}); phone banking typing needs its own pilot data.</p>
         </div>
         <div>
@@ -321,7 +321,7 @@ function Figures() {
               <tr><td>Genuine refused</td><td className="num r">{pct(s.pramaan.refused.v)}</td><td className="num r">{pct(s.rule.refused.v)}</td></tr>
               {s.scenarios.map((x) => <tr key={x.name}><td>Stopped: {b.words(x.name)}</td><td className="num r">{pct(x.pramaan.v)}</td><td className="num r">{pct(x.rule.v)}</td></tr>)}
             </tbody></table></div>
-          <Src facts={[s.requests, s.attacks, s.pramaan.stopped, s.pramaan.challenged, s.pramaan.refused, s.rule.stopped, ...s.scenarios.map((x) => x.pramaan)]} sources={BH_SOURCES} />
+          <Src facts={[s.requests, s.attacks, s.pramaan.stopped, s.pramaan.challenged, s.pramaan.refused, s.rule.stopped, ...s.scenarios.map((x) => x.pramaan)]} list={BH_SOURCES} />
           <p className="small muted">{s.note.v}.</p>
         </div>
       </div>
@@ -358,7 +358,7 @@ export default function Behaviour() {
   return (
     <>
       <div className="banner demo" role="note"><Consent /> Everything on this page is a demonstration that you start yourself. Typing timings, device ids and PINs entered here are sent only to this
-        RuseTect server and kept in its memory (lost on restart); no real customer data is shown. PINs are never displayed back.</div>
+        RuseTect server and kept in its memory (lost on restart); no real customer data is shown. PINs are never displayed back. The duress demo shows both the customer view and the operator-only record.</div>
       <h2 className="bh-group">Enrol and check</h2>
       <div className="grid cols-eq"><Typing /><Duress /></div>
       <h2 className="bh-group">Access</h2>
