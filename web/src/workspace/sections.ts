@@ -3,13 +3,14 @@
 import type {ComponentType} from "react";
 import Operations from "./Operations";
 import Alerts from "./Alerts";
+import Transactions from "./Transactions";
 import {OPS_SOURCES} from "../lib/opsFacts";
 
 export type Section = {k: string; id: string; name: string; title: string; legacy?: string; page?: ComponentType; sources?: string[]};
 
 export const SECTIONS: Section[] = [
   {k: "A", id: "dashboard", name: "Executive dashboard", title: "Executive dashboard", legacy: "dashboard"},
-  {k: "B", id: "transactions", name: "Transaction intelligence", title: "Transaction intelligence", legacy: "transactions"},
+  {k: "B", id: "transactions", name: "Transaction intelligence", title: "Transaction intelligence", page: Transactions},
   {k: "C", id: "scam", name: "Scam intelligence", title: "Scam intelligence", legacy: "scam"},
   {k: "D", id: "behaviour", name: "Behavioural intelligence", title: "Behavioural intelligence", legacy: "behaviour"},
   {k: "E", id: "network", name: "Network intelligence", title: "Network intelligence", legacy: "network"},

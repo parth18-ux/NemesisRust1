@@ -1,0 +1,192 @@
+// Transaction intelligence (section B): data mapping, kept apart from the components so Vitest can check it. Ported from
+// service/static/assets/js/transactions.js, plus scoring (POST /v2/payment, /v2/assess) and the batch upload. Every figure
+// shown is read from an API answer; the model facts (L1 threshold, feature names, code tables) come from the committed
+// service/models/cascade_config.json, never typed here.
+import cascade from "../../../service/models/cascade_config.json";
+
+export const PAGE = 50;
+export const FILTERS = ["account", "bank", "band", "source", "typology", "min_amount", "max_amount", "from", "to"] as const;
+export type Filters = Partial<Record<(typeof FILTERS)[number], string>>;
+export const BANDS = ["allow", "verify", "hold", "block"];
+export const SOURCES = ["live", "assess", "demo_stream"];
+export const MOTIFS = ["cycle", "scatter_gather", "pass_through", "fan_in", "fan_out"];
+export const CFG_FILE = "service/models/cascade_config.json";
+export const L1_THRESHOLD: number = cascade.l1_threshold;
+export const FORMATS = Object.keys(cascade.fmt_codes);
+export const CURRENCIES = Object.keys(cascade.cur_codes);
+export const BATCH_MAX = 20000; // the server's limit (POST /v2/payments/batch)
+
+const enc = encodeURIComponent;
+export const words = (s: unknown) => String(s ?? "").replace(/_/g, " ");
+export const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("en-US") : "n/a");
+export const fixed = (v: unknown, d = 3) => (typeof v === "number" ? v.toFixed(d) : "n/a");
+export const money = (v: unknown, cur?: string) => (typeof v === "number" ? v.toLocaleString("en-US", {maximumFractionDigits: 2}) + (cur ? " " + cur : "") : "n/a");
+export const txnHref = (id: string) => "#/transactions/" + enc(id);
+export const netHref = (bank: string | null | undefined, account: string) => "#/network?" + new URLSearchParams({account, bank: bank ?? ""});
+export const payerHref = (bank: string, account: string) => "#/transactions?" + new URLSearchParams({account, bank});
+/** "bank:account" as the backend writes it. */
+export function split(k: string): [string, string] {
+  const i = String(k).indexOf(":");
+  return i < 0 ? ["", k] : [k.slice(0, i), k.slice(i + 1)];
+}
+
+// ---- list
+
+export const toInput = (t?: string) => (t ? t.replace(" ", "T") : "");
+export const fromInput = (v: string) => (v ? v.replace("T", " ") : "");
+
+export function readQuery(q: URLSearchParams): {f: Filters; offset: number} {
+  const f: Filters = {};
+  for (const k of FILTERS) if (q.get(k)) f[k] = q.get(k)!;
+  return {f, offset: Math.max(0, +(q.get("offset") ?? 0) || 0)};
+}
+
+export function listPath(f: Filters, offset: number): string {
+  return "/v2/transactions?" + new URLSearchParams({...f, limit: String(PAGE), offset: String(offset)});
+}
+
+/** The hash of a search; the filters and the page offset live in the URL, so a search can be bookmarked and Back works. */
+export function searchHash(f: Filters, offset = 0): string {
+  const q = new URLSearchParams();
+  for (const k of FILTERS) if (f[k]) q.set(k, f[k]!);
+  if (offset) q.set("offset", String(offset));
+  return "#/transactions" + (q.size ? "?" + q : "");
+}
+
+/** The filters typed in the form (names as FILTERS), trimmed; empty ones dropped; the date inputs' "T" turned into the API's space. */
+export function filtersOf(d: FormData): Filters {
+  const f: Filters = {};
+  for (const k of FILTERS) {
+    const v = String(d.get(k) ?? "").trim();
+    if (v) f[k] = k === "from" || k === "to" ? fromInput(v) : v;
+  }
+  return f;
+}
+
+export type Sort = {key: string; dir: 1 | -1};
+const BAND_RANK: Record<string, number> = {allow: 0, verify: 1, hold: 2, block: 3};
+const SORT_VAL: Record<string, (t: any) => string | number> = {
+  time: (t) => t.timestamp ?? "", id: (t) => t.id, amount: (t) => t.amount ?? 0, risk: (t) => t.risk ?? 0, band: (t) => BAND_RANK[t.band] ?? -1,
+};
+export const SORT_COLS = Object.keys(SORT_VAL);
+/** Time, amount, risk and band sort high or new first on a first click; the transaction id sorts a to z. A second click flips. */
+export const nextSort = (cur: Sort, key: string): Sort => ({key, dir: cur.key === key ? (-cur.dir as 1 | -1) : key === "id" ? 1 : -1});
+/** The loaded page, reordered. The server has no sort parameter here, so this never claims to order the whole result. */
+export function sortRows<T>(rows: T[], s: Sort): T[] {
+  const v = SORT_VAL[s.key];
+  return [...rows].sort((a, b) => (v(a) < v(b) ? -s.dir : v(a) > v(b) ? s.dir : 0));
+}
+
+export const pager = (offset: number, shown: number, total: number) => ({
+  first: total ? offset + 1 : 0, last: offset + shown, page: Math.floor(offset / PAGE) + 1, pages: Math.max(1, Math.ceil(total / PAGE)), hasNext: offset + shown < total,
+});
+
+// ---- detail
+
+/** SHAP reason codes as bar rows: `max` is the largest contribution, so `<progress>` shows each one's share. */
+export function reasonRows(reasons: any[] | undefined) {
+  const rows = (reasons ?? []).map((r) => ({feature: String(r.feature), shown: String(r.display ?? r.value ?? ""), impact: Number(r.impact) || 0}));
+  const max = Math.max(1e-9, ...rows.map((r) => Math.abs(r.impact)));
+  return rows.map((r) => ({...r, raises: r.impact >= 0, share: Math.abs(r.impact), max}));
+}
+
+/** A ledger entry's void label ("voided (reason)") when an alert_action_void entry names it, else null. */
+export function timelineRows(entries: any[]) {
+  const voided = new Map<number, string>(entries.flatMap((e) => (e.type === "alert_action_void" ? e.voided_seqs || [] : []).map((q: number) => [q, e.reason] as [number, string])));
+  return entries.map((e) => ({e, voided: voided.has(e.seq) ? `voided (${voided.get(e.seq)})` : null}));
+}
+
+// ---- scoring
+
+export type Stage = {k: string; label: string; value: string; note: string};
+/**
+ * The cascade's stages for one scored payment (the `payment` object of POST /v2/payment or of /v2/assess): which scores the
+ * answer holds, in the order the engine computes them. A stage the payment never reached (an L1 exit skips L2) says so.
+ */
+export function cascadeStages(p: any): Stage[] {
+  const l1 = p.layer_exit === "L1";
+  const out: Stage[] = [
+    {k: "l1", label: "L1 gatekeeper", value: fixed(p.l1_score, 4), note: `${l1 ? "below" : "at or above"} ${fixed(L1_THRESHOLD, 3)}: ${l1 ? "approved at L1" : "escalated to L2"}`},
+    {k: "xgb", label: "L2 XGBoost", value: l1 ? "not run" : fixed(p.l2_xgb, 4), note: l1 ? "payment exited at L1" : "tree model; its SHAP values give the reason codes"},
+    {k: "lgbm", label: "L2 LightGBM", value: l1 ? "not run" : fixed(p.l2_lgbm, 4), note: l1 ? "payment exited at L1" : "second tree model"},
+  ];
+  if (typeof p.cascade_risk === "number") out.push({k: "cascade", label: "Cascade risk", value: fixed(p.cascade_risk, 4), note: "before calibration and hardening"});
+  if (typeof p.format_free_risk === "number") out.push({k: "free", label: "Format-free risk", value: fixed(p.format_free_risk, 4), note: "hardening model that ignores the payment format"});
+  if (typeof p.pair_risk === "number") out.push({k: "pair", label: "Pair risk", value: fixed(p.pair_risk, 4), note: "same payer and payee in 24 h (structuring defence)"});
+  out.push({k: "served", label: "Served risk", value: fixed(p.risk, 4), note: `${p.band ?? "n/a"} band: ${p.decision ?? "n/a"}${typeof p.latency_ms === "number" ? ` · ${p.latency_ms} ms` : ""}`});
+  return out;
+}
+
+const CODES = {fmt_code: invert(cascade.fmt_codes), cur_code: invert(cascade.cur_codes)} as Record<string, Record<number, string>>;
+function invert(m: Record<string, number>) { return Object.fromEntries(Object.entries(m).map(([k, v]) => [v, k])); }
+/** The live-path features of a scored payment, in the model's own order, the format and currency codes spelled out. */
+export function featureRows(features: Record<string, unknown> | null | undefined): Array<[string, string]> {
+  if (!features) return [];
+  const known = cascade.features.filter((k) => k in features), extra = Object.keys(features).filter((k) => !cascade.features.includes(k));
+  return [...known, ...extra].map((k) => {
+    const v = features[k];
+    const code = typeof v === "number" ? CODES[k]?.[v] : undefined;
+    return [k, code ?? (v == null ? "none" : typeof v === "number" ? String(Number(v.toFixed(4))) : String(v))];
+  });
+}
+
+export type ScoreBody = {timestamp: string; from_bank: string; from_account: string; to_bank: string; to_account: string; amount_paid: number; payment_currency: string; payment_format: string};
+/** The request body from the form, or the sentence saying what is missing. The server validates the rest (formats, time, size). */
+export function scoreBody(d: FormData): {body?: ScoreBody; error?: string} {
+  const s = (k: string) => String(d.get(k) ?? "").trim();
+  for (const [k, label] of [["timestamp", "Time"], ["from_bank", "Payer bank"], ["from_account", "Payer account"], ["to_bank", "Payee bank"], ["to_account", "Payee account"]]) {
+    if (!s(k)) return {error: `${label} is needed.`};
+  }
+  const amount = Number(s("amount_paid"));
+  if (!(amount > 0) || !Number.isFinite(amount)) return {error: "Amount must be a number above 0."};
+  return {body: {timestamp: s("timestamp").replace("T", " "), from_bank: s("from_bank"), from_account: s("from_account"), to_bank: s("to_bank"), to_account: s("to_account"),
+    amount_paid: amount, payment_currency: s("payment_currency"), payment_format: s("payment_format")}};
+}
+
+/** The form's default time: now, UTC, to the minute, in the format the engine reads. */
+export const nowStamp = (d = new Date()) => d.toISOString().slice(0, 16).replace("T", " ");
+
+// ---- batch upload
+
+export const CSV_COLUMNS = ["timestamp", "from_bank", "from_account", "to_bank", "to_account", "amount_paid", "payment_currency", "payment_format"];
+
+/** Rows of a CSV (quoted fields, doubled quotes and CRLF handled); blank lines are skipped. */
+export function csvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); cell = "";
+      if (row.some((x) => x.trim() !== "")) rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell);
+  if (row.some((x) => x.trim() !== "")) rows.push(row);
+  return rows;
+}
+
+/** A CSV with a header row of the API's field names (receiving_currency is optional) -> the batch request body, or what is wrong. */
+export function batchPayments(text: string): {payments?: Array<Record<string, string | number>>; error?: string} {
+  const [head, ...rows] = csvRows(text.replace(/^﻿/, ""));
+  if (!head) return {error: "The file is empty."};
+  const cols = head.map((h) => h.trim());
+  const missing = CSV_COLUMNS.filter((c) => !cols.includes(c));
+  if (missing.length) return {error: `The header row is missing: ${missing.join(", ")}.`};
+  if (!rows.length) return {error: "The file has a header row but no payment."};
+  if (rows.length > BATCH_MAX) return {error: `At most ${num(BATCH_MAX)} payments per upload; this file has ${num(rows.length)}.`};
+  const payments: Array<Record<string, string | number>> = [];
+  for (const [i, r] of rows.entries()) {
+    const o: Record<string, string | number> = {};
+    cols.forEach((c, j) => { const v = (r[j] ?? "").trim(); if (v !== "") o[c] = c === "amount_paid" ? Number(v) : v; });
+    if (!(Number(o.amount_paid) > 0)) return {error: `Row ${i + 2}: amount_paid must be a number above 0.`};
+    payments.push(o);
+  }
+  return {payments};
+}

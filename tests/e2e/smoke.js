@@ -632,8 +632,70 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator('#main a[href^="#/alerts/"]').count() > 0, "alert link");
     assert(await page.locator('#main a[href^="#/network?account="]').count() >= 2, "network links");
     assert(await page.locator("#main [data-ev-verify]").count() === 1, "evidence");
-    await page.click('#main a[href^="#/network?account="] >> nth=1');
+    for (const s2 of ["Cascade stages", "Not stored with a payment decision", "device or"]) assert(t.includes(s2), "missing: " + s2);
+    await page.click('#main .kv a[href^="#/network?account="] >> nth=1');
     await page.waitForFunction(() => location.hash.startsWith("#/network?account=COLL01") && document.querySelector("#nw-graph")?._cyreg?.cy?.nodes().length > 0);
+  });
+
+  await check("transactions: column sort sets aria-sort and reorders the loaded page; Back returns focus to the payment's row", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-table tbody tr a");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=time])', "aria-sort") === "descending", "time sorted newest first by default");
+    await page.click("#tx-table [data-sort=amount]");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=amount])', "aria-sort") === "descending", "amount descending");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=time])', "aria-sort") === "none", "time no longer sorted");
+    const amts = (await page.locator("#tx-table tbody td:nth-child(5)").allTextContents()).map((x) => Number(x.replace(/[^\d.]/g, "")));
+    assert(amts.length > 1 && amts.every((a, i) => i === 0 || amts[i - 1] >= a), "amounts descending: " + amts);
+    await page.click("#tx-table [data-sort=amount]");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=amount])', "aria-sort") === "ascending", "second click flips");
+    const id = await page.locator("#tx-table tbody td:nth-child(2) a").nth(1).getAttribute("data-txn");
+    await page.click(`#tx-table a[data-txn="${id}"]`);
+    await page.waitForSelector("#td-h:focus");
+    await page.goBack();
+    await page.waitForFunction((x) => document.activeElement?.dataset?.txn === x, id, {timeout: 5000});
+  });
+
+  await check("transactions: scoring a payment shows the cascade stages and features; Assess answers with the context layer", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-score-form");
+    const fill = async (acct) => { for (const [n, v] of [["from_account", "SMK" + acct], ["to_account", "SMKP" + acct], ["amount_paid", "42"]]) await page.fill(`#tx-score-form [name=${n}]`, v); };
+    await page.click("#tx-score");
+    await page.waitForSelector("#tx-score-err >> text=Payer account is needed.");
+    await fill("1");
+    const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/payment$/.test(x.url())), page.click("#tx-score")]);
+    assert(r.status() === 200, "score status " + r.status());
+    await page.waitForSelector("#tx-score-out .stages");
+    let t = await page.textContent("#tx-score-out");
+    for (const x of ["Scored", "L1 gatekeeper", "L2 XGBoost", "Served risk", "Features at scoring time (31)"]) assert(t.includes(x), "score missing: " + x);
+    await fill("2");
+    const [r2] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/assess$/.test(x.url())), page.click("#tx-assess")]);
+    assert(r2.status() === 200, "assess status " + r2.status());
+    await page.waitForSelector("#tx-score-out >> text=Assessed");
+    t = await page.textContent("#tx-score-out");
+    assert(t.includes("context band") && t.includes("does not return the feature values"), "assess output: " + t.slice(0, 200));
+    await page.fill("#tx-score-form [name=amount_paid]", "-3");
+    await page.click("#tx-score");
+    await page.waitForSelector("#tx-score-err >> text=above 0");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes");
+  });
+
+  await check("transactions: the batch upload is refused in demo mode and the page shows the server's refusal", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-batch");
+    assert((await page.textContent("#tx-batch-demo")).includes("demo_mode_ingress_refused"), "demo note");
+    await page.click("#tx-batch [type=submit]");
+    await page.waitForSelector("#tx-batch-out >> text=Choose a CSV file first.");
+    const head = "timestamp,from_bank,from_account,to_bank,to_account,amount_paid,payment_currency,payment_format";
+    await page.setInputFiles("#tx-batch [name=csv]", {name: "bad.csv", mimeType: "text/csv", buffer: Buffer.from(head + "\n")});
+    await page.click("#tx-batch [type=submit]");
+    await page.waitForSelector("#tx-batch-out >> text=no payment");
+    await page.setInputFiles("#tx-batch [name=csv]", {name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(head + "\n2026-12-07 10:00,011,A1,0300,B1,10,US Dollar,Wire\n")});
+    const n0 = errors.length;
+    const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/payments\/batch$/.test(x.url())), page.click("#tx-batch [type=submit]")]);
+    assert(r.status() === 403, "batch status " + r.status());
+    await page.waitForSelector("#tx-batch-out .msg.err");
+    assert(/demo mode/.test(await page.textContent("#tx-batch-out")), "refusal text: " + await page.textContent("#tx-batch-out"));
+    errors.length = n0;
   });
 
   await check("transactions: links in the alert and network views open in the app, not as raw JSON", async () => {
@@ -1390,7 +1452,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     demoTxn = await page.locator("#tx-table tbody td:nth-child(2) a").first().getAttribute("href");
     await page.click(`#tx-table a[href="${demoTxn}"]`);
     await page.waitForSelector(".risk-box");
-    assert(await page.locator(".bars .bar-row").count() > 0, "SHAP rows");
+    assert(await page.locator(".shap-list progress.shap").count() > 0, "SHAP rows");
     assert(await page.locator(".banner.demo").count() === 1, "demo banner");
     // 503 only from the report check's simulated audit outage, 422 from the refused malformed inputs, 404 from the unknown account
     // the audit searches for, 409 from the replayed nonce

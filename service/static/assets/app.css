@@ -416,3 +416,10 @@ progress.shap.lower::-moz-progress-bar{background:var(--ok-ink)}
   .al-table tbody td.empty{grid-column:1/-1}
   .al-table tbody td.empty::before{display:none}
 }
+
+/* ---- B. Transaction intelligence: cascade stages, scored-feature list */
+.stages{list-style:none;margin:0 0 10px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stages li{display:grid;gap:3px;align-content:start;padding:10px 12px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--surface)}
+.stages .num{font:400 20px/1.2 var(--serif)}
+.feats{grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:8px}
+.feats dd{text-align:right}
