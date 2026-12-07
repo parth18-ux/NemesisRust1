@@ -2,7 +2,7 @@
 import {describe, it, expect} from "vitest";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
-import {cardRows, highlight, historyPath, lureRows, messageBody, newest, LURE_FEATURES} from "../src/lib/scam";
+import {cardRows, highlight, historyPath, lureRows, messageBody, newest, payBody, payShown, LURE_FEATURES} from "../src/lib/scam";
 import * as sf from "../src/lib/scamFacts";
 import type {Fact} from "../src/lib/facts";
 import {SECTIONS} from "../src/workspace/sections";
@@ -83,6 +83,18 @@ describe("request building", () => {
   it("builds the history query with only the filters given", () => {
     expect(historyPath("", "")).toBe("/v2/messages?limit=50");
     expect(historyPath(" UPI ", "high")).toBe("/v2/messages?limit=50&q=UPI&band=high");
+  });
+});
+
+describe("demo payments after a message", () => {
+  const sent = {text: "t", channel: "sms", bank: "0101", account: "W7V01"};
+  it("builds the payment from the message's payer", () => {
+    expect(payBody(sent, "upi", "x@upi", "2026-01-01 10:00")).toEqual({timestamp: "2026-01-01 10:00", from_bank: "0101", from_account: "W7V01", to_bank: "upi", to_account: "x@upi", amount_paid: 2500, payment_format: "ACH"});
+  });
+  it("shows the decision, decision_before_lure, the lure reasons and the prompt", () => {
+    const r = {decision: "hold", band: "high", decision_before_lure: "allow", payer_prompt: "Pause", reasons: [{feature: "Payee named in a scam message", display: "x"}, {feature: "Amount", display: "y"}]};
+    expect(payShown(r)).toEqual({decision: "hold", before: "allow", prompt: "Pause", lure: ["Payee named in a scam message: x"], tone: "p-bad"});
+    expect(payShown({decision: "allow", reasons: []})).toMatchObject({before: "", prompt: "", lure: []});
   });
 });
 

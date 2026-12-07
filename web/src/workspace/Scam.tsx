@@ -8,7 +8,8 @@ import {useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode
 import {api, ApiError, pages} from "../lib/api";
 import {useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
-import {BAND_PILL, CHANNELS, LURE_FEATURES, REGISTRIES, SAMPLES, cardRows, fixed, highlight, historyPath, lureRows, messageBody, newest, num, pct, short, words, type Sent} from "../lib/scam";
+import {BAND_PILL, CHANNELS, LURE_FEATURES, REGISTRIES, SAMPLES, cardRows, fixed, highlight, historyPath, lureRows, messageBody, newest, num, payBody, payShown, pct, short, words, type Sent} from "../lib/scam";
+import {nowStamp} from "../lib/transactions";
 import {SCAM_SOURCES, payeeV2, sanctionsV2, thresholds} from "../lib/scamFacts";
 import {Src} from "../components/Src";
 
@@ -33,6 +34,30 @@ function useAction<T>() {
 // ---------------------------------------------------------------- messages
 
 type Model = {meta?: {model?: string; trained_on?: string}; thresholds?: {caution?: number; high?: number}} | null;
+
+/** The old console's demo payments after a scored message: a new payee, or the UPI id named in the message (POST /v2/payment). */
+function PayAfter({r, sent}: {r: any; sent: Sent}) {
+  const a = useAction<any>();
+  const [to, setTo] = useState("");
+  const upi: string | undefined = r.entities?.upi_ids?.[0];
+  const linked = !!(sent.bank && sent.account);
+  const pay = (bank: string, acct: string) => { setTo(acct); a.run(() => api("/v2/payment", {method: "POST", body: payBody(sent, bank, acct, nowStamp())})); };
+  const o = a.out ? payShown(a.out) : null;
+  return (
+    <div className="sect" id="sc-pay"><h3>Demo payment after this message</h3>
+      {linked ? <>
+        <p className="small muted">Sends a 2,500 ACH payment from {sent.bank}:{sent.account} through POST /api/v2/payment, to show what the lure memory does to the decision.</p>
+        <div className="row-btns">
+          <button className="btn" type="button" id="sc-pay-new" disabled={a.busy} onClick={() => pay("011", "NEW-PAYEE-" + Math.floor(Math.random() * 1e6))}>Then pay a new payee</button>
+          <button className="btn" type="button" id="sc-pay-upi" disabled={a.busy || !upi} title={upi ? undefined : "The message names no UPI id"} onClick={() => upi && pay("upi", upi)}>Pay the UPI ID in the message</button></div>
+        {a.err && <Err text={`Payment not scored: ${a.err}`} />}
+        {o && <div className={`note ${o.tone}`} id="sc-pay-out" role="status"><b>Payment to {to} → <span data-pay-decision>{o.decision}</span></b>
+          {o.before && <> (payment model alone: <span data-pay-before>{o.before}</span>)</>}
+          {o.lure.map((l) => <div key={l} className="small">{l}</div>)}
+          {o.prompt && <div className="small"><i>{o.prompt}</i></div>}</div>}
+      </> : <p className="small muted">Give a payer bank and account above and check the message again to try a payment from that payer.</p>}
+    </div>);
+}
 
 function Result({r, sent, model}: {r: any; sent: Sent; model: Model}) {
   const hl = highlight(sent.text, r.key_phrases);
@@ -73,6 +98,7 @@ function Result({r, sent, model}: {r: any; sent: Sent; model: Model}) {
             {watch ? <li>Its UPI ids, phone numbers and account numbers joined the payee watchlist: a payment to one of them inside the look-back window is raised to at least an analyst hold and carries the reason "{LURE_FEATURES[1]}".</li>
               : <li>No payee identifier in the text, so nothing joined the payee watchlist.</li>}</ul>)}
       </div>
+      <PayAfter r={r} sent={sent} />
     </div>
   );
 }

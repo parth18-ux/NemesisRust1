@@ -21,8 +21,8 @@ during the pilot.
 
 Self-hosted, **no data leaves the bank**: the server, its models and its state run on a host in your network. The
 server makes no outbound calls of its own (no telemetry, no model downloads; the models ship in the repository and the
-binary); its only connection out is to the Redis you configure, if any. In the analyst's browser, the console pages
-load web fonts from Google Fonts and `/docs` loads Swagger UI from jsDelivr; no payment data is in those requests, and
+binary); its only connection out is to the Redis you configure, if any. In the analyst's browser, the `/app` workspace
+loads web fonts from Google Fonts and `/docs` loads Swagger UI from jsDelivr; no payment data is in those requests, and
 your proxy can block them (the pages still work, with fallback fonts).
 The hosted demo at nemesis-rust1.vercel.app is for the walkthrough only; do not send real payments to it.
 
@@ -197,8 +197,8 @@ pilot so the same account always gets the same hash.
 
 The workspace view **Pilot health** (`/app#/pilot`) puts the three daily checks on one page, from the endpoints above:
 drift (score and per-input PSI, band rates against the reference), flagged decisions per UTC day (to compare with the
-agreed review budget) and server latency over the latest 50 live decisions. The console at `/console` shows the live
-feed and drift status (it polls every 5 s). What to do on each signal is in
+agreed review budget) and server latency over the latest 50 live decisions. The dashboard at `/app#/dashboard` shows the live
+feed and drift status. What to do on each signal is in
 [RUNBOOK.md](RUNBOOK.md) sections 0 and 7.
 
 ## 9. Rebuild the drift reference from your own validation period

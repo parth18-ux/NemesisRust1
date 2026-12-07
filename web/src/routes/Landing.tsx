@@ -253,7 +253,7 @@ export default function Landing() {
       <section id="howto">
         <div className="head"><span className="eyebrow">How to</span><h2>Try it in three steps.</h2></div>
         <div className="how">
-          <article className="card"><span className="n">01</span><h3>Load account history</h3><p>Open the live console and load earlier payments, so every account has context, as it would in a bank.</p><a className="btn" href="/console">Open console</a></article>
+          <article className="card"><span className="n">01</span><h3>Load account history</h3><p>Open the dashboard and load earlier payments, so every account has context, as it would in a bank.</p><a className="btn" href="/app#/dashboard">Open dashboard</a></article>
           <article className="card"><span className="n">02</span><h3>Stream recorded payments</h3><p>Recorded test period payments from the synthetic IBM dataset flow through the live path. Watch clears, blocks, reasons and ring cases, checked against ground truth.</p></article>
           <article className="card"><span className="n">03</span><h3>Call the API</h3><p>Score your own payment or account application.</p>
             <pre>{`POST /api/v2/payment
