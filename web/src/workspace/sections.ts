@@ -4,6 +4,8 @@ import type {ComponentType} from "react";
 import Operations from "./Operations";
 import Alerts from "./Alerts";
 import Transactions from "./Transactions";
+import Investigations from "./Investigations";
+import Assistant from "./Assistant";
 import {OPS_SOURCES} from "../lib/opsFacts";
 
 export type Section = {k: string; id: string; name: string; title: string; legacy?: string; page?: ComponentType; sources?: string[]};
@@ -15,8 +17,8 @@ export const SECTIONS: Section[] = [
   {k: "D", id: "behaviour", name: "Behavioural intelligence", title: "Behavioural intelligence", legacy: "behaviour"},
   {k: "E", id: "network", name: "Network intelligence", title: "Network intelligence", legacy: "network"},
   {k: "F", id: "alerts", name: "Alert management", title: "Alert management", page: Alerts},
-  {k: "G", id: "investigations", name: "Investigations", title: "Investigations", legacy: "investigations"},
-  {k: "H", id: "assistant", name: "AI-assisted investigation", title: "AI-assisted investigation", legacy: "assistant"},
+  {k: "G", id: "investigations", name: "Investigations", title: "Investigations", page: Investigations},
+  {k: "H", id: "assistant", name: "AI-assisted investigation", title: "AI-assisted investigation", page: Assistant},
   {k: "I", id: "reports", name: "Reports and evidence", title: "Reports and evidence", legacy: "reports"},
   {k: "J", id: "pilot", name: "Operations", title: "Operations · pilot health", page: Operations, sources: OPS_SOURCES},
 ];

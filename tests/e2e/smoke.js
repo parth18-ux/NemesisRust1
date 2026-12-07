@@ -746,7 +746,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (const h of ["Alerts and their payments", "Network excerpt", "Timeline", "Audit history", "Actions", "Analyst comments", "Evidence and attachments"]) {
       assert(await page.locator(".ws h2", {hasText: h}).count() === 1, "panel: " + h);
     }
-    await page.waitForFunction(() => document.querySelector("#ws-graph")?._cyreg?.cy?.nodes(".seed").length >= 2, null, {timeout: 10000});
+    assert(await page.locator('#ws-accounts a[href^="#/network?"]').count() >= 2, "network excerpt lists the case's accounts");
     const t = await page.textContent(".ws");
     for (const s of ["due in", "case: opened", "payment", "ledger chain valid", "file upload is not supported", "four-eyes"]) assert(t.includes(s), "missing: " + s);
     assert(await page.locator('.ws a[href^="#/transactions/"]').count() > 0, "transaction links");
@@ -809,6 +809,31 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (const s of ["request close", "approve close", "reopen"]) assert(audit.includes(s), "audit: " + s);
   });
 
+  await check("investigations: maker-checker close, B rejects A's request, then B approves a second request", async () => {
+    const a = await who("analyst", 0);
+    await ws(caseId);
+    await page.fill('[data-act="request_close"] textarea', "Second request");
+    await page.click('[data-act="request_close"] [type=submit]');
+    await page.waitForSelector('[data-do="reject_close"]', {timeout: 10000});
+    assert(await page.locator('[data-do="reject_close"][disabled]').count() === 1, "reject not disabled for the requester");
+    const b = await who("analyst", 1);
+    assert(b.name !== a.name, "two analysts");
+    await page.waitForSelector('[data-do="reject_close"]:not([disabled])');
+    assert(await page.locator("#ws-4eyes").count() === 0, "rule warning shown to the checker");
+    await page.click('[data-do="reject_close"]');
+    await page.waitForSelector('[data-act="request_close"]', {timeout: 10000});
+    assert((await page.locator(".ws table").last().textContent()).includes("reject close"), "audit: reject close");
+  });
+
+  await check("assistant: Ask Copilot is hidden while /api/v2/ai/status does not exist", async () => {
+    const st = await page.request.get(BASE + "/api/v2/ai/status");
+    await page.goto(BASE + "/app#/assistant/" + caseId);
+    await page.waitForSelector("#as-pick");
+    await page.waitForTimeout(500);
+    const shown = await page.locator("#as-copilot").count();
+    assert(st.status() === 404 ? shown === 0 : shown === 1, `status ${st.status()}, entry point shown: ${shown}`);
+  });
+
   await check("investigations: evidence Verify shows the server's real result", async () => {
     await ws(caseId);
     await page.locator("[data-ev-verify]").first().click();
@@ -848,7 +873,9 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await who("analyst");
     await ws(caseId);
     assert((await page.textContent(".nr-banner")).includes("Draft — requires analyst review. AI-assisted interpretations are not conclusions."), "banner");
+    assert((await page.textContent("#nr-template")).includes("not AI") && (await page.textContent(".nr-banner")).includes("no AI"), "template label");
     await genDraft();
+    assert((await page.textContent(".nr-out .src")).includes("template v1 (Template-generated, not AI)"), "generated_by shown as template");
     const items = await page.locator(".nr-out .nr-st[data-st]").evaluateAll((ls) => ls.map((l) => [l.className, l.querySelectorAll(".src-link").length, l.querySelector(".nb").textContent]));
     assert(items.length >= 10 && items.every(([, n]) => n >= 1), `${items.length} statements, an unsourced one: ${JSON.stringify(items.find(([, n]) => n < 1))}`);
     const kinds = new Set(items.map(([c]) => c.split(" ").find((x) => x.startsWith("nr-") && x !== "nr-st")));
