@@ -44,7 +44,8 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
     return () => { if (scrim) { scrim.hidden = true; scrim.removeEventListener("click", onClose); } };
   }, [onClose]);
   // focus goes back to what opened the drawer, in the same commit that removes it
-  useEffect(() => () => returnTo.current?.focus?.(), [returnTo]);
+  // a deep-linked drawer has no opener: fall back to the main region
+  useEffect(() => () => (returnTo.current ?? document.getElementById("main"))?.focus?.(), [returnTo]);
   // Escape closes wherever focus is (a button disabled while saving drops focus to the page); an open dialog takes Escape itself
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) onClose(); };
