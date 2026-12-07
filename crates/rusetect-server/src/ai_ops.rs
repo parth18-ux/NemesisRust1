@@ -95,9 +95,8 @@ fn handles(app: &AppRef) -> (Option<Arc<Router>>, Option<Arc<Durable>>) {
 
 /// Install the configuration stored in Redis, the authority, whenever there is one; with none (Redis restarted without
 /// persistence) keep these routes at revision 0, which is what the compare-and-set expects. Ok(false): Redis did not answer.
-/// shortcut: an instance picks up another instance's change only here (status, config GET/PUT); a task routed before
-/// that uses this instance's copy. Upgrade by syncing before each task once AI-04 routes tasks.
-fn sync(r: &Router, d: &Durable) -> Result<bool, ApiError> {
+/// Also run before each copilot turn, so a task uses the routes in force.
+pub(crate) fn sync(r: &Router, d: &Durable) -> Result<bool, ApiError> {
     let raw: Option<String> = match d.with_con(|c| redis::cmd("GET").arg(d.prefixed(CONFIG_KEY)).query(c)) {
         Ok(v) => v,
         Err(e) => {

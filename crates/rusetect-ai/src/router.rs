@@ -54,9 +54,11 @@ pub struct CallMeta {
     pub usage: Usage,
 }
 
-/// One streamed item: a provider delta, then `Done` once the stream ended well.
+/// One streamed item: `Start` names the target that answers (before its first delta), then provider deltas, then
+/// `Done` once the stream ended well.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Routed {
+    Start(Target),
     Delta(Delta),
     Done(CallMeta),
 }
@@ -336,6 +338,9 @@ impl Router {
                 continue;
             }
             // the first delta is out: from here an error ends the stream, it never falls back
+            if tx.send(Ok(Routed::Start(t.clone()))).await.is_err() {
+                return Ok(()); // the caller stopped reading; `call` records the cancellation
+            }
             loop {
                 match item {
                     Ok(d) => {
@@ -593,14 +598,14 @@ mod tests {
         // before the first delta: fall back to b
         let r = router(Script::new("a", vec![err(unavailable())]), Script::new("b", vec![text("from b")]));
         let got: Vec<_> = r.stream(Profile::Fast, &req()).collect().await;
-        assert_eq!(got[0], Ok(Routed::Delta(Delta::Text("from b".into()))));
+        assert_eq!(got[..2], [Ok(Routed::Start(Target { provider: "b".into(), model: "claude-haiku-5-5".into() })), Ok(Routed::Delta(Delta::Text("from b".into())))]);
         let Some(Ok(Routed::Done(meta))) = got.last() else { panic!("{got:?}") };
         assert_eq!((meta.provider.as_str(), meta.fallback_from.as_deref(), meta.usage.output_tokens), ("b", Some("a:claude-opus-5-5"), 5));
         // after the first delta: the error ends the stream and b is never called
         let b = Script::new("b", vec![text("from b")]);
         let r = router(Script::new("a", vec![vec![Ok(Delta::Text("par".into())), Err(unavailable())]]), b.clone());
         let got: Vec<_> = r.stream(Profile::Fast, &req()).collect().await;
-        assert_eq!(got, [Ok(Routed::Delta(Delta::Text("par".into()))), Err(RouterError::Provider(unavailable()))]);
+        assert_eq!(got[1..], [Ok(Routed::Delta(Delta::Text("par".into()))), Err(RouterError::Provider(unavailable()))]);
         assert_eq!(b.calls.load(Ordering::SeqCst), 0);
     }
 
@@ -669,6 +674,7 @@ mod tests {
         assert_eq!((last().provider.as_str(), last().outcome, last().output_tokens), ("a", "cancelled", 0));
         let q = req();
         let mut s = r.stream(Profile::Fast, &q);
+        assert!(matches!(s.next().await, Some(Ok(Routed::Start(_)))));
         assert_eq!(s.next().await, Some(Ok(Routed::Delta(Delta::Text("par".into())))));
         assert!(matches!(s.next().await, Some(Ok(Routed::Delta(Delta::Usage(_))))));
         assert!(s.next().now_or_never().is_none(), "the provider hangs");

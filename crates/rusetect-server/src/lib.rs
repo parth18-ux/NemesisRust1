@@ -24,6 +24,7 @@
 #![allow(clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
 pub mod ai;
 pub mod ai_ops;
+pub mod copilot;
 pub mod inputs;
 pub mod intel;
 pub mod live;
@@ -497,6 +498,7 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/demo/next", post(demo_next))
         .route("/v2/ai/status", get(ai_ops::status))
         .route("/v2/ai/config", get(ai_ops::config_get).put(ai_ops::config_put))
+        .route("/v2/ai/copilot", post(copilot::copilot))
         .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()
         .route("/", get(|s| page(s, "index.html")))

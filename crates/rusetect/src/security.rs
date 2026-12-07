@@ -124,6 +124,9 @@ pub fn gate(keys: &Keys, method: &str, path: &str, key: Option<&str>) -> Result<
     if path == "/v2/ai/config" {
         return if role == "supervisor" { Ok(()) } else { Err((403, "the AI configuration needs a supervisor key")) };
     }
+    if path == "/v2/ai/copilot" {
+        return Ok(()); // a read by any role: its tools are GETs that pass this gate again with the caller's key
+    }
     if path.starts_with("/v2/demo/") {
         return if role == "supervisor" { Ok(()) } else { Err((403, "demo reset and replay need a supervisor key")) };
     }
@@ -292,6 +295,8 @@ mod tests {
         assert_eq!(gate(&keys, "POST", "/v2/payment", None), Err((401, "missing or unknown X-Analyst-Key")));
         assert_eq!(gate(&keys, "GET", "/v2/campaigns", Some("nope")).unwrap_err().0, 401);
         assert!(gate(&keys, "GET", "/v2/alerts/A1/evidence", Some("k-viewer")).is_ok(), "a viewer reads");
+        assert!(gate(&keys, "POST", "/v2/ai/copilot", Some("k-viewer")).is_ok(), "the copilot is a read");
+        assert_eq!(gate(&keys, "POST", "/v2/ai/copilot", None).unwrap_err().0, 401);
         assert_eq!(gate(&keys, "POST", "/v2/payment", Some("k-viewer")).unwrap_err().0, 403, "a viewer never writes");
         assert_eq!(gate(&keys, "POST", "/v2/alerts/A1/customer", Some("k-viewer")).unwrap_err().0, 403);
         assert!(gate(&keys, "POST", "/v2/payment", Some("k-channel")).is_ok());

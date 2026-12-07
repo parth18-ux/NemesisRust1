@@ -17,6 +17,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 # already in the tree through reqwest: spawns the shared-store write of a call dropped mid-way
 tokio = { version = "1", default-features = false, features = ["rt"] }
 
+[features]
+# MockProvider for other crates' tests
+mock = []
+
 [dev-dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "net", "time"] }

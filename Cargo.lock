@@ -1431,6 +1431,7 @@ dependencies = [
  "csv",
  "fancy-regex",
  "flate2",
+ "futures-util",
  "glob",
  "hex",
  "hmac",
