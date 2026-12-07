@@ -3,6 +3,7 @@
 import {useEffect, useState} from "react";
 import type {Fact} from "../lib/facts";
 import * as o from "../lib/opsFacts";
+import {simulation, typingTest} from "../lib/behaviourFacts";
 
 function* walk(x: unknown): Generator<Fact<unknown>> {
   if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) yield x as Fact<unknown>;
@@ -10,7 +11,7 @@ function* walk(x: unknown): Generator<Fact<unknown>> {
   else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
 }
 const keys = new Map<string, Set<string>>();
-for (const f of walk([o.restored, o.rolledBack, o.rehearsal, o.loadTest, o.livePath, o.exceptions])) {
+for (const f of walk([o.restored, o.rolledBack, o.rehearsal, o.loadTest, o.livePath, o.exceptions, typingTest, simulation])) {
   if (!keys.has(f.source)) keys.set(f.source, new Set());
   keys.get(f.source)!.add(f.key.replace(/\.\d+\./g, ".#.").replace(/\.\d+$/, ".#"));
 }
@@ -21,7 +22,7 @@ function captions(): string[] {
   return [...new Set(t)].map((s) => (s.length > 200 ? s.slice(0, 197) + "…" : s));
 }
 
-export function SourcesPanel({files, watch}: {files?: string[]; watch: unknown}) {
+export function SourcesPanel({files, live, watch}: {files?: string[]; live?: string; watch: unknown}) {
   const [caps, setCaps] = useState<string[]>([]);
   useEffect(() => {
     if (files) return;
@@ -43,7 +44,7 @@ export function SourcesPanel({files, watch}: {files?: string[]; watch: unknown})
             <li key={file} id={`src-${i + 1}`}><span className="n">{i + 1}</span><code>{file}</code>
               <div className="keys">{[...(keys.get(file) ?? [])].join(" · ")}</div></li>
           ))}
-          <li><span className="n">{files.length + 1}</span><code>GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/dashboard?bucket=day</code><div className="keys">read live from this server</div></li>
+          <li><span className="n">{files.length + 1}</span><code>{live ?? "GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/dashboard?bucket=day"}</code><div className="keys">read live from this server</div></li>
         </ol>
       </> : <>
         <p className="lead">The figures in this section cite their source in the caption under them; the same captions are listed here.</p>
