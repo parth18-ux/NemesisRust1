@@ -13,7 +13,7 @@
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
-//!   /api/v2/ai/status    AI gateway status (ai.rs); /api/v2/ai/copilot (copilot.rs); /api/v2/ai/runs/* agentic runs (runs.rs); other /api/v2/ai/* paths are 404
+//!   /api/v2/ai/status    AI gateway status (ai.rs); /api/v2/ai/copilot (copilot.rs); /api/v2/ai/intel/query (intel_query.rs); /api/v2/ai/runs/* agentic runs (runs.rs); other /api/v2/ai/* paths are 404
 //!   /api/v2/onboard      L0 onboarding gate for a new account application (Feedzai BAF schema)
 //!   /docs                OpenAPI docs (Swagger UI), /openapi.json
 //!
@@ -28,6 +28,7 @@ pub mod ai_ops;
 pub mod copilot;
 pub mod inputs;
 pub mod intel;
+pub mod intel_query;
 pub mod live;
 pub mod openapi;
 pub mod runs;
@@ -507,6 +508,7 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/ai/status", get(ai_ops::status))
         .route("/v2/ai/config", get(ai_ops::config_get).put(ai_ops::config_put))
         .route("/v2/ai/copilot", post(copilot::copilot))
+        .route("/v2/ai/intel/query", post(intel_query::query))
         .route("/v2/ai/runs", post(runs::create))
         .route("/v2/ai/runs/{run_id}", get(runs::read))
         .route("/v2/ai/runs/{run_id}/advance", post(runs::advance))
@@ -914,7 +916,7 @@ fn assess(s: &mut AppState, a: &AssessIn, d: &Payment) -> ApiResult {
 
 /// Largest page of GET /v2/alerts and GET /v2/audit, and their default page size.
 const PAGE_MAX: i64 = 200;
-const ALERT_SORTS: [&str; 10] = ["time", "score", "id", "priority", "assignee", "status", "source", "typology", "entity", "txn"];
+pub(crate) const ALERT_SORTS: [&str; 10] = ["time", "score", "id", "priority", "assignee", "status", "source", "typology", "entity", "txn"];
 
 /// True when an alert came from /api/v2/assess on a demo-mode instance (demo keys, public replay and fixtures); alerts
 /// from the signed webhook are a bank's events and never demo.

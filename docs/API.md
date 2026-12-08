@@ -14,7 +14,7 @@ review desk already hold, and each response says where it came from.
 | --- | --- | --- |
 | `GET /api/v2/dashboard`, `/alerts`, `/transactions`, `/transactions/{id}`, `/graph`, `/investigations`, `/investigations/{id}`, `/investigations/{id}/narrative`, `/messages`, `/whoami` | open (`/whoami` needs a key) | `X-Analyst-Key` of any role (viewer, channel, analyst, supervisor); else `401` |
 | `POST /api/v2/alerts/{id}/triage`, `/investigations`, `/investigations/{id}/actions` | a demo analyst or supervisor key | analyst or supervisor key; viewer and channel get `403`, no key `401` |
-| `POST /api/v2/ai/copilot` | open (needs AI configured) | `X-Analyst-Key` of any role and a fresh `X-Nonce`; its tools read with the same key |
+| `POST /api/v2/ai/copilot`, `/ai/intel/query` | open (needs AI configured) | `X-Analyst-Key` of any role and a fresh `X-Nonce`; their reads use the same key |
 | `POST /api/v2/ai/runs`, `/ai/runs/{id}/advance`, `/pause`, `/resume`, `/cancel`, `/checkpoints/{cid}/approve`, `/reject`, `/performed` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key and a fresh `X-Nonce`; viewer and channel `403`; reads during `advance` use the caller's key |
 | `GET /api/v2/ai/runs/{id}` | open | `X-Analyst-Key` of any role |
 | `POST /api/v2/demo/reset`, `/demo/next` | open | refused to every role: `403` with `detail.code` `demo_route_refused` for a supervisor (the reset would clear the audit log), `403` for other roles, no key `401` |
@@ -279,6 +279,19 @@ or `error`). The model reads only through the allowlisted GET routes of this pag
 with the caller's own key, writes nothing, and every statement it keeps cites an id or route a read returned in the
 same turn. `503 {"ai":"not_configured"}` without an AI route. Text is plain (no HTML). Full contract, limits and
 redaction: [AI.md](AI.md) section 4.
+
+## POST /api/v2/ai/intel/query
+
+Asks a question in plain language over the stored data: body `{"question", "scope"?: {"account"?, "bank"?, "case_id"?,
+"from"?, "to"?}}`. The model only translates the question into a plan of at most 4 reads over `/v2/alerts`,
+`/v2/transactions`, `/v2/graph`, `/v2/cases`, `/v2/investigations/{id}`, `/v2/dashboard` and `/v2/stats`, with typed,
+bounded parameters (no paths, no SQL); the server validates it (`422 invalid_plan`, nothing run, when it fails), applies
+the scope, runs the reads with the caller's key and asks the model to answer from the results. The answer is `{plan,
+results_summary[], statements[{id, type, text, sources}], statements_dropped, limitations[], synthetic, provider,
+model, run_id, ledger_seq, ...}`: every statement cites an id or read a step returned, and `limitations` (written by
+the server) says what the backend does not hold (devices, IP addresses, locations, balances, KYC) or did not read
+(further pages, graph bounds). `503 {"ai":"not_configured"}` without an AI route. Full contract: [AI.md](AI.md)
+section 6.
 
 ## Agentic runs: /api/v2/ai/runs
 

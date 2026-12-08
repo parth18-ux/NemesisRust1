@@ -124,8 +124,8 @@ pub fn gate(keys: &Keys, method: &str, path: &str, key: Option<&str>) -> Result<
     if path == "/v2/ai/config" {
         return if role == "supervisor" { Ok(()) } else { Err((403, "the AI configuration needs a supervisor key")) };
     }
-    if path == "/v2/ai/copilot" {
-        return Ok(()); // a read by any role: its tools are GETs that pass this gate again with the caller's key
+    if path == "/v2/ai/copilot" || path == "/v2/ai/intel/query" {
+        return Ok(()); // a read by any role: its tools (the query's plan steps) are GETs that pass this gate again with the caller's key
     }
     if (path == "/v2/ai/runs" || path.starts_with("/v2/ai/runs/")) && !matches!(method, "GET" | "HEAD" | "OPTIONS") {
         // creating, advancing or deciding on an agentic run; its reads pass this gate again with the caller's key
@@ -301,6 +301,8 @@ mod tests {
         assert!(gate(&keys, "GET", "/v2/alerts/A1/evidence", Some("k-viewer")).is_ok(), "a viewer reads");
         assert!(gate(&keys, "POST", "/v2/ai/copilot", Some("k-viewer")).is_ok(), "the copilot is a read");
         assert_eq!(gate(&keys, "POST", "/v2/ai/copilot", None).unwrap_err().0, 401);
+        assert!(gate(&keys, "POST", "/v2/ai/intel/query", Some("k-viewer")).is_ok(), "the intel query is a read");
+        assert_eq!(gate(&keys, "POST", "/v2/ai/intel/query", None).unwrap_err().0, 401);
         for p in ["/v2/ai/runs", "/v2/ai/runs/r1/advance", "/v2/ai/runs/r1/checkpoints/c1/approve"] {
             assert_eq!(gate(&keys, "POST", p, Some("k-viewer")).unwrap_err().0, 403, "{p}");
             assert_eq!(gate(&keys, "POST", p, Some("k-channel")).unwrap_err().0, 403, "{p}");

@@ -324,6 +324,11 @@ pub(crate) fn id_segment(s: &str) -> bool {
 
 /// The dispatcher's rule: GET only, and the path (before `?`) on [`ALLOWLIST`] with plain id segments and a plain query.
 pub fn check_tool(method: &str, path: &str) -> Result<(), &'static str> {
+    check_on(&ALLOWLIST, method, path)
+}
+
+/// [`check_tool`] against another allowlist (the intel query's).
+pub(crate) fn check_on(allow: &[&str], method: &str, path: &str) -> Result<(), &'static str> {
     if method != "GET" {
         return Err("only GET requests are allowed: the copilot cannot change anything");
     }
@@ -332,7 +337,7 @@ pub fn check_tool(method: &str, path: &str) -> Result<(), &'static str> {
         return Err("the query string has characters that are not allowed");
     }
     let segs: Vec<&str> = p.split('/').collect();
-    let on_list = ALLOWLIST.iter().any(|pat| {
+    let on_list = allow.iter().any(|pat| {
         let ps: Vec<&str> = pat.split('/').collect();
         ps.len() == segs.len() && ps.iter().zip(&segs).all(|(a, b)| if *a == "*" { id_segment(b) } else { a == b })
     });
@@ -350,7 +355,11 @@ pub struct Caller {
 /// Run one tool request in-process through the whole app (`build_app`), so the key gate and the handler's own checks
 /// apply to the caller's key exactly as over HTTP. Err: refused by [`check_tool`]; Ok: (HTTP status, JSON body).
 pub async fn dispatch(app: &AppRef, caller: &Caller, method: &str, path: &str) -> Result<(u16, Value), &'static str> {
-    check_tool(method, path)?;
+    dispatch_on(&ALLOWLIST, app, caller, method, path).await
+}
+
+async fn dispatch_on(allow: &[&str], app: &AppRef, caller: &Caller, method: &str, path: &str) -> Result<(u16, Value), &'static str> {
+    check_on(allow, method, path)?;
     let mut b = Request::builder().method("GET").uri(format!("/api{path}"));
     if let Some(k) = &caller.key {
         b = b.header("x-analyst-key", k);
@@ -370,12 +379,18 @@ pub async fn dispatch(app: &AppRef, caller: &Caller, method: &str, path: &str) -
     })
 }
 
-/// One `api_get` call: (content for the model, ok, summary for the caller, refs this result adds)
+/// One `api_get` call on [`ALLOWLIST`]: (content for the model, ok, summary for the caller, refs this result adds)
 pub(crate) async fn api_get(app: &AppRef, caller: &Caller, red: &mut Redactor, redact: bool, args: &Value) -> (String, bool, String, Vec<String>) {
+    api_get_on(&ALLOWLIST, app, caller, red, redact, args).await.0
+}
+
+/// [`api_get`] against another allowlist; also returns the unredacted body read (Null when refused or not JSON).
+pub(crate) async fn api_get_on(allow: &[&str], app: &AppRef, caller: &Caller, red: &mut Redactor, redact: bool, args: &Value)
+                               -> ((String, bool, String, Vec<String>), Value) {
     let path = args["path"].as_str().unwrap_or("");
     let method = args["method"].as_str().unwrap_or("GET");
-    match dispatch(app, caller, method, path).await {
-        Err(why) => (format!("refused: {why}"), false, format!("refused: {why}"), vec![]),
+    match dispatch_on(allow, app, caller, method, path).await {
+        Err(why) => ((format!("refused: {why}"), false, format!("refused: {why}"), vec![]), Value::Null),
         Ok((status, body)) => {
             let ok = (200..300).contains(&status);
             let mut ids = BTreeSet::new();
@@ -383,7 +398,7 @@ pub(crate) async fn api_get(app: &AppRef, caller: &Caller, red: &mut Redactor, r
                 collect_ids(&body, &mut ids);
                 ids.insert(format!("GET {path}"));
             }
-            let shown = if redact { red.json(&body) } else { body };
+            let shown = if redact { red.json(&body) } else { body.clone() };
             let full = shown.to_string();
             let text = cut(&full, TOOL_RESULT_BYTES);
             let truncated = text.len() < full.len();
@@ -391,7 +406,7 @@ pub(crate) async fn api_get(app: &AppRef, caller: &Caller, red: &mut Redactor, r
             let hidden_refs: Vec<String> = refs.iter().map(|r| if redact { red.text(r) } else { r.clone() }).collect();
             let content = format!("HTTP {status}{}\nrefs you may cite: {}\n{text}", if truncated { " (cut at 32 KB)" } else { "" },
                                   serde_json::to_string(&hidden_refs).unwrap_or_default());
-            (content, ok, format!("GET {path}: HTTP {status}, {} bytes{}", full.len(), if truncated { ", cut at 32 KB" } else { "" }), refs)
+            ((content, ok, format!("GET {path}: HTTP {status}, {} bytes{}", full.len(), if truncated { ", cut at 32 KB" } else { "" }), refs), body)
         }
     }
 }
@@ -495,10 +510,10 @@ pub const MAX_TURNS_PER_KEY: usize = 2;
 static BUSY: LazyLock<Mutex<HashMap<[u8; 32], usize>>> = LazyLock::new(Mutex::default);
 
 /// A running turn's place under [`MAX_TURNS_PER_KEY`], keyed by the key's SHA-256; given back on drop.
-struct Slot([u8; 32]);
+pub(crate) struct Slot([u8; 32]);
 
 impl Slot {
-    fn take(bucket: &str) -> Option<Slot> {
+    pub(crate) fn take(bucket: &str) -> Option<Slot> {
         use sha2::{Digest, Sha256};
         let h: [u8; 32] = Sha256::digest(bucket.as_bytes()).into();
         let mut m = BUSY.lock().unwrap_or_else(|p| p.into_inner());
@@ -512,7 +527,7 @@ impl Slot {
 }
 
 /// The concurrency bucket: the analyst key, or for an unkeyed caller the same client identity the rate limiter uses.
-fn bucket(key: Option<&str>, peer: Option<&ConnectInfo<SocketAddr>>, forwarded: Option<&str>, trust_proxy: bool) -> String {
+pub(crate) fn bucket(key: Option<&str>, peer: Option<&ConnectInfo<SocketAddr>>, forwarded: Option<&str>, trust_proxy: bool) -> String {
     match key {
         Some(k) => format!("key:{k}"),
         None => {
