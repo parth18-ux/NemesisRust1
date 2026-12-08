@@ -10,6 +10,7 @@ import {getKey, setKey} from "../lib/api";
 import {Chips} from "../components/Chips";
 import {SECTIONS, sectionOf} from "./sections";
 import {SourcesPanel} from "./SourcesPanel";
+import {AskCopilotButton, CopilotHost} from "./Copilot";
 
 /** Where a top-bar search goes: the payments list filtered by the account text. */
 export const searchHash = (q: string) => `#/transactions?${new URLSearchParams({account: q.trim()})}`;
@@ -68,6 +69,7 @@ export default function Workspace() {
             <a href="/report">Benchmark report</a><a href="/docs">API docs</a>
           </nav>
           <div className="top-end">
+            <AskCopilotButton />
             <form className="top-search" role="search" onSubmit={(e) => { e.preventDefault(); if (query.trim()) location.hash = searchHash(query); }}>
               <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search payments by account" aria-label="Search payments by account" />
             </form>
@@ -100,6 +102,7 @@ export default function Workspace() {
         </div>
         <SourcesPanel files={sec.sources} facts={sec.facts} live={sec.live} watch={`${sec.id}:${rev}`} />
       </div>
+      <CopilotHost />
       <div id="scrim" hidden />
       <div id="toast" role="status" aria-live="polite" />
     </>

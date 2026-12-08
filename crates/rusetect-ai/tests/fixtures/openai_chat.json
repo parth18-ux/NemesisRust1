@@ -1,0 +1,6 @@
+{"_fixture": "hand-made, following the documented Chat Completions response format; not a recorded provider response",
+ "id": "chatcmpl-fixture01", "object": "chat.completion", "created": 1765000000, "model": "gpt-test",
+ "choices": [{"index": 0, "finish_reason": "tool_calls",
+   "message": {"role": "assistant", "content": "Checking.", "refusal": null,
+     "tool_calls": [{"id": "call_abc", "type": "function", "function": {"name": "lookup", "arguments": "{\"acct\":\"7\"}"}}]}}],
+ "usage": {"prompt_tokens": 82, "completion_tokens": 17, "total_tokens": 99}}

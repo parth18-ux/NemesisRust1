@@ -1,0 +1,5 @@
+: hand-made, following the documented streamGenerateContent?alt=sse format; not a recorded provider response
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Checking"}]},"index":0}],"usageMetadata":{"promptTokenCount":90,"candidatesTokenCount":4,"totalTokenCount":94},"modelVersion":"gemini-test"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":" the account."}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":90,"candidatesTokenCount":12,"totalTokenCount":102},"modelVersion":"gemini-test"}
+

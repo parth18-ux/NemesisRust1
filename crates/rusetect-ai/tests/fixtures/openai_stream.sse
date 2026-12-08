@@ -1,0 +1,17 @@
+: hand-made, following the documented Chat Completions streaming (SSE) format; not a recorded provider response
+data: {"id":"chatcmpl-fixture01","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"role":"assistant","content":"Checking"},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture01","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"content":"."},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture01","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"lookup","arguments":""}}]},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture01","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"acct\":"}}]},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture01","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"7\"}"}}]},"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture01","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":null}
+
+data: {"id":"chatcmpl-fixture01","object":"chat.completion.chunk","model":"gpt-test","choices":[],"usage":{"prompt_tokens":82,"completion_tokens":17,"total_tokens":99}}
+
+data: [DONE]
+
