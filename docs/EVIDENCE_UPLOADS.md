@@ -42,7 +42,7 @@ Roles are checked by the gate and again in each handler, so demo mode is covered
 
 | Deployment | Configure | Backend | Limit | Notes |
 |---|---|---|---|---|
-| Standalone or Docker (`deploy/`) | `RUSETECT_UPLOAD_DIR=/data/uploads` | Filesystem: `{sha256}.bin` and `{sha256}.meta` in that directory, created with mode 0700 | 8 MB | Put the directory on an encrypted, backed-up volume that only the service user can read. Several instances need a shared volume |
+| Standalone or Docker (`deploy/`) | `RUSETECT_UPLOAD_DIR=/data/uploads` | Filesystem: `{sha256}.bin` and `{sha256}.meta` (mode 0600) in that directory; a missing directory is created with mode 0700, an existing one keeps its permissions | 8 MB | Put the directory on an encrypted, backed-up volume that only the service user can read. Several instances need a shared volume |
 | Vercel | `RUSETECT_UPLOAD_STORE=redis` (with `REDIS_URL` or `KV_URL`) | Redis keys `{prefix}evidence:{sha256}.bin` / `.meta`, set with `EX` = the retention | 4 MB | Vercel caps a request body at 4.5 MB, so larger files cannot reach the function at all. Each upload uses Redis memory until it expires: watch the Upstash quota (RUNBOOK section 2) |
 | Either, unconfigured | neither variable | none | none | Uploads off: `503 {"evidence": "not_configured"}` |
 
@@ -65,8 +65,13 @@ leaves uploads off with one stderr line.
 
 `RUSETECT_UPLOAD_TTL_DAYS`, default 30 (a value that is not a whole number from 1 keeps the default, with one stderr
 line). Redis deletes expired keys itself. On the filesystem a file older than the retention (by modification time) is
-deleted on access, by a sweep at start-up and by a sweep on every upload. A supervisor can delete an upload at any time
-(`DELETE`, ledgered as `evidence_delete`).
+deleted on access, by a sweep at start-up and by a sweep on every upload. The sweep deletes only the store's own names
+(`{sha256}.bin`, `{sha256}.meta` and `.{sha256}.*` temporary files), never other files in the directory. A supervisor
+can delete an upload at any time (`DELETE`, ledgered as `evidence_delete`).
+
+Uploading identical content again (same sha256) keeps the first upload's `uploaded_by`, `case_id` and `uploaded_at`;
+the new upload is still ledgered with its own uploader and case. The stored copy is rewritten, so its retention restarts
+from the new upload (`expires_at` moves forward).
 
 ## Ledger
 
@@ -83,7 +88,11 @@ extracted text enters the ledger.
   means the bank accepts that customer data in uploads leaves for that provider.
 - Uploaded content goes only into the user message, never the system prompt, and the extraction call has no tools.
 - Extracted statements are labelled `extracted_unverified`, each quote is checked on its cited page or line
-  (`verified` or `location_unverified`), and nothing is merged into a verified record.
+  (`verified` or `location_unverified`), and nothing is merged into a verified record. A quote shorter than 8
+  characters (case folded, whitespace collapsed) is always `location_unverified`, since it could match almost anywhere.
+- PDF text is read with limits: 16 MB decompressed per stream while loading and per page while extracting text, at most
+  500 pages, at most 32 MB of page text in total (many pages can share one content stream). When a limit trips, or the
+  text cannot be read, no quote is checked: every quote is `location_unverified` and `limitations` says why.
 
 ## Decisions pending for Parth
 
@@ -98,7 +107,8 @@ extracted text enters the ledger.
 
 ## Known limits
 
-- lopdf has no decompression limit, so a crafted PDF (within the 8 MB cap) can use a lot of memory while its text is
-  read for an extraction. Move PDF parsing to a worker with a memory cap if uploads come from outside the bank.
+- PDF parsing runs in the server process. The limits above bound memory, not CPU time: a crafted PDF can make an
+  extraction slow (up to 500 pages each decompressing up to 16 MB). Move PDF parsing to a worker with memory and time
+  caps if uploads come from outside the bank.
 - Images cannot be checked: every quote from an image is `location_unverified`.
 - The filesystem backend relies on file modification times; a copy that resets them extends retention.

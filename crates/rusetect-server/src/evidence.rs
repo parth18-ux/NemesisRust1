@@ -49,7 +49,8 @@ pub trait BlobStore: Send + Sync {
 }
 
 /// A directory; a file older than the TTL (by modification time) is deleted on access and by [`BlobStore::sweep`], which
-/// runs at start-up and on every upload.
+/// runs at start-up and on every upload and touches only the store's own names (`{sha256}.bin`, `{sha256}.meta` and
+/// their `.{sha256}.*` temporary files). A missing directory is created 0700; an existing one keeps its permissions.
 pub struct FsStore {
     dir: PathBuf,
     ttl: Duration,
@@ -57,12 +58,10 @@ pub struct FsStore {
 
 impl FsStore {
     pub fn new(dir: PathBuf, ttl: Duration) -> io::Result<FsStore> {
-        std::fs::create_dir_all(&dir)?;
+        let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        }
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.recursive(true).create(&dir)?;
         let s = FsStore { dir, ttl };
         s.sweep();
         Ok(s)
@@ -72,13 +71,24 @@ impl FsStore {
         let age = std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
         age.is_some_and(|a| a >= self.ttl)
     }
+}
 
+/// Whether a directory entry is one the store wrote: `{sha256}.bin`, `{sha256}.meta` or a `.{sha256}.*` temporary file.
+fn ours(n: &str) -> bool {
+    let tmp = n.strip_prefix('.').and_then(|r| r.split_once('.')).is_some_and(|(s, _)| is_sha(s));
+    tmp || n.strip_suffix(".bin").or_else(|| n.strip_suffix(".meta")).is_some_and(is_sha)
 }
 
 impl BlobStore for FsStore {
     fn put(&self, name: &str, data: &[u8]) -> io::Result<()> {
         let tmp = self.dir.join(format!(".{name}.{:016x}", rand::random::<u64>()));
-        std::fs::write(&tmp, data)?;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        io::Write::write_all(&mut o.open(&tmp)?, data).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
         std::fs::rename(&tmp, self.dir.join(name)).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
@@ -107,7 +117,7 @@ impl BlobStore for FsStore {
 
     fn sweep(&self) -> usize {
         let Ok(rd) = std::fs::read_dir(&self.dir) else { return 0 };
-        rd.flatten().filter(|e| self.expired(&e.path()) && std::fs::remove_file(e.path()).is_ok()).count()
+        rd.flatten().filter(|e| e.file_name().to_str().is_some_and(ours) && self.expired(&e.path()) && std::fs::remove_file(e.path()).is_ok()).count()
     }
 }
 
@@ -405,11 +415,18 @@ async fn upload_inner(app: AppRef, req: Request) -> Result<Response, Response> {
     let meta = json!({"sha256": sha, "size": content.len(), "media_type": media_type, "case_id": case, "uploaded_by": who.analyst,
                       "uploaded_at": now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true), "expires_at": expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                       "backend": st.backend, "label": LABEL});
-    let (st2, m2) = (st.clone(), meta.clone());
-    tokio::task::spawn_blocking(move || {
-        st2.save(&m2, &content)?;
+    let (st2, sha2) = (st.clone(), sha.clone());
+    // identical content already stored: its first uploader, case and time stay; the TTL restarts from now
+    let meta = tokio::task::spawn_blocking(move || {
+        let mut meta = meta;
+        if let Some(old) = st2.meta(&sha2).ok().flatten() {
+            for k in ["uploaded_by", "case_id", "uploaded_at"] {
+                meta[k] = old[k].clone();
+            }
+        }
+        st2.save(&meta, &content)?;
         st2.blobs.sweep();
-        Ok::<_, ApiError>(())
+        Ok::<_, ApiError>(meta)
     }).await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
     let entry = {
         let mut s = app.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -543,20 +560,38 @@ mod tests {
         let dir = tmp();
         let s = FsStore::new(dir.clone(), Duration::from_secs(86_400)).unwrap();
         let old = SystemTime::now() - Duration::from_secs(2 * 86_400);
-        for n in ["a.bin", "b.bin", "c.bin"] {
+        let (a, b, c) = (format!("{}.bin", "a".repeat(64)), format!("{}.meta", "b".repeat(64)), format!("{}.bin", "c".repeat(64)));
+        for n in [&a, &b, &c] {
             s.put(n, b"x").unwrap();
         }
-        for n in ["a.bin", "b.bin"] {
+        let tmp_file = format!(".{c}.00000000000000ff");
+        for n in ["notes.txt", "x.bin", tmp_file.as_str()] {
+            std::fs::write(dir.join(n), b"foreign").unwrap();
+        }
+        for n in [a.as_str(), b.as_str(), "notes.txt", "x.bin", tmp_file.as_str()] {
             std::fs::File::options().write(true).open(dir.join(n)).unwrap().set_modified(old).unwrap();
         }
-        assert_eq!(s.get("a.bin").unwrap(), None, "expired on access");
-        assert!(!dir.join("a.bin").exists());
-        assert_eq!(s.sweep(), 1, "b is swept");
-        assert_eq!(s.get("c.bin").unwrap(), Some(b"x".to_vec()));
-        std::fs::File::options().write(true).open(dir.join("c.bin")).unwrap().set_modified(old).unwrap();
+        assert_eq!(s.get(&a).unwrap(), None, "expired on access");
+        assert!(!dir.join(&a).exists());
+        assert_eq!(s.sweep(), 2, "b and the stale temporary file are swept");
+        assert!(dir.join("notes.txt").exists() && dir.join("x.bin").exists(), "old files the store did not write are kept");
+        assert_eq!(s.get(&c).unwrap(), Some(b"x".to_vec()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dir.join(&c)).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700, "created 0700");
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+        }
+        std::fs::File::options().write(true).open(dir.join(&c)).unwrap().set_modified(old).unwrap();
         drop(s);
         FsStore::new(dir.clone(), Duration::from_secs(86_400)).unwrap();
-        assert!(!dir.join("c.bin").exists(), "swept on start");
+        assert!(!dir.join(&c).exists(), "swept on start");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o750, "an existing directory is not chmodded");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
