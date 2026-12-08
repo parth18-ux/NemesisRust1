@@ -96,6 +96,7 @@ static files, which need no key.
 | POST | `/api/v2/ai/runs/{run_id}/cancel` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `409` once ended |
 | POST | `/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; marks the proposal approved and returns its request; the server never sends it |
 | POST | `/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce` |
+| POST | `/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; records that an approved request was sent; executes nothing |
 | GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | always `404` |
 | POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | always `404` |
 | GET | `/` | open | open | open | open | open | page or file, no key |

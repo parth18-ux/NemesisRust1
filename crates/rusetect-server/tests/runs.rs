@@ -174,6 +174,14 @@ async fn runs_plan_read_propose_and_never_write() {
     assert_eq!((&d["executed"], &d["status"], &d["checkpoint"]["status"], &d["checkpoint"]["decided_by"]),
                (&json!(false), &json!("running"), &json!("approved"), &json!("meera")));
     assert_eq!(d["request"], cp["request"]);
+    assert_eq!(d["checkpoint"]["performed_at"], Value::Null, "approved is not performed");
+    assert_eq!(call(&app, "POST", &format!("{base}/checkpoints/c1/performed"), Some(VIEWER), None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, "POST", &format!("{base}/checkpoints/c9/performed"), Some(ANALYST), None).await.0, StatusCode::NOT_FOUND);
+    let perf = ok(&app, "POST", &format!("{base}/checkpoints/c1/performed"), ANALYST, None).await;
+    assert_eq!((&perf["executed"], &perf["checkpoint"]["performed_by"]), (&json!(false), &json!("asha")));
+    assert!(perf["checkpoint"]["performed_at"].is_string());
+    assert_eq!(call(&app, "POST", &format!("{base}/checkpoints/c1/performed"), Some(ANALYST), None).await.0, StatusCode::CONFLICT, "recorded once");
+    assert_eq!(ok(&app, "GET", &base, VIEWER, None).await["checkpoints"][0]["performed_by"], "asha");
     assert_eq!(call(&app, "POST", &format!("{base}/checkpoints/c1/reject"), Some(ANALYST), None).await.0, StatusCode::CONFLICT, "decided once");
     assert_eq!(ok(&app, "GET", &format!("/api/v2/investigations/{case}"), ANALYST, None).await["comments"], comments_before,
                "approval executed nothing");
@@ -183,12 +191,25 @@ async fn runs_plan_read_propose_and_never_write() {
     let st = run["summary"]["statements"].as_array().unwrap();
     assert_eq!(st.iter().map(|s| s["type"].as_str().unwrap()).collect::<Vec<_>>(), ["observed_fact", "interpretation"], "unsourced statements dropped");
     assert!(run["provenance"]["summary"]["output_sha256"].is_string());
+    // provenance names what the router used, the same values as the ledger's ai_output entries
+    let outs: Vec<Value> = ledger_since(&app, seq0).await.into_iter().filter(|e| e["type"] == "ai_output").collect();
+    for (name, e) in [("plan", &outs[0]), ("summary", &outs[1])] {
+        let pv = &run["provenance"][name];
+        assert_eq!((&pv["provider"], &pv["model"]), (&json!("anthropic"), &json!("claude-opus-5-5")), "{name}");
+        assert_eq!((&pv["provider"], &pv["model"], &pv["model_version"]), (&e["provider"], &e["model"], &e["model_version"]), "{name} matches the ledger");
+        assert!(pv["model_version"].as_str().is_some_and(|v| !v.is_empty()), "{name}");
+    }
+    for s in run["steps"].as_array().unwrap() {
+        assert_eq!((&s["provider"], &s["model"]), (&json!("anthropic"), &json!("claude-opus-5-5")));
+        assert!(s["model_version"].as_str().is_some_and(|v| !v.is_empty()));
+    }
+    assert_eq!(run["limits"]["run_tokens"], RUN_TOKENS);
     assert_eq!((&run["usage"]["model_calls"], &run["usage"]["tool_calls"]), (&json!(4), &json!(3)));
     assert_eq!(call(&app, "POST", &format!("{base}/advance"), Some(ANALYST), None).await.0, StatusCode::CONFLICT, "a completed run is done");
     let audit: Vec<Value> = ledger_since(&app, seq0).await.into_iter().filter(|e| e["type"] == "ai_run")
         .map(|e| json!([e["analyst"], e["action"], e["checkpoint_id"], e["run_id"] == json!(id)])).collect();
     assert_eq!(audit, [json!(["asha", "create", null, true]), json!(["asha", "advance", null, true]), json!(["meera", "approve", "c1", true]),
-                       json!(["asha", "advance", null, true])], "every action on the run is audited");
+                       json!(["asha", "performed", "c1", true]), json!(["asha", "advance", null, true])], "every action on the run is audited");
     assert!(!ledger_since(&app, seq0).await.iter().any(|e| e.to_string().contains("Why was")), "no objective in the ledger");
     assert_eq!(ledger_types_since(&app, seq0).await.into_iter().filter(|t| t != "ai_run").collect::<Vec<_>>(), ["ai_output", "ai_output"],
                "plan and summary provenance, no write");
@@ -243,6 +264,7 @@ async fn runs_plan_read_propose_and_never_write() {
     // limits: 40 tool calls, then refusals; 20 steps, then failed. Forty ~15 KB reads cost more than the default
     // budget, so this part runs with a large one set on the state (not through the process env)
     shared.state.lock().unwrap().run_tokens = RUN_TOKENS * 10;
+    assert_eq!(ok(&app, "GET", &format!("/api/v2/ai/runs/{id}"), VIEWER, None).await["limits"]["run_tokens"], RUN_TOKENS * 10, "limits show the configured budget");
     let nine: Vec<Part> = (0..9).map(|i| tool(&format!("m{i}"), "api_get", json!({"path": "/v2/model-card"}))).collect();
     let p = mock(vec![vec![plan(2)], nine]);
     install(&shared, &p);

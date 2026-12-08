@@ -379,6 +379,7 @@ fallback, breakers, accounting and the daily budget apply; without that route ev
 | `POST .../{run_id}/advance` | analyst or supervisor, `X-Nonce` | at most `STEPS_PER_ADVANCE` (5) model calls or `ADVANCE_SECONDS` (60), then the run is saved and returned; a provider error answers the router's error (`ai_unavailable`, ...) with the saved run under `run`, and the run stays `running` |
 | `POST .../{run_id}/pause`, `/resume`, `/cancel` | analyst or supervisor, `X-Nonce` | status changes; `409` from a status that does not allow it |
 | `POST .../{run_id}/checkpoints/{checkpoint_id}/approve`, `/reject` | analyst or supervisor, `X-Nonce` | decide a pending proposal |
+| `POST .../{run_id}/checkpoints/{checkpoint_id}/performed` | analyst or supervisor, `X-Nonce` | record that an approved request was sent (`performed_at`, `performed_by`, an `ai_run` entry); executes nothing |
 
 The analyst or supervisor role is checked by the gate and again in the handler, so demo mode is covered too.
 

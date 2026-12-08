@@ -15,7 +15,7 @@ review desk already hold, and each response says where it came from.
 | `GET /api/v2/dashboard`, `/alerts`, `/transactions`, `/transactions/{id}`, `/graph`, `/investigations`, `/investigations/{id}`, `/investigations/{id}/narrative`, `/messages`, `/whoami` | open (`/whoami` needs a key) | `X-Analyst-Key` of any role (viewer, channel, analyst, supervisor); else `401` |
 | `POST /api/v2/alerts/{id}/triage`, `/investigations`, `/investigations/{id}/actions` | a demo analyst or supervisor key | analyst or supervisor key; viewer and channel get `403`, no key `401` |
 | `POST /api/v2/ai/copilot` | open (needs AI configured) | `X-Analyst-Key` of any role and a fresh `X-Nonce`; its tools read with the same key |
-| `POST /api/v2/ai/runs`, `/ai/runs/{id}/advance`, `/pause`, `/resume`, `/cancel`, `/checkpoints/{cid}/approve`, `/reject` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key and a fresh `X-Nonce`; viewer and channel `403`; reads during `advance` use the caller's key |
+| `POST /api/v2/ai/runs`, `/ai/runs/{id}/advance`, `/pause`, `/resume`, `/cancel`, `/checkpoints/{cid}/approve`, `/reject`, `/performed` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key and a fresh `X-Nonce`; viewer and channel `403`; reads during `advance` use the caller's key |
 | `GET /api/v2/ai/runs/{id}` | open | `X-Analyst-Key` of any role |
 | `POST /api/v2/demo/reset`, `/demo/next` | open | refused to every role: `403` with `detail.code` `demo_route_refused` for a supervisor (the reset would clear the audit log), `403` for other roles, no key `401` |
 

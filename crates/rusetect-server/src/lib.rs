@@ -515,6 +515,7 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/ai/runs/{run_id}/cancel", post(runs::cancel))
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve", post(runs::approve))
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject", post(runs::reject))
+        .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed", post(runs::performed))
         .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()
         .route("/", get(|s| page(s, "assets/ui/index.html")))

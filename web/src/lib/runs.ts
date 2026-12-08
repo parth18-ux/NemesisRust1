@@ -4,15 +4,15 @@ import {api, ApiError} from "./api";
 import type {Statement} from "./copilot";
 
 export type Plan = {intent: string; tool: string};
-export type Step = {n: number; tool: string; args: Record<string, any> | null; ok: boolean; error?: string; refs: string[]};
+export type Step = {n: number; tool: string; args: Record<string, any> | null; ok: boolean; error?: string; refs: string[]; provider?: string; model?: string; model_version?: string};
 export type Request = {method: string; path: string; body: unknown};
-export type Checkpoint = {id: string; kind: string; detail: string; status: "pending" | "approved" | "rejected"; request: Request; decided_by: string | null};
+export type Checkpoint = {id: string; kind: string; detail: string; status: "pending" | "approved" | "rejected"; request: Request; decided_by: string | null; performed_at?: string | null; performed_by?: string | null};
 export type Run = {
   run_id: string; objective: string; case_id: string | null; status: string; created_by: string; created_at: string; updated_at: string;
   plan: Plan[]; steps: Step[]; checkpoints: Checkpoint[]; summary: {statements: Statement[]};
   limits: {max_steps: number; max_tool_calls: number; run_tokens: number; steps_per_advance: number; advance_seconds: number};
   usage: {input_tokens: number; output_tokens: number; model_calls: number; tool_calls: number};
-  provenance: Record<string, {ledger_seq: number; output_sha256: string}>; error: string | null;
+  provenance: Record<string, {ledger_seq: number; output_sha256: string; provider?: string; model?: string; model_version?: string}>; error: string | null;
 };
 export type Decision = {run_id: string; status: string; checkpoint: Checkpoint; executed: boolean; request: Request | null; note: string};
 
@@ -85,9 +85,42 @@ export function announce(run: Run): string {
   return `${STATUS_LABEL[run.status] ?? run.status}. ${done} of ${Math.max(run.plan.length, run.steps.length)} steps done${failed ? `, ${failed} failed` : ""}. ${run.checkpoints.filter((c) => c.status === "pending").length} awaiting approval.`;
 }
 
-/** The path below /api of a proposed request, or null unless it is a POST to a v2 route (the analyst performs only what the server proposes). */
+const SEG = "[A-Za-z0-9_.:-]{1,128}";
+const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** The proposals the server may make (runs.rs `proposal`): open_case, comment and triage. Anything else, payment decisions and approve_close included, is not sent. */
+export function allowedProposal(path: string, body: unknown): boolean {
+  if (!isPlain(body)) return false;
+  const seg = (p: string) => path.match(new RegExp(`^/api/v2/${p}$`))?.[1];
+  if (path === "/api/v2/investigations") return true;
+  const c = seg(`investigations/(${SEG})/actions`);
+  if (c !== undefined) return c !== "." && c !== ".." && body.action === "comment";
+  const a = seg(`alerts/(${SEG})/triage`);
+  return a !== undefined && a !== "." && a !== "..";
+}
+
+/** The path below /api of a proposed request, or null unless it is a POST of a shape the server proposes (the analyst performs only what the server proposes). */
 export function performPath(r: Request): string | null {
-  return r.method === "POST" && /^\/api\/v2\/[\w\-./]+$/.test(r.path) && !r.path.includes("..") ? r.path.slice(4) : null;
+  return r.method === "POST" && /^\/api\/v2\/[\w\-./:]+$/.test(r.path) && !r.path.includes("..") && !r.path.includes("%") && allowedProposal(r.path, r.body) ? r.path.slice(4) : null;
+}
+
+/** "anthropic claude-opus-5-5 (version)" for a provider, model and the version it reported; null when none is known. */
+export function modelText(m: {provider?: string; model?: string; model_version?: string} | undefined): string | null {
+  if (!m?.provider && !m?.model) return null;
+  const v = m.model_version && m.model_version !== m.model ? ` (${m.model_version})` : "";
+  return `${m.provider ?? "?"} ${m.model ?? "?"}${v}`;
+}
+/** What answered, from the response: the plan, each model call that made a step, the summary. Empty when the run has no provenance. */
+export function modelRows(run: Pick<Run, "steps" | "provenance">): {label: string; text: string}[] {
+  if (!Object.keys(run.provenance).length) return [];
+  const rows: {label: string; text: string}[] = [], plan = modelText(run.provenance.plan), sum = modelText(run.provenance.summary);
+  if (plan) rows.push({label: "Plan", text: plan});
+  const seen = new Set<number>();
+  for (const st of run.steps) {
+    const t = modelText(st);
+    if (t && !seen.has(st.n)) { seen.add(st.n); rows.push({label: `Step ${st.n}`, text: t}); }
+  }
+  if (sum) rows.push({label: "Summary", text: sum});
+  return rows;
 }
 
 const enc = encodeURIComponent;
@@ -96,6 +129,7 @@ export const createRun = (objective: string, caseId?: string) => api<Run>("/v2/a
 export const getRun = (id: string) => api<Run>(base(id));
 export const advanceRun = (id: string) => api<Run>(`${base(id)}/advance`, {method: "POST"});
 export const controlRun = (id: string, action: "pause" | "resume" | "cancel") => api<Run>(`${base(id)}/${action}`, {method: "POST"});
+export const markPerformed = (id: string, cid: string) => api<Decision>(`${base(id)}/checkpoints/${enc(cid)}/performed`, {method: "POST"});
 export const decide = (id: string, cid: string, action: "approve" | "reject") => api<Decision>(`${base(id)}/checkpoints/${enc(cid)}/${action}`, {method: "POST"});
 /** Sends an approved request through the normal client: a fresh nonce, the analyst's own key. */
 export const perform = (r: Request) => {

@@ -5,7 +5,7 @@ import "./setup";
 import {reply, reset, calls} from "./setup";
 import {ApiError, api} from "../src/lib/api";
 import {
-  MAX_BUSY, announce, backoffMs, callLabel, canAdvance, createRun, decide, performPath, perform, runError, shouldAdvance, stopReason, timeline, type Run,
+  MAX_BUSY, announce, backoffMs, callLabel, canAdvance, createRun, decide, markPerformed, modelRows, performPath, perform, runError, shouldAdvance, stopReason, timeline, type Run,
 } from "../src/lib/runs";
 import {Statements} from "../src/workspace/Copilot";
 
@@ -93,11 +93,38 @@ describe("calls", () => {
     expect(JSON.parse(calls[0][1].body as string)).toEqual({objective: "find it", case_id: "INV-1"});
     expect(new Set(calls.map((c) => c[1].headers["X-Nonce"])).size).toBe(3);
   });
+  it("sends only the shapes the server proposes, with a plain-object body", () => {
+    const ok = (path: string, body: unknown = {}) => performPath({method: "POST", path, body});
+    expect(ok("/api/v2/investigations/INV-00001/actions", {action: "comment", text: "t"})).toBe("/v2/investigations/INV-00001/actions");
+    expect(ok("/api/v2/alerts/A00001/triage", {priority: "high"})).toBe("/v2/alerts/A00001/triage");
+    for (const [path, body] of [
+      ["/api/v2/investigations/INV-1/actions", {action: "approve_close"}], ["/api/v2/investigations/INV-1/actions", {action: "request_close"}],
+      ["/api/v2/alerts/A1/review", {action: "approve_block"}], ["/api/v2/alerts/A1/release", {}], ["/api/v2/transactions/T1/decision", {}],
+      ["/api/v2/investigations/INV-1/x/actions", {action: "comment"}], ["/api/v2/alerts/A1/triage/more", {}], ["/api/v2/alerts/%2e%2e/triage", {}],
+      ["/api/v2/ai/config", {}], ["/api/v2/investigations/../alerts/A1/triage", {}], ["/api/v2/investigations/./actions", {action: "comment"}],
+    ] as [string, unknown][]) expect(ok(path, body), path).toBeNull();
+    for (const body of [null, [], "x", 1]) expect(ok("/api/v2/investigations", body)).toBeNull();
+  });
+  it("records a performed request on its route", async () => {
+    reply(200, {});
+    await markPerformed("r 1", "c1");
+    expect(calls[0][0]).toBe("/api/v2/ai/runs/r%201/checkpoints/c1/performed");
+    expect(calls[0][1].headers["X-Nonce"]).toBeTruthy();
+  });
+  it("shows the model per call from the response, and nothing without provenance", () => {
+    const m = {provider: "anthropic", model: "claude-opus-5-5", model_version: "claude-opus-5-5-20260101"};
+    const step = (n: number, o = {}) => ({n, tool: "api_get", args: null, ok: true, refs: [], ...o});
+    expect(modelRows(run())).toEqual([]);
+    expect(modelRows(run({provenance: {plan: {ledger_seq: 1, output_sha256: "x", ...m}, summary: {ledger_seq: 2, output_sha256: "y", provider: "openai", model: "gpt"}},
+      steps: [step(1, m), step(1, m), step(2, {provider: "openai", model: "gpt"})]}))).toEqual([
+      {label: "Plan", text: "anthropic claude-opus-5-5 (claude-opus-5-5-20260101)"}, {label: "Step 1", text: "anthropic claude-opus-5-5 (claude-opus-5-5-20260101)"},
+      {label: "Step 2", text: "openai gpt"}, {label: "Summary", text: "openai gpt"}]);
+  });
   it("performs only a POST to a v2 route, through the normal client", async () => {
     expect(performPath({method: "POST", path: "/api/v2/investigations", body: {}})).toBe("/v2/investigations");
     for (const path of ["https://evil.example/api/v2/x", "/api/v1/x", "/api/v2/../admin", "//api/v2/x"]) expect(performPath({method: "POST", path, body: {}})).toBeNull();
-    expect(performPath({method: "DELETE", path: "/api/v2/x", body: {}})).toBeNull();
-    expect(() => perform({method: "GET", path: "/api/v2/x", body: null})).toThrow();
+    expect(performPath({method: "DELETE", path: "/api/v2/investigations", body: {}})).toBeNull();
+    expect(() => perform({method: "GET", path: "/api/v2/investigations", body: null})).toThrow();
     reply(200, {case_id: "INV-9"});
     await perform({method: "POST", path: "/api/v2/investigations", body: {title: "t", alert_ids: ["A1"]}});
     expect(calls[0][0]).toBe("/api/v2/investigations");
