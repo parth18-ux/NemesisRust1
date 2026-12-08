@@ -14,6 +14,7 @@ review desk already hold, and each response says where it came from.
 | --- | --- | --- |
 | `GET /api/v2/dashboard`, `/alerts`, `/transactions`, `/transactions/{id}`, `/graph`, `/investigations`, `/investigations/{id}`, `/investigations/{id}/narrative`, `/messages`, `/whoami` | open (`/whoami` needs a key) | `X-Analyst-Key` of any role (viewer, channel, analyst, supervisor); else `401` |
 | `POST /api/v2/alerts/{id}/triage`, `/investigations`, `/investigations/{id}/actions` | a demo analyst or supervisor key | analyst or supervisor key; viewer and channel get `403`, no key `401` |
+| `POST /api/v2/ai/copilot` | open (needs AI configured) | `X-Analyst-Key` of any role and a fresh `X-Nonce`; its tools read with the same key |
 | `POST /api/v2/demo/reset`, `/demo/next` | open | refused to every role: `403` with `detail.code` `demo_route_refused` for a supervisor (the reset would clear the audit log), `403` for other roles, no key `401` |
 
 Writes also need a fresh `X-Nonce` (8 to 128 characters, not seen in the last 10 minutes; `409` otherwise), as a review
@@ -267,6 +268,15 @@ Not served: mouse dynamics (`crates/rusetect/src/mouse_dynamics.rs` needs a per-
 impostor population the server does not ship, and `results/balabit_eval.json` is desktop mouse data, not phone touch),
 behaviour summary counts, and PRAMAAN or typing history. Typing profiles, PRAMAAN account state and duress PINs are in
 memory only.
+
+## POST /api/v2/ai/copilot
+
+Asks the copilot about the page in view: body `{"conversation_id"?, "message", "context": {"page", "selection"?: {"kind",
+"id"}}}`, answer a server-sent event stream (`meta`, `delta`, `tool_call`, `tool_result`, `statement`, `usage`, `done`
+or `error`). The model reads only through the allowlisted GET routes of this page (and `/v2/audit`, `/v2/model-card`)
+with the caller's own key, writes nothing, and every statement it keeps cites an id or route a read returned in the
+same turn. `503 {"ai":"not_configured"}` without an AI route. Text is plain (no HTML). Full contract, limits and
+redaction: [AI.md](AI.md) section 4.
 
 ## Ledger
 

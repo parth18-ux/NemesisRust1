@@ -13,6 +13,7 @@
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
+//!   /api/v2/ai/status    AI gateway status; other /api/v2/ai/* paths are 404 until a later AI change adds task endpoints (ai.rs)
 //!   /api/v2/onboard      L0 onboarding gate for a new account application (Feedzai BAF schema)
 //!   /docs                OpenAPI docs (Swagger UI), /openapi.json
 //!
@@ -22,6 +23,9 @@
 // and min/max chains keep Python's NaN behaviour where clamp() would panic or differ.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::if_same_then_else, clippy::manual_clamp, clippy::type_complexity)]
 #![allow(clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
+pub mod ai;
+pub mod ai_ops;
+pub mod copilot;
 pub mod inputs;
 pub mod intel;
 pub mod live;
@@ -108,6 +112,10 @@ pub struct AppState {
     pub msg_seq: u64,
     /// sha256 of each SERVED_MODELS file as read at start-up (null if absent), reported by /api/health
     pub models_sha256: Value,
+    /// AI gateway (rusetect-ai, docs/AI.md); None when no provider key is set
+    pub ai: Option<rusetect_ai::Gateway>,
+    /// routes, fallback, breakers, accounting and budget over `ai` (ai_ops::router); None when `ai` is
+    pub ai_router: Option<Arc<rusetect_ai::Router>>,
 }
 
 /// The served payment model files, the set research/out/payment_baseline.json pins (docs/RUNBOOK.md section 10).
@@ -168,7 +176,7 @@ impl AppState {
         let thr = |f: &str| read_json(root.join(f)).ok().filter(|v| v["adopted"] == true).and_then(|v| Some((v["t_hi"].as_f64()?, v["t_lo"].as_f64()?)));
         let payee = thr("research/out/payee_check_eval_v2.json").map(|(h, l)| (h, l, true))
             .or_else(|| thr("research/out/payee_check_eval.json").map(|(h, l)| (h, l, false)));
-        AppState {
+        let mut st = AppState {
             verifier: Verifier::load(&models.join("typing_verifier.json")),
             root,
             engine,
@@ -198,7 +206,12 @@ impl AppState {
             msg_log: Default::default(),
             msg_seq: 0,
             models_sha256,
-        }
+            // a bad AI route is dropped and listed by /api/v2/ai/status; it never stops fraud scoring
+            ai: ai::from_env(),
+            ai_router: None,
+        };
+        st.ai_router = ai_ops::router(st.ai.as_ref(), &st.live);
+        st
     }
 
     fn need_engine(&mut self) -> Result<&mut Engine, ApiError> {
@@ -483,7 +496,11 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/model-card", get(v2_model_card))
         .route("/v2/stats", get(v2_stats))
         .route("/v2/demo/reset", post(demo_reset))
-        .route("/v2/demo/next", post(demo_next));
+        .route("/v2/demo/next", post(demo_next))
+        .route("/v2/ai/status", get(ai_ops::status))
+        .route("/v2/ai/config", get(ai_ops::config_get).put(ai_ops::config_put))
+        .route("/v2/ai/copilot", post(copilot::copilot))
+        .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()
         .route("/", get(|s| page(s, "assets/ui/index.html")))
         .route("/console", get(|| async { moved("/app#/dashboard") }))
@@ -1704,6 +1721,16 @@ fn refuse_outside_demo(route: &str) -> Result<(), ApiError> {
     }
     Err(ApiError { status: 403, detail: json!({"code": DEMO_ROUTE_REFUSED,
         "message": format!("{route} runs only in demo mode (no RUSETECT_ANALYST_KEYS): it would change the audit log and review state")}) })
+}
+
+/// `Err(403 demo_route_refused)` in demo mode: `/v2/demo/analysts` publishes the supervisor key there, so a
+/// supervisor-only change would be open to anyone.
+pub(crate) fn refuse_with_demo_keys(route: &str) -> Result<(), ApiError> {
+    if !KEYS.demo_mode {
+        return Ok(());
+    }
+    Err(ApiError { status: 403, detail: json!({"code": DEMO_ROUTE_REFUSED,
+        "message": format!("{route} is refused in demo mode: the demo publishes its keys (set RUSETECT_ANALYST_KEYS)")}) })
 }
 
 /// Clear state, then ingest earlier payments as account history (features only, no scoring).

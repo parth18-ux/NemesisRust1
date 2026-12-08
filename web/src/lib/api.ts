@@ -72,7 +72,7 @@ export function setKey(k: string): void {
 }
 
 // randomUUID exists only in secure contexts; plain http on a LAN address falls back to 16 random bytes
-const nonce = () => (crypto.randomUUID ? crypto.randomUUID()
+export const nonce = () => (crypto.randomUUID ? crypto.randomUUID()
   : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
 
 /** `path` is below /api, e.g. "/health". */
