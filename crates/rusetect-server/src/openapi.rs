@@ -24,6 +24,13 @@ fn schemas() -> Value {
     assess.insert("session".into(), json!({"anyOf": [{"$ref": "#/components/schemas/SessionIn"}, s("null")]}));
     json!({
         "PaymentIn": {"type": "object", "properties": payment, "required": req},
+        "CopilotIn": {"type": "object", "additionalProperties": false, "required": ["message", "context"], "properties": {
+            "conversation_id": {"anyOf": [s("string"), s("null")], "description": "from an earlier done event; omit to start a conversation"},
+            "message": {"type": "string", "minLength": 1, "maxLength": 4000},
+            "context": {"type": "object", "additionalProperties": false, "required": ["page"], "properties": {
+                "page": {"type": "string", "maxLength": 64},
+                "selection": {"anyOf": [{"type": "object", "additionalProperties": false, "required": ["kind", "id"],
+                                         "properties": {"kind": {"type": "string", "maxLength": 32}, "id": {"type": "string", "maxLength": 128}}}, s("null")]}}}}},
         "AssessIn": {"type": "object", "properties": assess, "required": req},
         "EventIn": {"type": "object", "properties": {"type": {"type": "string", "description": "password_reset, new_device, new_payee, limit_raise or transfer"},
                     "minute": {"type": "integer"}}, "required": ["type", "minute"]},
@@ -137,6 +144,8 @@ const ROUTES: &[(&str, &str, &str, Option<&str>, &[(&str, &str, &str)])] = &[
     ("post", "/api/v2/payee/check", "Payee name check (confirmation of payee), against authorised push payment scams. Compares the name the payer entered with the account holder name (from the bank's records; passed in here) using the sanctions matcher v2, and returns verdict (match, close_match with suggested_name, or no_match), score in [0, 1] and a short reason. A name on the wrong account type (account_type given) is at most close_match. Thresholds fitted on validation in research/out/payee_check_eval.json.", Some("PayeeCheckIn"), &[]),
     ("get", "/api/v2/alerts/summary", "How many messages were scored, pushed, or suppressed (and why); how many payments a lure escalated.", None, &[]),
     ("get", "/api/v2/message-model", "Message model evaluation", None, &[]),
+    ("get", "/api/v2/ai/status", "AI gateway status: configured or not, providers with a key (names only, never keys), routes per task profile in fallback order, routes dropped at start-up (errors), the capabilities each profile needs, and the model capability registry. ", None, &[]),
+    ("post", "/api/v2/ai/copilot", "Copilot: answers a question about the page in view as a server-sent event stream (text/event-stream): meta {run_id, conversation_id, provider, model, model_version, task}, delta {text}, tool_call {id, name, args}, tool_result {id, ok, summary, refs}, statement {id, type, text, sources}, usage, then done {ledger_seq, output_sha256, conversation_id, statements, statements_dropped} or error {kind, message}. Any role; needs X-Nonce. The model reads only through allowlisted GET routes run with the caller's own key, and a statement citing anything those reads did not return is dropped. 503 {ai: not_configured} without a reasoning route. docs/AI.md section 4.", Some("CopilotIn"), &[]),
     ("post", "/api/v2/payments/batch", "Score up to 20,000 payments (sorted by timestamp)", None, &[]),
     ("get", "/api/v2/cases", "Current ring cases", None, &[("limit", "query", "integer")]),
     ("post", "/api/v2/onboard", "L0 onboarding gate for a new account application (Feedzai BAF schema)", Some("ApplicationIn"), &[]),

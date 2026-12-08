@@ -1,0 +1,26 @@
+[package]
+name = "rusetect-ai"
+description = "RuseTect AI gateway: provider-neutral chat types, model capability registry, env configuration and provider adapters"
+version.workspace = true
+edition.workspace = true
+publish = false
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
+futures-channel = { version = "0.3", features = ["sink"] }
+chrono.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "stream"] }
+# already in the tree through reqwest: spawns the shared-store write of a call dropped mid-way
+tokio = { version = "1", default-features = false, features = ["rt"] }
+
+[features]
+# MockProvider for other crates' tests
+mock = []
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "net", "time"] }
