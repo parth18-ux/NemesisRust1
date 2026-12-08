@@ -117,7 +117,7 @@ static files, which need no key.
   characters; a bad key file is reported by entry position, never by key text (`parse_keys`).
 * All secrets come from environment variables; none is in the repository. CI greps `service/static` for demo keys,
   private keys and cloud tokens (`.github/workflows/ci.yml`, "No secrets in the website's code").
-* The website keeps the analyst key in `sessionStorage` (`assets/js/api.js`), so it is gone when the tab closes. That
+* The website keeps the analyst key in `sessionStorage` (`web/src/lib/api.ts`), so it is gone when the tab closes. That
   is why the pages' CSP (section 9) matters: script on this origin could read it.
 * Residual: no key store or HSM, no expiry or per-key revocation, rotation is manual (`docs/RUNBOOK.md`).
 
@@ -207,7 +207,7 @@ third-party origin for styles and fonts, without integrity (its CSS varies by br
 ## 10. XSS
 
 The pages build HTML from API data with template strings. Every field a caller can set (account ids, banks, message
-text, reasons, event ids, analyst names) passes through an escaping helper (`esc` in `assets/js/util.js` and in the
+text, reasons, event ids, analyst names) passes through an escaping helper (`esc` in the
 legacy scripts); ids the server mints (alert, case, campaign) are inserted as they are. API responses are JSON with
 `nosniff`, so a response cannot be rendered as HTML. With the CSP of section 9, an injection that slipped past `esc`
 could not run script on any page. Residual: the review of `innerHTML` call sites is by reading, not by a test of every
