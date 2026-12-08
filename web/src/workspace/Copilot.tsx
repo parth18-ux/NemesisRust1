@@ -6,20 +6,33 @@ import {api} from "../lib/api";
 import {useRoute} from "../lib/router";
 import {useStore} from "../lib/store";
 import {toast} from "../lib/toast";
-import {ask, cancel, chat, citation, contextOf, NOT_CONFIGURED, numbered, reset, setOpen, TYPES, type Turn} from "../lib/copilot";
+import {ask, cancel, chat, citation, contextOf, NOT_CONFIGURED, numbered, reset, setOpen, TYPES, type Statement, type Turn} from "../lib/copilot";
 
 export const SHORTCUT = "Ctrl+Shift+K";
 export const toggle = () => setOpen(!chat.get().open);
 
-function Cites({list, caseId}: {list: string[]; caseId: string}) {
+function Cites({list, caseId, idPrefix}: {list: string[]; caseId: string; idPrefix: string}) {
   return <ol className="cp-cites" aria-label="Citations">{list.map((s, i) => {
     const c = citation(s, caseId);
-    return <li key={s} id={`cp-cite-${i + 1}`}>{c.href ? <a href={c.href} className="mono"><b>{i + 1}</b> {c.label}</a> : <span className="mono"><b>{i + 1}</b> {c.label}</span>}</li>;
+    return <li key={s} id={`${idPrefix}-cite-${i + 1}`}>{c.href ? <a href={c.href} className="mono"><b>{i + 1}</b> {c.label}</a> : <span className="mono"><b>{i + 1}</b> {c.label}</span>}</li>;
   })}</ol>;
 }
 
+/** Typed statements with numbered citations that link to the cited alert, payment or ledger entry (shared with the agent run view). */
+export function Statements({statements, caseId, idPrefix = "cp"}: {statements: Statement[]; caseId: string; idPrefix?: string}) {
+  const n = numbered(statements);
+  return <>
+    {statements.length > 0 && <ul className="cp-statements">{statements.map((s) => (
+      <li key={s.id} data-st={s.id}>
+        <span className={`nb nb-${s.type}`}>{TYPES[s.type] ?? s.type.replace(/_/g, " ")}</span>
+        <span className="cp-st-text">{s.text}{n.of(s).map((k) => <a key={k} className="cp-ref" href={`#${idPrefix}-cite-${k}`} aria-label={`citation ${k}`}
+          onClick={(e) => { e.preventDefault(); document.getElementById(`${idPrefix}-cite-${k}`)?.scrollIntoView({block: "nearest"}); document.querySelector<HTMLElement>(`#${idPrefix}-cite-${k} a`)?.focus(); }}>{k}</a>)}</span>
+      </li>))}</ul>}
+    {n.list.length > 0 && <Cites list={n.list} caseId={caseId} idPrefix={idPrefix} />}
+  </>;
+}
+
 export function TurnView({t, caseId}: {t: Turn; caseId: string}) {
-  const n = numbered(t.statements);
   const looked = t.tools.filter((x) => x.name !== "answer");
   return (
     <div className="cp-turn" data-status={t.status}>
@@ -33,13 +46,7 @@ export function TurnView({t, caseId}: {t: Turn; caseId: string}) {
           })}</ul></details>
       )}
       {t.text && <p className="cp-text">{t.text}</p>}
-      {t.statements.length > 0 && <ul className="cp-statements">{t.statements.map((s) => (
-        <li key={s.id} data-st={s.id}>
-          <span className={`nb nb-${s.type}`}>{TYPES[s.type] ?? s.type.replace(/_/g, " ")}</span>
-          <span className="cp-st-text">{s.text}{n.of(s).map((k) => <a key={k} className="cp-ref" href={`#cp-cite-${k}`} aria-label={`citation ${k}`}
-            onClick={(e) => { e.preventDefault(); document.getElementById(`cp-cite-${k}`)?.scrollIntoView({block: "nearest"}); document.querySelector<HTMLElement>(`#cp-cite-${k} a`)?.focus(); }}>{k}</a>)}</span>
-        </li>))}</ul>}
-      {n.list.length > 0 && <Cites list={n.list} caseId={caseId} />}
+      <Statements statements={t.statements} caseId={caseId} />
       {t.status === "streaming" && <p className="small muted" role="status">Working…</p>}
       {t.status === "cancelled" && <p className="small muted" role="status">Stopped.</p>}
       {t.error && <p className={`msg ${t.status === "limited" ? "" : "err"} cp-err`} role="alert" data-kind={t.status}>{t.error}</p>}
