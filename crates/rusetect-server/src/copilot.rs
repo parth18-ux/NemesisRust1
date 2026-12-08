@@ -472,9 +472,9 @@ static BUSY: LazyLock<Mutex<HashMap<[u8; 32], usize>>> = LazyLock::new(Mutex::de
 struct Slot([u8; 32]);
 
 impl Slot {
-    fn take(key: Option<&str>) -> Option<Slot> {
+    fn take(bucket: &str) -> Option<Slot> {
         use sha2::{Digest, Sha256};
-        let h: [u8; 32] = Sha256::digest(key.unwrap_or("").as_bytes()).into();
+        let h: [u8; 32] = Sha256::digest(bucket.as_bytes()).into();
         let mut m = BUSY.lock().unwrap_or_else(|p| p.into_inner());
         let n = m.entry(h).or_default();
         if *n >= MAX_TURNS_PER_KEY {
@@ -482,6 +482,17 @@ impl Slot {
         }
         *n += 1;
         Some(Slot(h))
+    }
+}
+
+/// The concurrency bucket: the analyst key, or for an unkeyed caller the same client identity the rate limiter uses.
+fn bucket(key: Option<&str>, peer: Option<&ConnectInfo<SocketAddr>>, forwarded: Option<&str>, trust_proxy: bool) -> String {
+    match key {
+        Some(k) => format!("key:{k}"),
+        None => {
+            let p = peer.map(|c| c.0.ip().to_string()).unwrap_or_else(|| "?".into());
+            format!("peer:{}", crate::client_key(forwarded, p, trust_proxy))
+        }
     }
 }
 
@@ -589,7 +600,8 @@ async fn start(app: AppRef, req: Request) -> Result<Response, Refusal> {
     if !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(&parts.headers, "x-nonce").as_deref()) {
         return Err(ApiError::new(409, "X-Nonce missing or already used").into());
     }
-    let slot = Slot::take(caller.key.as_deref()).ok_or_else(|| Refusal::Json(PyJson(StatusCode::TOO_MANY_REQUESTS, json!({"code": "copilot_busy",
+    let forwarded = caller.forwarded.as_ref().and_then(|v| v.to_str().ok());
+    let slot = Slot::take(&bucket(caller.key.as_deref(), caller.peer.as_ref(), forwarded, *crate::TRUST_PROXY)).ok_or_else(|| Refusal::Json(PyJson(StatusCode::TOO_MANY_REQUESTS, json!({"code": "copilot_busy",
         "detail": format!("at most {MAX_TURNS_PER_KEY} copilot turns at once per analyst key; wait for one to finish")}))))?;
     let analyst = analyst_for(caller.key.as_deref()).map(|a| a.analyst).unwrap_or_else(|| "demo".into());
     let (conv_id, conv) = match &ask.conversation_id {
@@ -671,7 +683,13 @@ impl Turn {
             last_req = ChatReq { messages, tools: tools(), max_tokens: Some(MAX_OUT_TOKENS), ..Default::default() };
             let (mut text, mut opaque, mut other, mut stop, mut out) = (String::new(), vec![], vec![], StopReason::EndTurn, Restoring::default());
             let mut s = self.router.stream(Profile::Reasoning, &last_req);
-            while let Some(item) = s.next().await {
+            loop {
+                // a provider call can be long: stop at once when the client has gone, so the slot is freed
+                let item = tokio::select! {
+                    i = s.next() => i,
+                    () = self.sink.0.closed() => return Err(Gone),
+                };
+                let Some(item) = item else { break };
                 match item {
                     Err(e) => {
                         let PyJson(_, body) = ai_ops::router_error(&e);
@@ -894,14 +912,27 @@ mod tests {
 
     #[test]
     fn turns_per_key_are_capped() {
-        let key = Some("cap-test-key");
+        let key = "cap-test-key";
         let (a, b) = (Slot::take(key).unwrap(), Slot::take(key).unwrap());
-        assert!(Slot::take(key).is_none() && Slot::take(Some("another-key")).is_some(), "the third turn waits; other keys do not");
+        assert!(Slot::take(key).is_none() && Slot::take("another-key").is_some(), "the third turn waits; other keys do not");
         drop(a);
         assert!(Slot::take(key).is_some(), "a finished turn frees its place");
         drop(b);
         use sha2::Digest;
         assert!(!BUSY.lock().unwrap().contains_key(&<[u8; 32]>::from(sha2::Sha256::digest(b"cap-test-key"))), "no count is left behind");
+    }
+
+    #[test]
+    fn unkeyed_callers_are_bucketed_by_client_address() {
+        let peer = |ip: &str| Some(ConnectInfo(SocketAddr::new(ip.parse().unwrap(), 1)));
+        let b = |ip: &str| bucket(None, peer(ip).as_ref(), None, false);
+        assert_ne!(b("10.0.0.1"), b("10.0.0.2"), "two unkeyed clients do not share a bucket");
+        assert_eq!(b("10.0.0.1"), b("10.0.0.1"));
+        assert_eq!(bucket(None, peer("10.0.0.1").as_ref(), Some("6.6.6.6, 1.2.3.4"), true), bucket(None, peer("10.0.0.9").as_ref(), Some("1.2.3.4"), true));
+        assert_ne!(bucket(Some("10.0.0.1"), None, None, false), b("10.0.0.1"), "a key never collides with an address");
+        let (x, y) = (Slot::take(&b("10.9.9.1")).unwrap(), Slot::take(&b("10.9.9.1")).unwrap());
+        assert!(Slot::take(&b("10.9.9.1")).is_none() && Slot::take(&b("10.9.9.2")).is_some(), "one client's turns do not block another's");
+        drop((x, y));
     }
 
     #[test]

@@ -5,7 +5,7 @@ import {useCallback, useEffect, useState, type FormEvent} from "react";
 import {ApiError, getKey} from "../lib/api";
 import {CAPS, getConfig, getStatus, putConfig, saveError, type Config, type Status} from "../lib/aiAdmin";
 
-const fail = (e: unknown) => (e instanceof ApiError ? (e.status === 503 ? "AI is not configured." : e.explain) : String((e as Error)?.message ?? e));
+const fail = (e: unknown) => (e instanceof ApiError ? (e.status === 503 ? "AI is not configured." : e.status === 403 ? "A supervisor key is needed for this (choose one under Acting as)." : e.explain) : String((e as Error)?.message ?? e));
 const yes = (b: boolean) => (b ? <span aria-label="yes">✓</span> : <span aria-label="no" className="muted">—</span>);
 
 function Routes({st}: {st: Status}) {
