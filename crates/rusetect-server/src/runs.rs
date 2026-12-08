@@ -225,7 +225,8 @@ impl Run {
 
 /// The most tokens a call can use: its serialised request as input (a token is at least one byte) and its output cap.
 fn bound(req: &ChatReq) -> (u64, u64) {
-    (serde_json::to_vec(req).map_or(u64::MAX / 4, |b| b.len() as u64), req.max_tokens.unwrap_or(MAX_OUT_TOKENS).into())
+    // ceil(bytes / 3): typical text is ~4 bytes a token, so this stays conservative without stopping runs early
+    (serde_json::to_vec(req).map_or(u64::MAX / 4, |b| (b.len() as u64).div_ceil(3)), req.max_tokens.unwrap_or(MAX_OUT_TOKENS).into())
 }
 
 fn tool_calls(parts: &[Part]) -> Vec<(String, String, Value)> {
