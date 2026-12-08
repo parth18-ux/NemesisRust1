@@ -10,7 +10,7 @@ import {useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
 import {
   MAX_BUSY, OBJECTIVE_MAX, READ_ONLY_NOTE, STATUS_LABEL, advanceRun, announce, backoffMs, canAdvance, canPause, controlRun, createRun, decide, getRun, isTerminal,
-  perform, performPath, runError, shouldAdvance, stopReason, timeline, type Checkpoint, type Item, type Run,
+  markPerformed, modelRows, perform, performPath, runError, shouldAdvance, stopReason, timeline, type Checkpoint, type Item, type Run,
 } from "../lib/runs";
 import {Statements} from "./Copilot";
 
@@ -42,6 +42,8 @@ type Sent = {ok: boolean; text: string};
 
 function CheckpointCard({c, onDecide, busy, sent, onPerform}: {c: Checkpoint; onDecide: (c: Checkpoint, a: "approve" | "reject") => void; busy: boolean; sent?: Sent; onPerform: (c: Checkpoint) => void}) {
   const pending = c.status === "pending";
+  const [confirm, setConfirm] = useState(false);
+  const done = !!c.performed_at || !!sent?.ok;
   const body = JSON.stringify(c.request.body, null, 2);
   return (
     <li className={`ar-cp ${pending ? "ar-await" : ""}`} data-checkpoint={c.id} data-status={c.status}>
@@ -54,8 +56,13 @@ function CheckpointCard({c, onDecide, busy, sent, onPerform}: {c: Checkpoint; on
         <button type="button" className="btn" disabled={busy} aria-label={`Reject checkpoint ${c.id}`} onClick={() => onDecide(c, "reject")}>Reject</button>
         <span className="small muted">Approving does not send it. You do that next.</span></div>}
       {c.status === "approved" && <div className="row-btns">
-        {!sent?.ok && <button type="button" className="btn primary" disabled={busy || !performPath(c.request)} aria-label={`Perform this action for checkpoint ${c.id}`} onClick={() => onPerform(c)}>Perform this action</button>}
-        <span className="small muted">Sent with your own key and a fresh nonce, so the route's own checks apply.</span></div>}
+        {c.performed_at ? <span className="small" data-performed="true">Performed by {c.performed_by ?? "an analyst"} at {c.performed_at}</span>
+          : !done && !confirm && <button type="button" className="btn primary" disabled={busy || !performPath(c.request)} aria-label={`Perform this action for checkpoint ${c.id}`} onClick={() => setConfirm(true)}>Perform this action</button>}
+        {!done && confirm && <span role="group" aria-label={`Confirm checkpoint ${c.id}`}>
+          <span className="small">Send {c.request.method} {c.request.path} now, with your own key? It cannot be undone.</span>{" "}
+          <button type="button" className="btn primary" disabled={busy} aria-label={`Send the request for checkpoint ${c.id}`} onClick={() => { setConfirm(false); onPerform(c); }}>Send now</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setConfirm(false)}>Back</button></span>}
+        {!done && !confirm && <span className="small muted">Sent with your own key and a fresh nonce, so the route's own checks apply.</span>}</div>}
       {c.decided_by && <p className="small muted">Decided by {c.decided_by}.</p>}
       {sent && <p className={`msg ${sent.ok ? "ok" : "err"}`} role={sent.ok ? "status" : "alert"}>{sent.text}</p>}
     </li>
@@ -88,12 +95,12 @@ export default function AgentRun() {
   }, [runId, run?.run_id]);
 
   const fail = (e: unknown) => { const r = runError(e); setErr(r); if (r.kind === "not_configured") setOff(true); return r; };
-  const reload = useCallback(async (id: string) => { try { setRun(await getRun(id)); } catch { /* keep what is shown */ } }, []);
+  const reload = useCallback(async (id: string) => { try { const r = await getRun(id); if (live.current) setRun(r); } catch { /* keep what is shown */ } }, []);
 
   const advance = useCallback(async () => {
     if (!run) return;
     setWorking(true); setErr(null);
-    try { setRun(await advanceRun(run.run_id)); setBusyN(0); }
+    try { const r = await advanceRun(run.run_id); if (live.current) { setRun(r); setBusyN(0); } }
     catch (e) {
       const r = fail(e);
       if (r.kind === "busy") setBusyN((n) => n + 1); else { setAuto(false); await reload(run.run_id); }
@@ -126,11 +133,18 @@ export default function AgentRun() {
     toast(a === "approve" ? "Approved: the request has not been sent" : "Rejected");
   });
   const performCp = (c: Checkpoint) => act(async () => {
-    try { await perform(c.request); setSent((s) => ({...s, [c.id]: {ok: true, text: "Done: the request was accepted and is recorded in the ledger under your name."}})); }
-    catch (e) { setSent((s) => ({...s, [c.id]: {ok: false, text: e instanceof ApiError ? e.explain : String((e as Error).message)}})); }
+    if (!run || sent[c.id]?.ok || c.performed_at) return;   // never send twice
+    const why = (e: unknown) => e instanceof ApiError ? e.explain : String((e as Error).message);
+    try { await perform(c.request); }
+    catch (e) { setSent((s) => ({...s, [c.id]: {ok: false, text: why(e)}})); return; }
+    let text = "Done: the request was accepted and is recorded in the ledger under your name.";
+    try { await markPerformed(run.run_id, c.id); await reload(run.run_id); }
+    catch (e) { text = `Sent, but the run was not told: ${why(e)}. Do not send it again.`; }
+    setSent((s) => ({...s, [c.id]: {ok: true, text}}));
   });
 
   const items = run ? timeline(run, working) : [];
+  const models = run ? modelRows(run) : [];
   const stop = run && auto ? stopReason(run.status, busyN) : null;
   const cid = run?.case_id ?? caseId;
   const tokens = run ? run.usage.input_tokens + run.usage.output_tokens : 0;
@@ -181,7 +195,9 @@ export default function AgentRun() {
           <aside className="ar-side" aria-label="Run details">
             <h3>Run details</h3>
             <dl className="kv ar-kv">
-              <dt>Model</dt><dd className="mono small" id="ar-model">{route_ ?? "not shown by the server"}</dd>
+              {models.length
+                ? <><dt>Model used</dt><dd className="mono small" id="ar-model"><ul className="ar-models">{models.map((m) => <li key={m.label}>{m.label}: {m.text}</li>)}</ul></dd></>
+                : <><dt>Configured route</dt><dd className="mono small" id="ar-model">{route_ ?? "not shown by the server"}</dd></>}
               <dt>Model calls</dt><dd>{run.usage.model_calls} of {run.limits.max_steps}</dd>
               <dt>Tool calls</dt><dd>{run.usage.tool_calls} of {run.limits.max_tool_calls}</dd>
               <dt>Tokens in / out</dt><dd className="num">{run.usage.input_tokens} / {run.usage.output_tokens}</dd>

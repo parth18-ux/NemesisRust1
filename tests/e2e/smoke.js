@@ -1035,7 +1035,9 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const s1 = {n: 1, tool: "api_get", args: {path: "/v2/alerts/A00001"}, ok: true, refs: ["A00001"]};
     const s2 = {n: 2, tool: "api_get", args: {path: "/v2/graph"}, ok: true, refs: ["GET /v2/graph"]};
     const request = {method: "POST", path: "/api/v2/investigations", body: {title: "APP fraud <b>x</b>", alert_ids: ["A00001"]}};
-    const cp = (status) => ({id: "c1", kind: "open_case", detail: "Open a case for the ring", status, request, decided_by: status === "pending" ? null : "other"});
+    const cp = (status) => ({id: "c1", kind: "open_case", detail: "Open a case for the ring", status, request, decided_by: status === "pending" ? null : "other",
+      ...(marked ? {performed_at: "2026-12-08T07:00:00Z", performed_by: "demo"} : {})});
+    let marked = false;
     let phase = "planned", approveFails = true, advances = 0;
     const log = [];
     const view = () => ({
@@ -1060,6 +1062,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
         if (approveFails) { approveFails = false; return json(rt, 409, {detail: {code: "same_analyst", message: "maker-checker"}}); }
         phase = "approved"; return json(rt, 200, {run_id: "run-1", status: "running", checkpoint: cp("approved"), executed: false, request, note: "n"});
       }
+      if (p.endsWith("/performed")) { marked = true; log.push("performed"); return json(rt, 200, {run_id: "run-1", status: "running", checkpoint: cp("approved"), executed: false}); }
       return json(rt, 404, {detail: "unmocked " + p});
     });
     let performed = null;
@@ -1084,6 +1087,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator('[data-checkpoint="c1"] pre b').count() === 0 && (await page.textContent('[data-checkpoint="c1"] pre')).includes("<b>x</b>"), "request text rendered as markup");
     assert((await page.textContent("#ar-live")).includes("Waiting for a checkpoint decision"), "live region says why it stopped");
     assert((await page.textContent("#ar-model")).includes("anthropic:claude-opus-5-5"), "model");
+    assert((await page.locator("#ar-model").locator("xpath=preceding-sibling::dt[1]").textContent()) === "Configured route", "configured route label without provenance");
     const before = advances;
     await page.waitForTimeout(600);
     assert(advances === before, "no advance while awaiting approval");
@@ -1096,7 +1100,14 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector('button[aria-label="Perform this action for checkpoint c1"]');
     assert(performed === null, "approve did not send the request");
     await page.click('button[aria-label="Perform this action for checkpoint c1"]');
+    // a confirm step first: still nothing sent, and the button is gone so it cannot be pressed twice
+    await page.waitForSelector('button[aria-label="Send the request for checkpoint c1"]');
+    assert(performed === null && await page.locator('button[aria-label="Perform this action for checkpoint c1"]').count() === 0, "confirm before sending");
+    await page.click('button[aria-label="Send the request for checkpoint c1"]');
     await page.waitForSelector('[data-checkpoint="c1"] .msg.ok');
+    await page.waitForSelector('[data-checkpoint="c1"] [data-performed="true"]');
+    assert((await page.textContent('[data-checkpoint="c1"]')).includes("Performed by demo at 2026-12-08T07:00:00Z"), "performed by and at");
+    assert(log.includes("performed") && await page.locator('[data-checkpoint="c1"] button[aria-label^="Perform"], [data-checkpoint="c1"] button[aria-label^="Send"]').count() === 0, "recorded, button hidden");
     assert(performed && performed.nonce && performed.body.alert_ids[0] === "A00001", "performed with a nonce: " + JSON.stringify(performed));
     // the loop resumes after the decision and the run completes with a cited summary
     await page.waitForSelector(".cp-statements li", {timeout: 15000});

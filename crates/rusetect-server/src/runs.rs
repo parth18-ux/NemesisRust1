@@ -134,6 +134,13 @@ struct Step {
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     refs: Vec<String>,
+    /// who answered the model call that made this tool call, as the router reported it (also in the ledger)
+    #[serde(default)]
+    provider: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    model_version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +155,9 @@ struct Checkpoint {
     /// `{method, path, body}`: what the analyst sends, with their own key and nonce, if they agree
     request: Value,
     decided_by: Option<String>,
+    /// when and by whom an approved request was reported as sent; the server never sends it
+    performed_at: Option<String>,
+    performed_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -186,11 +196,11 @@ struct Run {
 }
 
 impl Run {
-    fn view(&self) -> Value {
+    fn view(&self, budget: u64) -> Value {
         json!({"run_id": self.run_id, "objective": self.objective, "case_id": self.case_id, "status": self.status,
                "created_by": self.created_by, "created_at": self.created_at, "updated_at": self.updated_at,
                "plan": self.plan, "steps": self.steps, "checkpoints": self.checkpoints, "summary": {"statements": self.summary},
-               "limits": {"max_steps": MAX_STEPS, "max_tool_calls": MAX_TOOL_CALLS, "run_tokens": RUN_TOKENS, "tool_result_bytes": TOOL_RESULT_BYTES,
+               "limits": {"max_steps": MAX_STEPS, "max_tool_calls": MAX_TOOL_CALLS, "run_tokens": budget, "tool_result_bytes": TOOL_RESULT_BYTES,
                           "steps_per_advance": STEPS_PER_ADVANCE, "advance_seconds": ADVANCE_SECONDS},
                "usage": self.usage, "provenance": self.provenance, "error": self.error})
     }
@@ -226,7 +236,8 @@ impl Run {
         let mut s = app.state.lock().unwrap_or_else(|p| p.into_inner());
         let e = ai_ops::append_ai_output(&mut s.desk, &AiOutput { task: &format!("agent_{name}"), run_id: &self.run_id, meta, model_version: model,
                                                                   prompt, output, input_refs: &refs });
-        self.provenance.insert(name.into(), json!({"ledger_seq": e["seq"], "output_sha256": e["output_sha256"]}));
+        self.provenance.insert(name.into(), json!({"ledger_seq": e["seq"], "output_sha256": e["output_sha256"],
+                                                 "provider": meta.provider, "model": meta.model, "model_version": model}));
     }
 
     /// Append the `ai_run` audit entry for an action on this run: ids only, never the objective or the conversation.
@@ -338,6 +349,11 @@ fn analyst_plus(app: &AppRef, h: &HeaderMap) -> Result<Analyst, ApiError> {
     Ok(who)
 }
 
+/// The per-run token budget in force on this server.
+fn budget_of(app: &AppRef) -> u64 {
+    app.state.lock().unwrap_or_else(|p| p.into_inner()).run_tokens
+}
+
 fn not_configured() -> ApiResult {
     Ok(PyJson(StatusCode::SERVICE_UNAVAILABLE, json!({"ai": "not_configured"})))
 }
@@ -410,14 +426,14 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
     blocking(move || {
         save(&app, redis.as_deref(), &mut run)?;
         run.audit(&app, &run.created_by, "create", None);
-        ok(run.view())
+        ok(run.view(budget_of(&app)))
     }).await
 }
 
 /// `GET /api/v2/ai/runs/{run_id}` (any role): the run without its conversation or key hash.
 pub async fn read(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMap) -> ApiResult {
     require_reader(&h)?;
-    blocking(move || ok(load(&app, handles(&app).1.as_deref(), &id)?.view())).await
+    blocking(move || ok(load(&app, handles(&app).1.as_deref(), &id)?.view(budget_of(&app)))).await
 }
 
 /// `POST /api/v2/ai/runs/{run_id}/advance` (analyst or supervisor, `X-Nonce`): at most [`STEPS_PER_ADVANCE`] model
@@ -520,7 +536,7 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
                         Ok((kind, request)) => {
                             let id = format!("c{}", run.checkpoints.len() + 1);
                             let detail = plain(cut(args["reason"].as_str().unwrap_or("").trim(), 1000));
-                            run.checkpoints.push(Checkpoint { id: id.clone(), kind, detail, status: "pending".into(), request, decided_by: None });
+                            run.checkpoints.push(Checkpoint { id: id.clone(), kind, detail, status: "pending".into(), request, decided_by: None, performed_at: None, performed_by: None });
                             (format!("recorded as checkpoint {id}, awaiting an analyst's decision; the server never executes it"), true, None, vec![])
                         }
                         Err(why) => (why.clone(), false, Some(why), vec![]),
@@ -533,7 +549,8 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
             };
             // `<`/`>` never occur in JSON syntax, so plain() on the text keeps it valid JSON
             let shown: Value = serde_json::from_str(&plain(&args.to_string())).unwrap_or(Value::Null);
-            run.steps.push(Step { n: run.step_n, tool: plain(cut(&name, 64)), args: shown, ok, error, refs: refs.clone() });
+            run.steps.push(Step { n: run.step_n, tool: plain(cut(&name, 64)), args: shown, ok, error, refs: refs.clone(),
+                                  provider: meta.provider.clone(), model: meta.model.clone(), model_version: resp.model.clone() });
             run.refs.extend(refs);
             results.push(Part::ToolResult { id: cid, content: Value::String(content), is_error: !ok });
         }
@@ -557,10 +574,10 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
         run.audit(&app, &who.analyst, "advance", None);
         match answer {
             Some(PyJson(code, mut body)) => {
-                body["run"] = run.view();
+                body["run"] = run.view(budget);
                 Ok(PyJson(code, body))
             }
-            None => ok(run.view()),
+            None => ok(run.view(budget_of(&app))),
         }
     }).await
 }
@@ -583,7 +600,7 @@ async fn control(app: AppRef, id: String, h: HeaderMap, action: &'static str) ->
         run.status = next.into();
         save(&app, redis.as_deref(), &mut run)?;
         run.audit(&app, &who.analyst, action, None);
-        ok(run.view())
+        ok(run.view(budget_of(&app)))
     }).await
 }
 
@@ -635,7 +652,31 @@ async fn decide(app: AppRef, id: String, cid: String, h: HeaderMap, approve: boo
         run.audit(&app, &who.analyst, if approve { "approve" } else { "reject" }, Some(&cid));
         ok(json!({"run_id": run.run_id, "status": run.status, "checkpoint": c, "executed": false,
                   "request": if approve { c.request.clone() } else { Value::Null },
-                  "note": if approve { "not executed: send this request yourself with your own X-Analyst-Key and a fresh X-Nonce" } else { "rejected" }}))
+                  "note": if approve { "not executed: send this request yourself with your own X-Analyst-Key and a fresh X-Nonce, then report it to the performed route" } else { "rejected" }}))
+    }).await
+}
+
+/// `POST /api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed` (analyst or supervisor, `X-Nonce`): the analyst
+/// reports that they sent an approved request. Records who and when and appends an `ai_run` entry; executes nothing.
+pub async fn performed(State(app): State<AppRef>, Path((id, cid)): Path<(String, String)>, h: HeaderMap) -> ApiResult {
+    blocking(move || {
+        let who = analyst_plus(&app, &h)?;
+        let redis = handles(&app).1;
+        let _lease = lease(redis.clone(), &id)?;
+        let mut run = load(&app, redis.as_deref(), &id)?;
+        let c = run.checkpoints.iter_mut().find(|c| c.id == cid).ok_or_else(|| ApiError::new(404, "unknown checkpoint"))?;
+        if c.status != "approved" {
+            return Err(ApiError::new(409, format!("checkpoint {cid} is {}: only an approved request is performed", c.status)));
+        }
+        if c.performed_at.is_some() {
+            return Err(ApiError::new(409, format!("checkpoint {cid} is already recorded as performed")));
+        }
+        c.performed_at = Some(utc_now_z());
+        c.performed_by = Some(who.analyst.clone());
+        let c = c.clone();
+        save(&app, redis.as_deref(), &mut run)?;
+        run.audit(&app, &who.analyst, "performed", Some(&cid));
+        ok(json!({"run_id": run.run_id, "status": run.status, "checkpoint": c, "executed": false}))
     }).await
 }
 
@@ -676,7 +717,7 @@ mod tests {
     fn the_view_holds_no_conversation() {
         let mut r = Run { run_id: "r1".into(), ..Default::default() };
         r.messages.push(Message { role: Role::User, parts: vec![Part::Text { text: "secret history".into() }] });
-        assert!(!r.view().to_string().contains("secret history"));
+        assert!(!r.view(RUN_TOKENS).to_string().contains("secret history"));
     }
 
     #[test]

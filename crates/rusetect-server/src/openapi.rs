@@ -156,6 +156,7 @@ const ROUTES: &[(&str, &str, &str, Option<&str>, &[(&str, &str, &str)])] = &[
     ("post", "/api/v2/ai/runs/{run_id}/cancel", "Cancel a run that has not ended. Analyst or supervisor; X-Nonce.", None, &[("run_id", "path", "string")]),
     ("post", "/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve", "Mark a pending proposal approved and return its exact request {method, path, body}. Not executed: the analyst sends it through the normal API with their own key and nonce. Analyst or supervisor; X-Nonce.", None, &[("run_id", "path", "string"), ("checkpoint_id", "path", "string")]),
     ("post", "/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject", "Mark a pending proposal rejected. Analyst or supervisor; X-Nonce.", None, &[("run_id", "path", "string"), ("checkpoint_id", "path", "string")]),
+    ("post", "/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed", "Record that the analyst sent an approved proposal: sets performed_at and performed_by and appends an ai_run ledger entry. Executes nothing. Analyst or supervisor; X-Nonce.", None, &[("run_id", "path", "string"), ("checkpoint_id", "path", "string")]),
     ("post", "/api/v2/payments/batch", "Score up to 20,000 payments (sorted by timestamp)", None, &[]),
     ("get", "/api/v2/cases", "Current ring cases", None, &[("limit", "query", "integer")]),
     ("post", "/api/v2/onboard", "L0 onboarding gate for a new account application (Feedzai BAF schema)", Some("ApplicationIn"), &[]),
