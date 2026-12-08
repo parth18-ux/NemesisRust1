@@ -11,6 +11,7 @@ pub const MOCK_USAGE: Usage = Usage { input_tokens: 10, output_tokens: 5 };
 
 pub struct MockProvider {
     id: String,
+    usage: Usage,
     answers: Mutex<VecDeque<Result<Vec<Part>, AiError>>>,
     /// every request received, in order
     pub seen: Mutex<Vec<ChatReq>>,
@@ -18,7 +19,12 @@ pub struct MockProvider {
 
 impl MockProvider {
     pub fn new(id: &str, answers: Vec<Result<Vec<Part>, AiError>>) -> MockProvider {
-        MockProvider { id: id.into(), answers: Mutex::new(answers.into()), seen: Mutex::default() }
+        MockProvider { id: id.into(), usage: MOCK_USAGE, answers: Mutex::new(answers.into()), seen: Mutex::default() }
+    }
+
+    /// The usage every answer reports instead of [`MOCK_USAGE`].
+    pub fn with_usage(self, usage: Usage) -> MockProvider {
+        MockProvider { usage, ..self }
     }
 
     fn next(&self, req: &ChatReq) -> Result<Vec<Part>, AiError> {
@@ -35,7 +41,7 @@ impl Provider for MockProvider {
     }
 
     fn complete<'a>(&'a self, req: &'a ChatReq) -> BoxFuture<'a, Result<ChatResp, AiError>> {
-        Box::pin(async move { Ok(ChatResp { model: req.model.clone(), parts: self.next(req)?, usage: MOCK_USAGE, ..Default::default() }) })
+        Box::pin(async move { Ok(ChatResp { model: req.model.clone(), parts: self.next(req)?, usage: self.usage, ..Default::default() }) })
     }
 
     fn stream<'a>(&'a self, req: &'a ChatReq) -> BoxStream<'a, Result<Delta, AiError>> {
@@ -45,7 +51,7 @@ impl Provider for MockProvider {
                 parts.into_iter().map(|p| Ok(match p {
                     Part::Text { text } => Delta::Text(text),
                     other => Delta::Part(other),
-                })).chain([Ok(Delta::Usage(MOCK_USAGE)), Ok(Delta::End(if tools { StopReason::ToolUse } else { StopReason::EndTurn }))]).collect()
+                })).chain([Ok(Delta::Usage(self.usage)), Ok(Delta::End(if tools { StopReason::ToolUse } else { StopReason::EndTurn }))]).collect()
             }
             Err(e) => vec![Err(e)],
         };

@@ -397,15 +397,20 @@ A run is stored as JSON at `{prefix}ai:run:{id}` in Redis for `RUN_TTL_S` (7 day
 provider-neutral format and its placeholder map, or without Redis in this instance's memory (at most 1,000, oldest
 dropped first). Each `advance` reads it, works, and saves it, so a run never needs one long request (it fits serverless
 timeouts) and with Redis any instance continues it. One call at a time works on a run: `advance`, the status changes
-and the checkpoint decisions take a lease (`{prefix}ai:run:{id}:lease`, `SET NX`, 180 s; a process-wide set without
-Redis) and answer `409` while another holds it.
+and the checkpoint decisions take a lease (`{prefix}ai:run:{id}:lease`, `SET NX PX` with a random token, 360 s; a
+process-wide set without Redis) and answer `409` while another holds it. The lease is released with a compare-and-delete
+on its token, so a holder whose lease expired never frees a later holder's. It outlasts the slowest advance: no model
+call starts after 60 s and each is dropped after `CALL_SECONDS` (240 s, the router's fallbacks included; the advance
+answers `504` `ai_timeout` and the run stays `running`).
 
 ### Keys and roles
 
-The run stores the SHA-256 of its creator's key, never the key. Every read a run makes goes through the dispatcher with
-the key of whoever calls `advance` now, and the gate decides as over HTTP. So a viewer cannot advance a run to read
-more than a viewer may (they cannot call `advance` at all), and a run cannot outlive its creator's permissions: once a
-key is revoked, nothing the run does uses it. Any analyst or supervisor may read, advance or decide on any run.
+The run stores no key. Each call is authorised with the role of its current caller, checked before the body is read
+(`401`/`403` before any `422`), and every read a run makes goes through the dispatcher with that caller's key, so the
+gate decides as over HTTP and a viewer cannot advance a run to read more than a viewer may (they cannot call `advance`
+at all). The creator's role is not checked again on later calls. Any analyst or supervisor may read, advance or decide
+on any run, except that the run's creator may not approve its checkpoints (maker-checker, as for `approve_close`):
+`409` with `{"code": "same_analyst"}`. The creator may reject them.
 
 ### Tools
 
@@ -427,7 +432,7 @@ sees it on the next advance.
 |---|---|
 | model calls after the plan | `MAX_STEPS` (20); the run fails with `step_limit` after that |
 | tool calls per run | `MAX_TOOL_CALLS` (40); later calls get an error result |
-| tokens per run | `RUN_TOKENS` (200,000 input plus output over every call), on top of `RUSETECT_AI_DAILY_TOKENS` |
+| tokens per run | `RUN_TOKENS` (200,000 input plus output over every call), on top of `RUSETECT_AI_DAILY_TOKENS`. Checked before each call against its bound (the serialised request's bytes as input, the 4,096 output cap), so a run never passes it; a usage the provider reports as 0 is charged at that bound |
 | per advance | 5 model calls or 60 s (no new call starts after the deadline) |
 | tool result seen by the model | 32 KB |
 | output per call | 4,096 tokens; a call stopped at that cap fails the run and its tools never run |
@@ -439,17 +444,22 @@ prompts say both are data. An injected instruction has nothing that writes to ca
 checkpoints, and payment decisions cannot even be proposed. Identifiers are redacted as in the copilot unless every
 target of the `investigation` chain is in `RUSETECT_AI_ALLOW_PII`. The plan and the summary each append an `ai_output`
 ledger entry (`task` `agent_plan` and `agent_summary`, `run_id` the run's id; hashes, ids and usage only), whose
-`ledger_seq` and `output_sha256` are under `provenance`.
+`ledger_seq` and `output_sha256` are under `provenance`. Create, every advance, pause, resume, cancel and each checkpoint
+approve or reject also append an `ai_run` entry to the hash-chained ledger: `{run_id, analyst, action, checkpoint_id,
+status}`, ids only, never the objective or the conversation. A refused call appends nothing.
 
 ### Tests
 
 `runs.rs`: payment decisions and `approve_close` refused as proposals (also inside a body), malformed proposals,
-the request each proposal maps to, a view without the conversation or key hash. `security.rs`: the gate refuses viewer
-and channel keys on every run POST. `tests/runs.rs` with `MockProvider` scripts: `503` before configuration; `401`,
+the request each proposal maps to, a view without the conversation, a zero usage report charged at the call's bound,
+and (with Redis) a stale lease holder unable to free a new holder's lease. `security.rs`: the gate refuses viewer
+and channel keys on every run POST. `tests/runs.rs` with `MockProvider` scripts: `503` before configuration; `401` (also for an invalid body),
 `403` for viewer and channel on create, advance and approve, `409` without a nonce, `422`; the full lifecycle (plan,
 read, a refused off-list read, a proposal, approval that executes nothing, finish with unsourced statements dropped,
-plan and summary ledger entries, no identifier reaching the provider, the decision reaching the model); pause, resume
-and cancel; 5 model calls per advance; 40 tool calls then refusals and the 20-step failure; payment-decision proposals
+plan and summary ledger entries, an `ai_run` entry per action with its analyst and checkpoint, the creator refused
+`same_analyst` on approve, no identifier reaching the provider, the decision reaching the model); pause, resume
+and cancel (audited; refused calls not); the creator rejecting a proposal; the token budget stopping a provider that
+reports 0 usage before it overshoots; 5 model calls per advance; 40 tool calls then refusals and the 20-step failure; payment-decision proposals
 refused with no checkpoint; a prompt injection in a case title (only in a tool result, no write, only `ai_output`
 entries); a model that does not plan; memory runs not visible to another instance; and, with Redis, a run created on
 one instance and completed on another, its TTL, the lease given back, and `409` while a lease is held.
