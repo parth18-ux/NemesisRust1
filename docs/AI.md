@@ -268,6 +268,8 @@ routes in force.
   a fresh `X-Nonce` (`409`).
 - Body: `{"conversation_id": "<from an earlier done>"?, "message": "<1 to 4000 characters>", "context": {"page": "...",
   "selection": {"kind": "...", "id": "..."}?}}`; unknown fields `422`. The context goes in the user message as data.
+- At most `MAX_TURNS_PER_KEY` (2) turns run at once per analyst key (counted by the key's SHA-256); another gets
+  `429 {"code": "copilot_busy"}`. The count is in memory, so the cap is per instance.
 - `503 {"ai":"not_configured"}` when no router exists or the `reasoning` profile has no route; `404` for a conversation
   that does not exist, has expired or belongs to another analyst.
 - Otherwise `200 text/event-stream` (axum `Sse`, a keep-alive comment every 15 s). Events, in order:
@@ -276,7 +278,7 @@ routes in force.
 |---|---|
 | `meta` | `{run_id, conversation_id, provider, model, model_version, task: "copilot"}`; first, and again if a later round is answered by another target |
 | `delta` | `{text}`: answer text as it streams, placeholders restored |
-| `tool_call` | `{id, name, args}` |
+| `tool_call` | `{id, name, args}`: placeholders restored, `<` and `>` as look-alikes |
 | `tool_result` | `{id, ok, summary, refs[]}`: `summary` is the route, status and size; `refs` are the ids a statement may cite |
 | `statement` | `{id, type, text, sources[]}` (between the `answer` call and its result) |
 | `usage` | `{input_tokens, output_tokens, tool_calls}` for the whole turn |
@@ -307,7 +309,8 @@ as `approve_block`, gets an error result: there is no tool that writes.
 Statements are typed as the narrative draft's types (`rusetect::narrative::TYPES`) except `analyst_conclusion`, which
 only an analyst writes, plus `recommendation`: `observed_fact`, `model_output`, `rule_finding`, `interpretation`,
 `recommendation`. The server drops a statement with another type, no text, or no sources, and any statement citing a
-source that no `api_get` call returned in this turn (an id in the result, or `GET <path>` itself). This is the
+source that no `api_get` call returned in this turn (an id in the result, or `GET <path>` itself) before the model
+message holding the `answer` (an `answer` sent in the same message as an `api_get` cannot cite that read's result). This is the
 "never invent evidence" check; `done` counts what was dropped. All model text is plain: `<` and `>` become look-alike
 characters (U+2039, U+203A) in `delta` and `statement`, so no markup survives even if a page inserts it as HTML.
 
@@ -315,11 +318,15 @@ characters (U+2039, U+203A) in `delta` and `statement`, so no markup survives ev
 
 Unless every target of the `reasoning` chain is named in `RUSETECT_AI_ALLOW_PII` (comma-separated providers; empty by
 default, so redaction is on), identifiers are replaced before a provider sees them: values under account, payee,
-payer, VPA and name keys (`*_account`, `account`, `from`, `to`, `payee`, `payer`, `identifier`, `*vpa*`, `*_name`; for
-`BANK:ACCOUNT` the account part), UPI ids and e-mail addresses, runs of 9 to 18 digits, and every value already known
+payer, VPA and name keys (`*_account`, `account`, `payee`, `payer`, `identifier`, `*vpa*`, `*_name`; for
+`BANK:ACCOUNT` the account part; `from` and `to` only for a `BANK:ACCOUNT`, `BANK_ACCOUNT` or `BANK·ACCOUNT` value with a
+bank code of 3 or more digits, since those keys also hold status changes such as `{"from": "open", "to": "triaged"}`), UPI ids and e-mail addresses, runs of 9 to 18 digits, and every value already known
 to the conversation wherever it appears. They become `[ACCT_n]`, `[VPA_n]`, `[NAME_n]`. The map stays on the server
 with the conversation; tokens in tool arguments, deltas and statements are restored for the caller. An identifier an
-analyst types that matches none of these rules and was not seen in a tool result is not redacted.
+analyst types that matches none of these rules and was not seen in a tool result is not redacted. A conversation
+records whether its history went out redacted: if earlier turns ran unredacted and the chain now includes a provider
+not in `RUSETECT_AI_ALLOW_PII`, the stored history is redacted before it is sent (identifiers learnt from its tool
+results, a tool result that was cut and so cannot be parsed is withheld, and opaque provider blocks are dropped).
 
 ### Conversations
 
@@ -343,10 +350,13 @@ later.
 ### Tests
 
 `copilot.rs`: the redaction round trip (and streamed restoration across split tokens), the dispatcher's GET-only
-allowlist, the statement types and history trimming. `tests/copilot.rs` with `MockProvider` scripted to call tools:
+allowlist, the statement types, history trimming, `from`/`to` redaction
+(a status change stays visible, an account is redacted), redacting a history stored unredacted, and the per-key turn
+cap. `tests/copilot.rs` with `MockProvider` scripted to call tools:
 `503` before configuration, `401`, `409`, `422` and `404`; the dispatcher with the caller's key (a viewer reads, no key
 and an unknown key get `401` inside the tool, supervisor-only and write routes never run); SSE event order; refused
 tools (`/v2/ai/config`, a `POST`, `approve_block`); unsupported statements dropped; plain text; no account reaching the
 provider; the `ai_output` entry; a provider switch mid-conversation (history kept, opaque parts dropped, placeholders
-restored); a prompt injection in a case title (no write, only in a tool result); the tool-call limit; a provider error;
+restored); an `answer` in the same message as the `api_get` it cites (dropped); a conversation that turns redaction
+on (no identifier from the unredacted turn reaches the next provider); plain `tool_call` args; a prompt injection in a case title (no write, only in a tool result); the tool-call limit; a provider error;
 and, with Redis, the stored conversation and its TTL.

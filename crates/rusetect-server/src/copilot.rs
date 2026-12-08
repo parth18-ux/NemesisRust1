@@ -106,6 +106,14 @@ fn key_kind(k: &str) -> Option<&'static str> {
     }
 }
 
+/// A `from`/`to` value is an account only as `BANK<sep>ACCOUNT` (a bank code of 3 or more digits, optionally after
+/// `account:`): those keys also hold status changes (`{"from": "open", "to": "triaged"}`) and times.
+fn bank_account(s: &str) -> Option<&str> {
+    let s = s.strip_prefix("account:").unwrap_or(s);
+    let (bank, _) = s.split_once([':', '_', '\u{b7}'])?;
+    (bank.len() >= 3 && bank.chars().all(|c| c.is_ascii_digit())).then_some(s)
+}
+
 impl Redactor {
     fn token(&mut self, kind: &str, original: &str) -> String {
         if let Some((t, _)) = self.tokens.iter().find(|(_, o)| *o == original) {
@@ -117,8 +125,15 @@ impl Redactor {
     }
 
     /// Note an identifier found under an identifier key. `BANK:ACCOUNT` (a bank code of digits) registers the account part.
-    fn note(&mut self, kind: &str, s: &str) {
+    fn note(&mut self, key: &str, kind: &str, s: &str) {
         let s = s.trim();
+        let s = match key {
+            "from" | "to" => match bank_account(s) {
+                Some(a) => a,
+                None => return,
+            },
+            _ => s,
+        };
         let s = match s.rsplit_once(':') {
             Some((bank, acct)) if bank.len() >= 3 && bank.chars().all(|c| c.is_ascii_digit()) => acct,
             Some(_) => return, // a time or other value with a colon: not an identifier
@@ -135,8 +150,8 @@ impl Redactor {
                 for (k, x) in m {
                     if let Some(kind) = key_kind(k) {
                         match x {
-                            Value::String(s) => self.note(kind, s),
-                            Value::Array(a) => a.iter().filter_map(Value::as_str).for_each(|s| self.note(kind, s)),
+                            Value::String(s) => self.note(k, kind, s),
+                            Value::Array(a) => a.iter().filter_map(Value::as_str).for_each(|s| self.note(k, kind, s)),
                             _ => {}
                         }
                     }
@@ -232,6 +247,33 @@ impl Redactor {
             }
         }
         out + rest
+    }
+
+    /// History stored unredacted (every earlier target could see identifiers), about to go to a target that may not:
+    /// learn the identifiers in its tool results, then rewrite every part. A cut tool body (not valid JSON, so its
+    /// identifier keys cannot be read) is withheld, and provider-specific opaque blocks are dropped.
+    fn history(&mut self, msgs: &mut [Message]) {
+        for m in msgs.iter_mut() {
+            m.parts.retain(|p| !matches!(p, Part::Opaque { .. }));
+            for p in &mut m.parts {
+                if let Part::ToolResult { content: Value::String(s), .. } = p {
+                    if s.starts_with("HTTP ") {
+                        match s.splitn(3, '\n').nth(2).map(serde_json::from_str::<Value>) {
+                            Some(Ok(body)) => self.collect(&body),
+                            _ => *s = "(withheld: read without redaction and cut, so it cannot be redacted)".into(),
+                        }
+                    }
+                }
+            }
+        }
+        for p in msgs.iter_mut().flat_map(|m| &mut m.parts) {
+            match p {
+                Part::Text { text } => *text = self.text(text),
+                Part::ToolCall { input, .. } => *input = self.json(input),
+                Part::ToolResult { content, .. } => *content = self.rewrite(content),
+                _ => {}
+            }
+        }
     }
 
     /// Whether `s` contains a known identifier.
@@ -366,6 +408,9 @@ struct Conv {
     analyst: String,
     messages: Vec<Message>,
     redactor: Redactor,
+    /// whether `messages` went out redacted
+    #[serde(default)]
+    redacted: bool,
 }
 
 /// shortcut: memory conversations live in this instance only and two turns at once on one conversation keep the later;
@@ -417,6 +462,40 @@ fn trim(messages: &mut Vec<Message>) {
 }
 
 // ---------------------------------------------------------------- the route
+
+/// Copilot turns one analyst key may run at once. shortcut: counted in this instance's memory, so the cap is per
+/// instance; move the count to Redis if instances must share it.
+pub const MAX_TURNS_PER_KEY: usize = 2;
+static BUSY: LazyLock<Mutex<HashMap<[u8; 32], usize>>> = LazyLock::new(Mutex::default);
+
+/// A running turn's place under [`MAX_TURNS_PER_KEY`], keyed by the key's SHA-256; given back on drop.
+struct Slot([u8; 32]);
+
+impl Slot {
+    fn take(key: Option<&str>) -> Option<Slot> {
+        use sha2::{Digest, Sha256};
+        let h: [u8; 32] = Sha256::digest(key.unwrap_or("").as_bytes()).into();
+        let mut m = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+        let n = m.entry(h).or_default();
+        if *n >= MAX_TURNS_PER_KEY {
+            return None;
+        }
+        *n += 1;
+        Some(Slot(h))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut m = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = m.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.0);
+            }
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -510,6 +589,8 @@ async fn start(app: AppRef, req: Request) -> Result<Response, Refusal> {
     if !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(&parts.headers, "x-nonce").as_deref()) {
         return Err(ApiError::new(409, "X-Nonce missing or already used").into());
     }
+    let slot = Slot::take(caller.key.as_deref()).ok_or_else(|| Refusal::Json(PyJson(StatusCode::TOO_MANY_REQUESTS, json!({"code": "copilot_busy",
+        "detail": format!("at most {MAX_TURNS_PER_KEY} copilot turns at once per analyst key; wait for one to finish")}))))?;
     let analyst = analyst_for(caller.key.as_deref()).map(|a| a.analyst).unwrap_or_else(|| "demo".into());
     let (conv_id, conv) = match &ask.conversation_id {
         Some(id) => {
@@ -525,7 +606,7 @@ async fn start(app: AppRef, req: Request) -> Result<Response, Refusal> {
     // redact unless every target that could answer (the whole fallback chain) may see identifiers
     let redact = !chain.iter().all(|t| allow.contains(&t.provider));
     let (tx, rx) = mpsc::channel::<Event>(64);
-    let turn = Turn { app, router, redis, caller, conv_id, conv, redact, sink: Sink(tx) };
+    let turn = Turn { app, router, redis, caller, conv_id, conv, redact, sink: Sink(tx), _slot: slot };
     tokio::spawn(turn.run(ask));
     let events = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|e| (Ok::<_, Infallible>(e), rx)) });
     Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response())
@@ -550,6 +631,8 @@ struct Turn {
     conv_id: String,
     conv: Conv,
     redact: bool,
+    /// before `sink`, so the place is free once the client sees the stream end
+    _slot: Slot,
     sink: Sink,
 }
 
@@ -568,6 +651,11 @@ impl Turn {
 
     async fn go(&mut self, ask: Ask) -> Result<(), Gone> {
         let run_id = new_id();
+        if self.redact && !self.conv.redacted {
+            // earlier turns went only to targets allowed to see identifiers; this chain has one that is not
+            self.conv.redactor.history(&mut self.conv.messages);
+        }
+        self.conv.redacted = self.redact;
         // the page context is the analyst's data, so it goes in the user message, never the system prompt
         let question = format!("{}\n\n(context: {})", ask.message.trim(), serde_json::to_string(&ask.context).unwrap_or_default());
         let question = self.hide(&question);
@@ -643,9 +731,13 @@ impl Turn {
                 break;
             }
             let mut results = vec![];
+            // statements may cite only what the model had seen when it wrote this message, not results of its own calls
+            let seen_refs = refs.clone();
             for (id, name, input) in tool_calls {
                 let shown_args = self.conv.redactor.restore_json(&input);
-                self.sink.send("tool_call", json!({"id": id, "name": name, "args": shown_args})).await?;
+                // `<`/`>` never occur in JSON syntax, so plain() on the text keeps it valid JSON
+                let args: Value = serde_json::from_str(&plain(&shown_args.to_string())).unwrap_or(Value::Null);
+                self.sink.send("tool_call", json!({"id": id, "name": name, "args": args})).await?;
                 let (out, ok, summary, new_refs) = match name.as_str() {
                     "api_get" if calls >= MAX_TOOL_CALLS => (format!("refused: the limit of {MAX_TOOL_CALLS} tool calls per turn is reached; answer now"),
                                                              false, "refused: tool call limit".to_string(), vec![]),
@@ -655,7 +747,7 @@ impl Turn {
                     }
                     "answer" => {
                         answered = true;
-                        let (kept, gone) = self.statements(&shown_args, &refs).await?;
+                        let (kept, gone) = self.statements(&shown_args, &seen_refs).await?;
                         statements += kept;
                         dropped += gone;
                         (format!("recorded {kept} statements, dropped {gone} without a source from this turn"), true, format!("{kept} statements, {gone} dropped"), vec![])
@@ -767,6 +859,49 @@ mod tests {
         let pieces: Vec<String> = ["To [AC", "CT_1] then [", "VPA_3]."].iter().map(|p| s.push(&r, p)).collect();
         assert_eq!(pieces.concat() + &s.flush(&r), format!("To 80153B1D0 then {}.", r.restore("[VPA_3]")));
         assert_eq!(plain("<b>x</b>"), "\u{2039}b\u{203a}x\u{2039}/b\u{203a}");
+    }
+
+    #[test]
+    fn from_and_to_are_accounts_only_as_bank_accounts() {
+        let mut r = Redactor::default();
+        let out = r.json(&json!({"status_change": {"from": "open", "to": "triaged"}, "edge": {"from": "0100:VICTIM", "to": "account:0200:MULE"},
+                                 "case": {"from": "0100_PAYER", "to": "0200\u{b7}PAYEE"}, "note": "open, MULE"})).to_string();
+        assert!(out.contains(r#""from":"open","to":"triaged""#) && out.contains("open, [ACCT_"), "{out}");
+        for pii in ["VICTIM", "MULE", "PAYER", "PAYEE"] {
+            assert!(!out.contains(pii), "{pii} leaked: {out}");
+        }
+    }
+
+    #[test]
+    fn history_sent_unredacted_is_redacted_when_redaction_turns_on() {
+        let opaque = Part::Opaque { provider: "anthropic".into(), data: json!({"thinking": "MULE pays COLL"}) };
+        let mut h = vec![
+            Message { role: Role::User, parts: vec![Part::Text { text: "Who is MULE?".into() }] },
+            Message { role: Role::Assistant, parts: vec![opaque, Part::ToolCall { id: "t".into(), name: "api_get".into(),
+                                                                                    input: json!({"path": "/v2/graph?account=0200:MULE"}) }] },
+            Message { role: Role::User, parts: vec![
+                Part::ToolResult { id: "t".into(), content: json!("HTTP 200\nrefs you may cite: []\n{\"from_account\":\"MULE\",\"note\":\"to COLL\"}"), is_error: false },
+                Part::ToolResult { id: "u".into(), content: json!("HTTP 200 (cut at 32 KB)\nrefs you may cite: []\n{\"payee_name\":\"Asha R"), is_error: false }] },
+        ];
+        let mut r = Redactor::default();
+        r.history(&mut h);
+        let out = serde_json::to_string(&h).unwrap();
+        for leak in ["MULE", "Asha", "thinking"] {
+            assert!(!out.contains(leak), "{leak} leaked: {out}");
+        }
+        assert!(out.contains("Who is [ACCT_1]?") && out.contains("withheld"), "{out}");
+    }
+
+    #[test]
+    fn turns_per_key_are_capped() {
+        let key = Some("cap-test-key");
+        let (a, b) = (Slot::take(key).unwrap(), Slot::take(key).unwrap());
+        assert!(Slot::take(key).is_none() && Slot::take(Some("another-key")).is_some(), "the third turn waits; other keys do not");
+        drop(a);
+        assert!(Slot::take(key).is_some(), "a finished turn frees its place");
+        drop(b);
+        use sha2::Digest;
+        assert!(!BUSY.lock().unwrap().contains_key(&<[u8; 32]>::from(sha2::Sha256::digest(b"cap-test-key"))), "no count is left behind");
     }
 
     #[test]
