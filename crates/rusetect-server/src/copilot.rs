@@ -649,12 +649,12 @@ async fn start(app: AppRef, req: Request) -> Result<Response, Refusal> {
     let chain = router.config().routes.get(&Profile::Reasoning).cloned().ok_or_else(not_configured)?;
     let b = axum::body::to_bytes(body, crate::MAX_BODY_BYTES).await.map_err(|_| ApiError::new(413, "body too large"))?;
     let ask = parse(&b)?;
-    if !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(&parts.headers, "x-nonce").as_deref()) {
-        return Err(ApiError::new(409, "X-Nonce missing or already used").into());
-    }
     let forwarded = caller.forwarded.as_ref().and_then(|v| v.to_str().ok());
     let slot = Slot::take(&bucket(caller.key.as_deref(), caller.peer.as_ref(), forwarded, *crate::TRUST_PROXY)).ok_or_else(|| Refusal::Json(PyJson(StatusCode::TOO_MANY_REQUESTS, json!({"code": "copilot_busy",
         "detail": format!("at most {MAX_TURNS_PER_KEY} copilot turns at once per analyst key; wait for one to finish")}))))?;
+    if !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(&parts.headers, "x-nonce").as_deref()) {
+        return Err(ApiError::new(409, "X-Nonce missing or already used").into());
+    }
     let analyst = analyst_for(caller.key.as_deref()).map(|a| a.analyst).unwrap_or_else(|| "demo".into());
     let (conv_id, conv) = match &ask.conversation_id {
         Some(id) => {
