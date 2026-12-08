@@ -68,9 +68,9 @@ describe("live mapping", () => {
 });
 
 describe("workspace shell", () => {
-  it("has sections A to J with unique ids, each a React page", () => {
-    expect(SECTIONS.map((s) => s.k).join("")).toBe("ABCDEFGHIJ");
-    expect(new Set(SECTIONS.map((s) => s.id)).size).toBe(10);
+  it("has sections A to J and L with unique ids, each a React page", () => {
+    expect(SECTIONS.map((s) => s.k).join("")).toBe("ABCDEFGHIJL");
+    expect(new Set(SECTIONS.map((s) => s.id)).size).toBe(11);
     expect(SECTIONS.every((s) => typeof s.page === "function")).toBe(true); // no legacy module is left
     expect(SECTIONS.filter((s) => "legacy" in s).length).toBe(0);
   });

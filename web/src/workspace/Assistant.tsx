@@ -1,12 +1,13 @@
 // Section H, the narrative assistant. The draft is a deterministic template over the stored case data
 // (GET /api/v2/investigations/{id}/narrative, generated_by "template v1"): it is labelled as template-generated, never as AI.
 // Each statement shows its type and links to the record it was read from. The analyst edits a text and accepts it as a case
-// comment (POST .../actions, action "comment"), so the acceptance is in the ledger. "Ask Copilot" shows only when
-// GET /api/v2/ai/status exists (the copilot backend is a separate branch); it says "AI not configured" when the server says so.
+// comment (POST .../actions, action "comment"), so the acceptance is in the ledger. "Ask Copilot" opens the copilot panel; it shows only when
+// GET /api/v2/ai/status exists and says "AI not configured" when the server says so.
 import {useEffect, useRef, useState, type FormEvent} from "react";
 import {api, ApiError} from "../lib/api";
 import {COMMENT_MAX, NOTICE, TEMPLATE_LABEL, TYPE_LABEL, acceptText, aiStatus, enc, postAction, sourceLink, statementsOf, words, type AiStatus} from "../lib/cases";
 import {toast} from "../lib/toast";
+import {setOpen} from "../lib/copilot";
 import {useRoute} from "../lib/router";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
@@ -59,8 +60,8 @@ export function AskCopilot() {
   const off = st.configured !== true;
   return (
     <div className="row-btns" id="as-copilot">
-      <button className="btn" type="button" disabled aria-describedby="as-copilot-note">Ask Copilot</button>
-      <span className="small muted" id="as-copilot-note">{off ? "AI not configured" : "Copilot is configured on this server; its question endpoint is not part of this build."}</span>
+      <button className="btn" type="button" id="as-copilot-open" aria-describedby="as-copilot-note" onClick={() => setOpen(true)}>Ask Copilot</button>
+      <span className="small muted" id="as-copilot-note">{off ? "AI not configured" : "Ask about this case in the copilot panel."}</span>
     </div>
   );
 }

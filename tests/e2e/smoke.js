@@ -143,13 +143,13 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 
   await check("every section link routes; unbuilt sections say so", async () => {
     const links = await page.locator('#nav a[href^="#/"]').evaluateAll((as) => as.map((a) => [a.getAttribute("href"), a.textContent.trim()]));
-    assert(links.length === 10, `${links.length} section links`);
+    assert(links.length === 11, `${links.length} section links`);
     for (const [href] of links) {
       await openMenu();
       await page.click(`#nav a[href="${href}"]`);
       await page.waitForFunction((h) => location.hash === h && document.querySelector('#nav a[aria-current="page"]')?.getAttribute("href") === h, href);
       await page.waitForSelector("#main > *:not([role=status])", {timeout: 10000});
-      const built = ["#/dashboard", "#/transactions", "#/scam", "#/behaviour", "#/network", "#/alerts", "#/investigations", "#/assistant", "#/reports", "#/pilot"].includes(href);
+      const built = ["#/dashboard", "#/transactions", "#/scam", "#/behaviour", "#/network", "#/alerts", "#/investigations", "#/assistant", "#/reports", "#/pilot", "#/ai-settings"].includes(href);
       if (!built) assert(await page.locator("#main >> text=coming in a later stage").count() === 1, `${href} has no later-stage note`);
     }
     for (const href of ["/", "/console", "/investigate", "/report", "/docs"]) {
@@ -174,10 +174,10 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   });
 
   // UI-03: the /app shell is React; the nine older sections are mounted by an adapter and keep the DOM ids they use
-  await check("shell: nav A to J, deep link, health chips, sources panel, DOM ids and no style attribute", async () => {
+  await check("shell: nav A to J and L, deep link, health chips, sources panel, DOM ids and no style attribute", async () => {
     await page.goto(BASE + "/app#/alerts");
     await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
-    assert((await page.locator('#nav a[href^="#/"]').allTextContents()).map((t) => t.trim()[0]).join("") === "ABCDEFGHIJ", "nav letters");
+    assert((await page.locator('#nav a[href^="#/"]').allTextContents()).map((t) => t.trim()[0]).join("") === "ABCDEFGHIJL", "nav letters");
     assert(await page.locator('#nav a[href="#/alerts"][aria-current="page"]').count() === 1, "deep link opens its section");
     assert((await page.textContent("#title")).includes("Alert management"), "title");
     for (const c of ["ready", "store", "version", "commit", "models"]) assert(await page.locator(`#chips [data-chip="${c}"]`).count() === 1, `${c} chip`);
@@ -901,13 +901,130 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert((await page.locator(".ws table").last().textContent()).includes("reject close"), "audit: reject close");
   });
 
-  await check("assistant: Ask Copilot is hidden while /api/v2/ai/status does not exist", async () => {
+  await check("assistant: Ask Copilot is offered because /api/v2/ai/status exists, and says AI is not configured on this server", async () => {
     const st = await page.request.get(BASE + "/api/v2/ai/status");
+    assert(st.status() === 200 && (await st.json()).configured === false, `status ${st.status()}: the demo server must have no AI keys`);
     await page.goto(BASE + "/app#/assistant/" + caseId);
     await page.waitForSelector("#as-pick");
-    await page.waitForTimeout(500);
-    const shown = await page.locator("#as-copilot").count();
-    assert(st.status() === 404 ? shown === 0 : shown === 1, `status ${st.status()}, entry point shown: ${shown}`);
+    await page.waitForSelector("#as-copilot");
+    assert((await page.textContent("#as-copilot-note")).includes("AI not configured"), "not-configured note");
+    assert(await page.locator("#as-copilot-open").isEnabled(), "button enabled");
+  });
+
+  // UI-13: the copilot panel and the AI settings page; the demo server has no AI keys, so a real answer cannot stream here
+  const benign = (list) => list.filter((e) => !/status of (401|403|400|404|409|422|503)/.test(e));
+  await check("copilot: opens from the top bar, section H and the shortcut; says AI is not configured; a question gets the 503 message", async () => {
+    errors.length = 0;
+    await page.goto(BASE + "/app#/alerts");
+    await page.waitForSelector("#ask-copilot");
+    assert(await page.locator("#copilot").count() === 0, "panel closed at first");
+    await page.click("#ask-copilot");
+    await page.waitForSelector("#copilot");
+    assert(await page.evaluate(() => document.activeElement.id === "cp-input"), "focus moves to the question box");
+    await page.waitForSelector("#cp-off");
+    assert((await page.textContent("#cp-off")).includes("AI is not configured. An administrator must add provider keys."), "status banner");
+    await page.fill("#cp-input", "Why was this flagged?");
+    await page.click("#cp-send");
+    await page.waitForSelector('.cp-err[data-kind="not_configured"]');
+    assert((await page.textContent(".cp-err")).includes("An administrator must add provider keys"), "503 message");
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(over <= 0, `page scrolls sideways by ${over}px`);
+    await page.click("#cp-close");
+    assert(await page.locator("#copilot").count() === 0, "closed");
+    await page.keyboard.press("Control+Shift+K");
+    await page.waitForSelector("#copilot");
+    await page.keyboard.press("Escape");
+    assert(await page.locator("#copilot").count() === 0, "Escape closes it");
+    await page.goto(BASE + "/app#/assistant/" + caseId);
+    await page.click("#as-copilot-open");
+    await page.waitForSelector("#copilot");
+    assert(await page.locator("#main [style], #copilot [style]").count() === 0, "style attributes");
+    await page.click("#cp-close");
+    assert(benign(errors).length === 0, benign(errors).join(" | "));
+    errors.length = 0; // the refused and intercepted answers above are logged by the browser as failed loads
+  });
+
+  await check("copilot: a streamed answer shows typed statements, numbered citations, what I looked at, provider and model", async () => {
+    errors.length = 0;
+    const sse = (e, d) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`;
+    const body = [
+      sse("meta", {run_id: "r1", conversation_id: "conv-1", provider: "anthropic", model: "claude-opus-5-5", model_version: "v", task: "copilot"}),
+      sse("tool_call", {id: "t1", name: "api_get", args: {path: "/v2/alerts/A00001/evidence"}}),
+      sse("tool_result", {id: "t1", ok: true, summary: "GET /v2/alerts/A00001/evidence: HTTP 200, 90 bytes", refs: ["A00001", "evt-9"]}),
+      sse("delta", {text: "Held for two reasons."}),
+      sse("statement", {id: "s1", type: "observed_fact", text: "Sent to a new payee.", sources: ["evt-9"]}),
+      sse("statement", {id: "s2", type: "model_output", text: "Scored 0.91 <img src=x onerror=alert(1)>.", sources: ["A00001", "evt-9"]}),
+      sse("statement", {id: "s3", type: "recommendation", text: "Call the customer.", sources: ["A00001"]}),
+      sse("usage", {input_tokens: 10, output_tokens: 5, tool_calls: 1}),
+      sse("done", {ledger_seq: 1, output_sha256: "x", conversation_id: "conv-1", statements: 3, statements_dropped: 0}),
+    ].join("");
+    const bodies = [];
+    await page.route("**/api/v2/ai/copilot", (rt) => { bodies.push(rt.request().postDataJSON()); rt.fulfill({status: 200, contentType: "text/event-stream", body}); });
+    await page.goto(BASE + "/app#/assistant/" + caseId);
+    await page.click("#ask-copilot");
+    await page.click("#cp-new"); // the earlier check's question is still in the conversation
+    assert(await page.locator(".cp-turn").count() === 0, "New clears the conversation");
+    await page.fill("#cp-input", "Why?");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".cp-statements li");
+    assert(await page.locator(".cp-statements li").count() === 3, "three statements");
+    assert((await page.locator(".cp-statements .nb").allTextContents()).join("|") === "Fact|Model output|Recommendation", "statement types");
+    const cites = await page.locator(".cp-cites a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+    assert(cites.join(" ") === "#/transactions/evt-9 #/alerts/A00001", "citation links: " + cites);
+    assert(await page.locator(".cp-statements li:nth-child(2) .cp-ref").count() === 2, "second statement cites two sources");
+    assert((await page.textContent(".cp-looked summary")).includes("What I looked at (1)"), "tool list");
+    assert((await page.textContent("#cp-model")).includes("anthropic · claude-opus-5-5"), "provider and model");
+    assert(await page.locator(".cp-statements img").count() === 0, "model text rendered as markup");
+    assert((await page.textContent(".cp-statements")).includes("<img src=x"), "model text shown as text");
+    assert(bodies[0].context.page === "assistant" && bodies[0].context.selection.id === caseId && bodies[0].context.selection.kind === "case", "context " + JSON.stringify(bodies[0]));
+    await page.fill("#cp-input", "And the payee?");
+    await page.click("#cp-send");
+    await page.waitForFunction(() => document.querySelectorAll(".cp-turn").length === 2 && document.querySelectorAll(".cp-turn[data-status=done]").length === 2);
+    assert(bodies[1].conversation_id === "conv-1", "follow-up keeps the conversation");
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(over <= 0, `page scrolls sideways by ${over}px`);
+    await page.unroute("**/api/v2/ai/copilot");
+    await page.click("#cp-close");
+    assert(benign(errors).length === 0, benign(errors).join(" | "));
+    errors.length = 0; // the refused and intercepted answers above are logged by the browser as failed loads
+  });
+
+  await check("ai settings: section L shows not configured, no key field, and the revision conflict and demo refusal come through", async () => {
+    errors.length = 0;
+    await page.goto(BASE + "/app#/ai-settings");
+    await page.waitForSelector("#ai-state");
+    assert((await page.textContent("#ai-state")).includes("AI is not configured."), "not configured");
+    assert((await page.textContent("#ai-state")).includes("environment variables"), "keys are env variables");
+    assert(await page.locator('#main input[type=password], #main input[name*=key i]').count() === 0, "no key input");
+    assert((await page.locator('tr[data-provider="anthropic"]').textContent()).includes("not configured"), "provider row");
+    assert(await page.locator("#main table").count() >= 2 && (await page.locator("#ai-cap-h").count()) === 1, "capability matrix");
+    await page.waitForSelector("#ai-cfg-err");
+    assert((await page.textContent("#ai-cfg-err")).includes("supervisor key"), "asks for a supervisor key");
+    // the editor with a canned supervisor config: a stale write is a 409, the public demo refuses with 403
+    const cfg = {revision: 3, routes: {reasoning: ["anthropic:claude-opus-5-5"]}, store: "memory", persisted: false, note: "no Redis store"};
+    let put = 0;
+    await page.route("**/api/v2/ai/config", (rt) => {
+      if (rt.request().method() === "GET") return rt.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(cfg)});
+      put++;
+      return put === 1 ? rt.fulfill({status: 409, contentType: "application/json", body: '{"detail":"revision 3 is not the one in force (4); read the configuration again"}'})
+        : rt.fulfill({status: 403, contentType: "application/json", body: '{"detail":{"code":"demo_route_refused","message":"refused"}}'});
+    });
+    await page.evaluate(() => sessionStorage.setItem("rt-analyst-key", "canned-supervisor-key"));
+    await page.reload();
+    await page.waitForSelector("#ai-cfg");
+    assert((await page.textContent("#ai-rev")) === "3", "revision shown");
+    await page.click('#ai-cfg button[type=submit]');
+    await page.waitForSelector("#ai-save-msg");
+    assert((await page.textContent("#ai-save-msg")).includes("Revision conflict"), "409 text");
+    await page.click('#ai-cfg button[type=submit]');
+    await page.waitForFunction(() => /turned off on the public demo/.test(document.getElementById("ai-save-msg")?.textContent || ""));
+    await page.unroute("**/api/v2/ai/config");
+    await page.evaluate(() => sessionStorage.removeItem("rt-analyst-key"));
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(over <= 0, `page scrolls sideways by ${over}px`);
+    assert(await page.locator("#main [style]").count() === 0, "style attributes");
+    assert(benign(errors).length === 0, benign(errors).join(" | "));
+    errors.length = 0; // the refused and intercepted answers above are logged by the browser as failed loads
   });
 
   await check("investigations: evidence Verify shows the server's real result", async () => {
