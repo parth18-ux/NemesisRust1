@@ -119,6 +119,8 @@ pub struct AppState {
     pub ai_router: Option<Arc<rusetect_ai::Router>>,
     /// agentic runs (runs.rs) when there is no Redis store: run id -> JSON, this instance only
     pub ai_runs: IndexMap<String, String>,
+    /// token budget of one agentic run (RUSETECT_AI_RUN_TOKENS, default runs::RUN_TOKENS); tests set it on the state
+    pub run_tokens: u64,
 }
 
 /// The served payment model files, the set research/out/payment_baseline.json pins (docs/RUNBOOK.md section 10).
@@ -213,6 +215,7 @@ impl AppState {
             ai: ai::from_env(),
             ai_router: None,
             ai_runs: IndexMap::new(),
+            run_tokens: runs::run_tokens_from_env(),
         };
         st.ai_router = ai_ops::router(st.ai.as_ref(), &st.live);
         st

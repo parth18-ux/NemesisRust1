@@ -432,7 +432,7 @@ sees it on the next advance.
 |---|---|
 | model calls after the plan | `MAX_STEPS` (20); the run fails with `step_limit` after that |
 | tool calls per run | `MAX_TOOL_CALLS` (40); later calls get an error result |
-| tokens per run | `RUN_TOKENS` (200,000 input plus output over every call), on top of `RUSETECT_AI_DAILY_TOKENS`. Checked before each call against its bound (the serialised request's bytes as input, the 4,096 output cap), so a run never passes it; a usage the provider reports as 0 is charged at that bound |
+| tokens per run | `RUN_TOKENS` (200,000 by default, `RUSETECT_AI_RUN_TOKENS` sets it; input plus output over every call), on top of `RUSETECT_AI_DAILY_TOKENS`. Checked before each call against its bound (the serialised request's bytes as input, the 4,096 output cap), so a run never passes it; a usage the provider reports as 0 is charged at that bound |
 | per advance | 5 model calls or 60 s (no new call starts after the deadline) |
 | tool result seen by the model | 32 KB |
 | output per call | 4,096 tokens; a call stopped at that cap fails the run and its tools never run |

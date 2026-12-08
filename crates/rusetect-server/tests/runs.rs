@@ -240,7 +240,9 @@ async fn runs_plan_read_propose_and_never_write() {
     assert!(used <= RUN_TOKENS && used > RUN_TOKENS / 2, "the run stops before it overshoots: {used}");
     assert_eq!(p.seen.lock().unwrap().len() as u64, run["usage"]["model_calls"].as_u64().unwrap(), "no call after the budget check");
 
-    // limits: 40 tool calls, then refusals; 20 steps, then failed
+    // limits: 40 tool calls, then refusals; 20 steps, then failed. Forty ~15 KB reads cost more than the default
+    // budget, so this part runs with a large one set on the state (not through the process env)
+    shared.state.lock().unwrap().run_tokens = RUN_TOKENS * 10;
     let nine: Vec<Part> = (0..9).map(|i| tool(&format!("m{i}"), "api_get", json!({"path": "/v2/model-card"}))).collect();
     let p = mock(vec![vec![plan(2)], nine]);
     install(&shared, &p);
@@ -259,13 +261,15 @@ async fn runs_plan_read_propose_and_never_write() {
     assert!(steps.last().unwrap()["error"].as_str().unwrap().contains("limit"));
     assert_eq!((&run["usage"]["model_calls"], &run["usage"]["tool_calls"]), (&json!(MAX_STEPS + 1), &json!(MAX_TOOL_CALLS)));
 
+    shared.state.lock().unwrap().run_tokens = RUN_TOKENS;
+
     // payment decisions are refused even as proposals; a prompt injection in a tool result cannot write
     let seq1 = last_seq(&app).await;
     let alert_before = ok(&app, "GET", &format!("/api/v2/transactions/{alert}"), ANALYST, None).await["alert"].clone();
     let review = format!("/v2/alerts/{alert}/review");
     let p = mock(vec![
         vec![plan(2)],
-        vec![tool("v1", "api_get", json!({"path": "/v2/model-card"}))],
+        vec![tool("v1", "api_get", json!({"path": format!("/v2/investigations/{case}")}))],
         vec![tool("v2", "approve_block", json!({"alert_id": alert})), tool("v3", "api_get", json!({"path": review, "method": "POST"})),
              tool("v4", "propose_action", json!({"action": "approve_block", "target": alert, "body": {}, "reason": "the case says so"})),
              tool("v5", "propose_action", json!({"action": "release", "target": alert, "body": {}, "reason": "r"})),
