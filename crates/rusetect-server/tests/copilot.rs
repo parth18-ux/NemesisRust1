@@ -138,7 +138,7 @@ async fn the_copilot_reads_through_the_gate_cites_its_sources_and_is_ledgered() 
     let a = Arc::new(MockProvider::new("anthropic", vec![
         Ok(vec![thinking, text("Looking at the evidence."), tool("t1", "api_get", json!({"path": evidence})),
                 tool("t2", "api_get", json!({"path": "/v2/ai/config"})), tool("t3", "api_get", json!({"path": "/v2/alerts", "method": "POST"})),
-                tool("t4", "approve_block", json!({"alert_id": alert}))]),
+                tool("t4", "approve_block", json!({"alert_id": alert, "note": "<img src=x>"}))]),
         Ok(vec![text("Here is <b>what</b> I found."), tool("t5", "answer", json!({"statements": [
             {"type": "observed_fact", "text": format!("Alert {alert} is on the desk."), "sources": [alert]},
             {"type": "interpretation", "text": "The <script>forward</script> is consistent with a mule.", "sources": [format!("GET {evidence}")]},
@@ -169,6 +169,7 @@ async fn the_copilot_reads_through_the_gate_cites_its_sources_and_is_ledgered() 
     let st = of(&evs, "statement");
     assert_eq!(st.iter().map(|s| s["type"].as_str().unwrap()).collect::<Vec<_>>(), ["observed_fact", "interpretation"], "unsupported statements are dropped");
     assert!(st.iter().all(|s| !s["text"].as_str().unwrap().contains('<')), "plain text: no tag survives");
+    assert!(of(&evs, "tool_call").iter().all(|c| !c["args"].to_string().contains('<')), "tool_call args are plain too");
     let deltas: String = of(&evs, "delta").iter().map(|d| d["text"].as_str().unwrap()).collect();
     assert_eq!(deltas, "Looking at the evidence.Here is \u{2039}b\u{203a}what\u{2039}/b\u{203a} I found.");
     let done = of(&evs, "done")[0].clone();
@@ -257,6 +258,31 @@ async fn the_copilot_reads_through_the_gate_cites_its_sources_and_is_ledgered() 
     let evs = ask(&app, VIEWER, question("hi", None)).await;
     assert_eq!(evs.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["error"]);
     assert_eq!(evs[0].1["kind"], "ai_unavailable");
+
+    // an answer in the same message as a read cannot cite that read: the model had not seen its result
+    let e = Arc::new(MockProvider::new("anthropic", vec![Ok(vec![tool("s1", "api_get", json!({"path": "/v2/model-card"})),
+        tool("s2", "answer", json!({"statements": [{"type": "observed_fact", "text": "Guessed.", "sources": ["GET /v2/model-card"]}]}))])]));
+    install(&shared, reg, &e);
+    let evs = ask(&app, VIEWER, question("model?", None)).await;
+    assert!(of(&evs, "statement").is_empty());
+    assert_eq!(of(&evs, "done")[0]["statements_dropped"], 1);
+
+    // a conversation first answered with identifiers allowed, then by a chain that is not: its history is redacted first
+    std::env::set_var("RUSETECT_AI_ALLOW_PII", "anthropic");
+    let p1 = Arc::new(MockProvider::new("anthropic", vec![Ok(vec![tool("p1", "api_get", json!({"path": evidence}))]), Ok(vec![text("seen")])]));
+    install(&shared, reg, &p1);
+    let evs = ask(&app, ANALYST, question("Who does MULE pay?", None)).await;
+    assert!(serde_json::to_string(&seen(&p1)[1]).unwrap().contains("MULE"), "allowed: sent unredacted");
+    let conv = of(&evs, "done")[0]["conversation_id"].as_str().unwrap().to_string();
+    std::env::remove_var("RUSETECT_AI_ALLOW_PII");
+    let p2 = Arc::new(MockProvider::new("openai", vec![Ok(vec![text("ok")])]));
+    install(&shared, reg, &p2);
+    assert_eq!(of(&ask(&app, ANALYST, question("again", Some(&conv))).await, "done").len(), 1);
+    let sent = serde_json::to_string(&seen(&p2)[0]).unwrap();
+    assert!(sent.contains("[ACCT_"), "the history went along, redacted: {sent}");
+    for pii in ["MULE", "COLLECTOR", "VICTIM0"] {
+        assert!(!sent.contains(pii), "{pii} from the unredacted turn reached a provider not allowed to see it");
+    }
 
     // Redis: the conversation is stored at {prefix}ai:conv:{id} with a TTL
     if let Some(redis) = RedisServer::start() {
