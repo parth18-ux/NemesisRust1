@@ -1,6 +1,6 @@
 //! AI gateway routes (docs/AI.md). `GET /api/v2/ai/status` (`ai_ops::status` over `status_json`) says whether a gateway is configured, which providers
 //! have keys (names only), the routes, routes dropped at start-up (`errors`), and what each registry model can do.
-//! The copilot (`copilot.rs`) is the task endpoint; it answers `503 {"ai":"not_configured"}` when its profile has no
+//! The copilot (`copilot.rs`) and agentic runs (`runs.rs`) are the task endpoints; each answers `503 {"ai":"not_configured"}` when its profile has no
 //! working route. Every other `/api/v2/ai/*` path is `404`.
 use crate::{ApiError, PyJson};
 use axum::http::StatusCode;

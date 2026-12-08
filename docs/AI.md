@@ -5,7 +5,8 @@
 The AI gateway lets RuseTect call language models from more than one provider through one interface. AI-01 lays the
 foundation only: no provider adapter, router or streaming endpoint exists yet, and nothing sends a request to any
 provider. The adapters arrived in AI-02 (section 2), the router, fallback, accounting, budget and admin configuration in
-AI-03 (section 3) and the first task endpoint, the copilot, in AI-04 (section 4).
+AI-03 (section 3), the first task endpoint, the copilot, in AI-04 (section 4), agentic runs in AI-05 (section 5) and
+the natural-language intel query in AI-06 (section 6).
 
 ### Architecture
 
@@ -15,7 +16,7 @@ AI-03 (section 3) and the first task endpoint, the copilot, in AI-04 (section 4)
 | Capability registry | `crates/rusetect-ai/models.json`, `src/registry.rs` | One entry per model: `{provider, model, caps, context, max_out}`, with `caps` = `stream`, `structured`, `tools`, `forced_tool_choice`, `image`, `pdf`, `citations`. Compiled into the binary |
 | Task profiles | `src/registry.rs` (`Profile::required`) | `reasoning` (stream, tools), `investigation` (tools, structured, citations), `fast` (stream), `multimodal` (image, pdf), `verify` (structured) |
 | Configuration | `src/config.rs` (`Gateway::from_env`) | Keys and routes from the environment, checked against the registry at start-up |
-| Server | `crates/rusetect-server/src/ai.rs` | `AppState.ai: Option<Gateway>`; `GET /api/v2/ai/status`; `route` (the `503` a task handler gives); `POST /api/v2/ai/copilot` (section 4); every other `/api/v2/ai/*` path is `404` |
+| Server | `crates/rusetect-server/src/ai.rs` | `AppState.ai: Option<Gateway>`; `GET /api/v2/ai/status`; `route` (the `503` a task handler gives); `POST /api/v2/ai/copilot` (section 4); `POST /api/v2/ai/intel/query` (section 6); every other `/api/v2/ai/*` path is `404` |
 | Test double | `src/mock.rs` (`MockProvider`, this crate's tests and the `mock` feature, which the server enables for its tests only) | A queue of scripted answers or errors (the last repeats), streamed with a fixed usage; records every request it receives |
 
 ### Environment variables
@@ -360,3 +361,199 @@ provider; the `ai_output` entry; a provider switch mid-conversation (history kep
 restored); an `answer` in the same message as the `api_get` it cites (dropped); a conversation that turns redaction
 on (no identifier from the unredacted turn reaches the next provider); plain `tool_call` args; a prompt injection in a case title (no write, only in a tool result); the tool-call limit; a provider error;
 and, with Redis, the stored conversation and its TTL.
+
+## 5. Agentic investigation runs (AI-05)
+
+`crates/rusetect-server/src/runs.rs` turns an analyst's objective into a run the model plans and then carries out a
+few steps at a time. It reuses the copilot's pieces rather than its own: the read-only GET dispatcher (`api_get`,
+`check_tool`, `dispatch`), redaction (`Redactor`), the statement source check (`check_statements`) and the
+`ai_output` ledger entry. Runs use the `investigation` profile (tools, structured, citations) through the router, so
+fallback, breakers, accounting and the daily budget apply; without that route every run call answers
+`503 {"ai":"not_configured"}`.
+
+### Routes
+
+| Route | Who | What |
+|---|---|---|
+| `POST /api/v2/ai/runs` | analyst or supervisor, `X-Nonce` | body `{"objective": "<1 to 2000 characters>", "case_id"?}`; the model plans at once (one call with a `plan` tool); answers the run, `planned`, or `failed` (`no_plan`, `ai_refused`) |
+| `GET /api/v2/ai/runs/{run_id}` | any role | the run |
+| `POST .../{run_id}/advance` | analyst or supervisor, `X-Nonce` | at most `STEPS_PER_ADVANCE` (5) model calls or `ADVANCE_SECONDS` (60), then the run is saved and returned; a provider error answers the router's error (`ai_unavailable`, ...) with the saved run under `run`, and the run stays `running` |
+| `POST .../{run_id}/pause`, `/resume`, `/cancel` | analyst or supervisor, `X-Nonce` | status changes; `409` from a status that does not allow it |
+| `POST .../{run_id}/checkpoints/{checkpoint_id}/approve`, `/reject` | analyst or supervisor, `X-Nonce` | decide a pending proposal |
+| `POST .../{run_id}/checkpoints/{checkpoint_id}/performed` | analyst or supervisor, `X-Nonce` | record that an approved request was sent (`performed_at`, `performed_by`, an `ai_run` entry); executes nothing |
+
+The analyst or supervisor role is checked by the gate and again in the handler, so demo mode is covered too.
+
+The run: `{run_id, objective, case_id, status, created_by, created_at, updated_at, plan[{intent, tool}], steps[{n,
+tool, args, ok, error?, refs[]}], checkpoints[{id, kind, detail, status, request, decided_by}], summary{statements[]},
+limits, usage{input_tokens, output_tokens, model_calls, tool_calls}, provenance{plan, summary: {ledger_seq,
+output_sha256}}, error}`. A step is one tool call; `n` is the model call that made it.
+
+Statuses: `planned` -> `running` <-> `paused`; `running` -> `awaiting_approval` (a proposal is pending; it goes back to
+`running` once every checkpoint is decided) -> `completed` (the model called `finish`) | `cancelled` | `failed`
+(`step_limit`, `run_token_budget`, `ai_refused`, `max_tokens`). Only `planned` and `running` runs advance.
+
+### State and instances
+
+A run is stored as JSON at `{prefix}ai:run:{id}` in Redis for `RUN_TTL_S` (7 days), with its conversation in the
+provider-neutral format and its placeholder map, or without Redis in this instance's memory (at most 1,000, oldest
+dropped first). Each `advance` reads it, works, and saves it, so a run never needs one long request (it fits serverless
+timeouts) and with Redis any instance continues it. One call at a time works on a run: `advance`, the status changes
+and the checkpoint decisions take a lease (`{prefix}ai:run:{id}:lease`, `SET NX PX` with a random token, 360 s; a
+process-wide set without Redis) and answer `409` while another holds it. The lease is released with a compare-and-delete
+on its token, so a holder whose lease expired never frees a later holder's. It outlasts the slowest advance: no model
+call starts after 60 s and each is dropped after `CALL_SECONDS` (240 s, the router's fallbacks included; the advance
+answers `504` `ai_timeout` and the run stays `running`).
+
+### Keys and roles
+
+The run stores no key. Each call is authorised with the role of its current caller, checked before the body is read
+(`401`/`403` before any `422`), and every read a run makes goes through the dispatcher with that caller's key, so the
+gate decides as over HTTP and a viewer cannot advance a run to read more than a viewer may (they cannot call `advance`
+at all). The creator's role is not checked again on later calls. Any analyst or supervisor may read, advance or decide
+on any run, except that the run's creator may not approve its checkpoints (maker-checker, as for `approve_close`):
+`409` with `{"code": "same_analyst"}`. The creator may reject them.
+
+### Tools
+
+| Tool | Effect |
+|---|---|
+| `api_get {path}` | the copilot's read: GET only, on the copilot allowlist, in-process with the current caller's key; the result is redacted and cut at 32 KB; its ids and `GET <path>` become refs the summary may cite |
+| `propose_action {action, target?, body, reason}` | a checkpoint, never a write. `open_case` (body: `title`, `alert_ids`, optional `priority`, `summary`) -> `POST /api/v2/investigations`; `comment` (target: case id, body: `text`) -> `POST /api/v2/investigations/{id}/actions` with `action: comment`; `triage` (target: alert id, body: any of `assignee`, `priority`, `state`, `sla_hours`, `comment`) -> `POST /api/v2/alerts/{id}/triage`. Payment decisions (`release`, `verify`, `hold`, `approve_block`) and `approve_close` are refused, as the action or as any value in the body, and no checkpoint is made |
+| `finish {statements}` | ends the run: the statements pass the copilot's source check against refs api_get returned earlier in the run (not in the same model message), are made plain text and become `summary.statements` |
+
+Any other tool name gets an error result. A proposal leaves the run `awaiting_approval`. `approve` marks the
+checkpoint approved and answers `{checkpoint, request: {method, path, body}, executed: false}`: the analyst sends that
+request through the normal API with their own key and a fresh nonce if they agree, so the route's own checks
+(role, nonce, four-eyes) apply. The server never replays it. The decision is added to the conversation, so the model
+sees it on the next advance.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| model calls after the plan | `MAX_STEPS` (20); the run fails with `step_limit` after that |
+| tool calls per run | `MAX_TOOL_CALLS` (40); later calls get an error result |
+| tokens per run | `RUN_TOKENS` (200,000 by default, `RUSETECT_AI_RUN_TOKENS` sets it; input plus output over every call), on top of `RUSETECT_AI_DAILY_TOKENS`. Checked before each call against its bound (the serialised request's bytes as input, the 4,096 output cap), so a run never passes it; a usage the provider reports as 0 is charged at that bound |
+| per advance | 5 model calls or 60 s (no new call starts after the deadline) |
+| tool result seen by the model | 32 KB |
+| output per call | 4,096 tokens; a call stopped at that cap fails the run and its tools never run |
+
+### Safety and provenance
+
+The system prompts are constants; the objective goes in the user message and tool output in tool results, and the
+prompts say both are data. An injected instruction has nothing that writes to call: reads are GETs, proposals are only
+checkpoints, and payment decisions cannot even be proposed. Identifiers are redacted as in the copilot unless every
+target of the `investigation` chain is in `RUSETECT_AI_ALLOW_PII`. The plan and the summary each append an `ai_output`
+ledger entry (`task` `agent_plan` and `agent_summary`, `run_id` the run's id; hashes, ids and usage only), whose
+`ledger_seq` and `output_sha256` are under `provenance`. Create, every advance, pause, resume, cancel and each checkpoint
+approve or reject also append an `ai_run` entry to the hash-chained ledger: `{run_id, analyst, action, checkpoint_id,
+status}`, ids only, never the objective or the conversation. A refused call appends nothing.
+
+### Tests
+
+`runs.rs`: payment decisions and `approve_close` refused as proposals (also inside a body), malformed proposals,
+the request each proposal maps to, a view without the conversation, a zero usage report charged at the call's bound,
+and (with Redis) a stale lease holder unable to free a new holder's lease. `security.rs`: the gate refuses viewer
+and channel keys on every run POST. `tests/runs.rs` with `MockProvider` scripts: `503` before configuration; `401` (also for an invalid body),
+`403` for viewer and channel on create, advance and approve, `409` without a nonce, `422`; the full lifecycle (plan,
+read, a refused off-list read, a proposal, approval that executes nothing, finish with unsourced statements dropped,
+plan and summary ledger entries, an `ai_run` entry per action with its analyst and checkpoint, the creator refused
+`same_analyst` on approve, no identifier reaching the provider, the decision reaching the model); pause, resume
+and cancel (audited; refused calls not); the creator rejecting a proposal; the token budget stopping a provider that
+reports 0 usage before it overshoots; 5 model calls per advance; 40 tool calls then refusals and the 20-step failure; payment-decision proposals
+refused with no checkpoint; a prompt injection in a case title (only in a tool result, no write, only `ai_output`
+entries); a model that does not plan; memory runs not visible to another instance; and, with Redis, a run created on
+one instance and completed on another, its TTL, the lease given back, and `409` while a lease is held.
+
+## 6. Natural-language intel query (AI-06)
+
+`POST /api/v2/ai/intel/query` (`crates/rusetect-server/src/intel_query.rs`) answers a question over the data the
+backend really holds. The model does not read freely and never writes a path or SQL: it **translates** the question
+into a small plan in a closed JSON schema, the server **validates** the plan and **runs it itself**, read-only, and a
+second model call answers from the results in source-checked statements. It reuses the copilot's pieces: the in-process
+GET dispatcher with the caller's own key (`api_get_on`, `check_on`), redaction (`Redactor`), the source check
+(`check_statements`), the per-key concurrency slot, the 32 KB result cut, the 100,000-token turn bound and the
+`ai_output` ledger entry. It uses the `reasoning` route; without one it answers `503 {"ai":"not_configured"}`.
+
+### Contract
+
+Request, any role through the gate and a fresh `X-Nonce`: `{"question": "<1 to 2000 characters>", "scope"?: {"account"?,
+"bank"?, "case_id"?, "from"?, "to"?}}`; unknown fields are `422`, a bad scope value `422` with `detail.code`
+`invalid_scope`.
+
+Answer (`200`):
+
+| Field | What |
+|---|---|
+| `plan` | `{steps: [{endpoint, id, params, path}], unavailable: [...]}`: the plan as validated, with the scope applied and the GET path the server built |
+| `results_summary` | one entry per step: `{endpoint, path, ok, summary, synthetic}` (`summary` as the dispatcher reports it: status, bytes, cut) |
+| `statements` | `[{id, type, text, sources}]`, the copilot's types (`observed_fact`, `model_output`, `rule_finding`, `interpretation`, `recommendation`); a statement is kept only when every source is an id or `GET <path>` a step returned; plain text |
+| `statements_dropped` | how many statements the source check removed |
+| `limitations` | what the backend could not answer or did not read, written by the server (below) |
+| `synthetic` | true when a result holds demonstration data (the demo stream, demo alerts) or the server runs in demo mode |
+| `run_id`, `task` (`intel_query`), `provider`, `model`, `model_version`, `usage`, `ledger_seq`, `output_sha256` | provenance: the `ai_output` ledger entry this query appended |
+
+A plan that fails validation is `422 {"code": "invalid_plan", "errors": [...], "provider", "model", "run_id",
+"ledger_seq", ...}`; nothing of it ran, and the plan call is still ledgered. A provider error answers the router's error
+(`ai_unavailable`, `ai_budget_exhausted`, ...).
+
+### The plan schema
+
+`{"steps": [<at most 4>], "unavailable": [<kind>]}`, where each step is `{"endpoint", "id", "params"}` and every object is
+closed (`additionalProperties: false`, all keys required, unused ones `null`). `plan_schema()` builds it from one table,
+`ENDPOINTS`, which is also the allowlist the dispatcher enforces for this route:
+
+| `endpoint` | GET path | `id` | `params` (type, range) |
+|---|---|---|---|
+| `alerts` | `/v2/alerts` | null | `q` text 200, `band` allow/verify/hold/block, `state` text 32, `priority` text 32, `demo` boolean, `sort` one of the alert sorts, `order` asc/desc, `limit` 1 to 200, `offset` 0 to 10,000 |
+| `transactions` | `/v2/transactions` | null | `account` text 128, `bank` text 128, `band`, `source` live/assess/demo_stream, `typology` text 64, `min_amount` and `max_amount` 0 to 1e12, `from` and `to` (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`), `limit` 1 to 200, `offset` 0 to 40,000 |
+| `graph` | `/v2/graph` | null | `account` (required) and `bank` text 128, `from`, `to`, `depth` 1 to 3, `limit` 1 to 300 |
+| `cases` | `/v2/cases` | null | `limit` 1 to 500 |
+| `investigation` | `/v2/investigations/{id}` | a plain case id | none |
+| `dashboard` | `/v2/dashboard` | null | `bucket` hour/day |
+| `stats` | `/v2/stats` | null | none |
+
+Text values may hold only letters, digits, space and `-_.:@`. `unavailable` takes `device`, `ip_address`, `location`,
+`balance`, `identity`. Ranges are in the schema's descriptions (not every provider takes numeric bounds) and enforced by
+`validate`: an unknown endpoint, field or parameter, a parameter of another endpoint, a wrong type, a value out of range
+or more than 4 steps refuse the **whole** plan. The server builds each path from the validated values and runs it
+through the dispatcher, so no text from the model becomes a path.
+
+The scope overrides the plan where the endpoint takes it (`account`, `bank`, `from`, `to`; `case_id` sets the
+`investigation` id), and the analyst's scope is the one that runs.
+
+### Limitations
+
+Written by the server, never by the model:
+
+- data the backend does not store, when the plan's `unavailable` or the question's words name it (device, IP address,
+  location, balance, KYC): for example "device data is not stored ..."; the server adds these even when the model plans
+  something else, and a question that only asks for them reads nothing and gets no statements;
+- a page not read to the end ("only one page was read for GET ...: 2 of 12 rows"), a graph's bounds ("the graph is
+  limited to N hops (at most 3) and 300 accounts", and when it was cut), `/v2/cases` at its limit;
+- a result cut at 32 KB before the model read it, a step that failed (`401`, `404`, ...), a step the scope's account
+  cannot narrow, statements dropped by the source check, an answer that was not valid JSON or was refused;
+- synthetic data (intel.rs: the demo stream replays the IBM AMLworld synthetic set).
+
+### Safety
+
+The system prompts are constants; the question and scope go in the user message and the results in a later user
+message, and the prompts say both are data. Both calls use structured output (`ChatReq.schema`) and **no tools**, and
+the plan is fixed before any result is read, so an instruction inside the data (a case title, a payee name) cannot add
+a read or a write: nothing in the answer is executed. Identifiers are redacted before a provider sees them unless every
+target of the chain is in `RUSETECT_AI_ALLOW_PII`, and restored in the answer. A model that ignores the schema fails
+closed: its plan does not parse and nothing runs.
+
+### Tests
+
+`intel_query.rs`: a valid plan's server-built paths (and that each passes the dispatcher), every refusal of
+`validate` (unknown endpoint, path traversal as an endpoint, out-of-range depth and limit, wrong types, an unknown
+parameter, an extra `path` field, an id where none is taken, too many steps, an unknown `unavailable` kind), the
+schema closed and one variant per endpoint, the unavailable-data words and the synthetic label, and the page, graph and
+case limits. `tests/intel_query.rs` with `MockProvider` scripts: `503` before configuration; `401` without or with an
+unknown key, a viewer allowed, `409` without a nonce, `422` for unknown body and scope fields; a valid plan narrowed by
+the scope, statements source-checked (two dropped), limitations, no identifier reaching the provider, one `ai_output`
+entry naming provider and model; seven invalid plans refused with one model call and nothing run; a device and IP
+question answered with limitations only; and a prompt injection in a case title that reaches the model only in the
+results, while the answer's extra plan and tool calls run nothing and only one `ai_output` entry is added.

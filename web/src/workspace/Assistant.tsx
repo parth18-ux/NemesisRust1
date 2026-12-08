@@ -9,6 +9,7 @@ import {COMMENT_MAX, NOTICE, TEMPLATE_LABEL, TYPE_LABEL, acceptText, aiStatus, e
 import {toast} from "../lib/toast";
 import {setOpen} from "../lib/copilot";
 import {useRoute} from "../lib/router";
+import AgentRun from "./AgentRun";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 
@@ -129,8 +130,12 @@ export function NarrativePanel({caseId, onAccepted}: {caseId: string; onAccepted
 
 type CaseRow = {case_id: string; title: string; status: string};
 
-/** #/assistant[/case]: the same panel with a case picker. */
+/** #/assistant[/case]: the narrative panel with a case picker; #/assistant?view=agent[&case=ID][&run=ID]: an agent investigation run. */
 export default function Assistant() {
+  return useRoute().query.get("view") === "agent" ? <AgentRun /> : <Narrative />;
+}
+
+function Narrative() {
   const route = useRoute();
   const [list, setList] = useState<CaseRow[] | null | {error: string}>(null);
   useEffect(() => {
@@ -144,7 +149,8 @@ export default function Assistant() {
   return (
     <section className="card" aria-labelledby="as-h">
       <div className="card-h"><h2 id="as-h">Case narrative</h2>
-        {id && <><a className="btn" href={`#/investigations/${enc(id)}`}>Open the case workspace</a> <a className="btn" href={`#/reports/${enc(id)}`}>Report</a></>}</div>
+        {id && <><a className="btn" href={`#/investigations/${enc(id)}`}>Open the case workspace</a> <a className="btn" href={`#/reports/${enc(id)}`}>Report</a></>}
+        <a className="btn" id="as-agent" href={`#/assistant?view=agent${id ? `&case=${enc(id)}` : ""}`}>Agent investigation</a></div>
       <p className="small">A draft narrative of one investigation, generated from fixed templates (template v1), not by an AI model. Every statement is typed (fact, model output, rule finding,
         interpretation, analyst conclusion) and links to the stored record it was read from.</p>
       <AskCopilot />
