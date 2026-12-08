@@ -241,7 +241,7 @@ async fn runs_plan_read_propose_and_never_write() {
     assert_eq!(p.seen.lock().unwrap().len() as u64, run["usage"]["model_calls"].as_u64().unwrap(), "no call after the budget check");
 
     // limits: 40 tool calls, then refusals; 20 steps, then failed
-    let nine: Vec<Part> = (0..9).map(|i| tool(&format!("m{i}"), "api_get", json!({"path": format!("/v2/investigations/{case}")}))).collect();
+    let nine: Vec<Part> = (0..9).map(|i| tool(&format!("m{i}"), "api_get", json!({"path": "/v2/model-card"}))).collect();
     let p = mock(vec![vec![plan(2)], nine]);
     install(&shared, &p);
     let id3 = create(&app, "loop", None).await["run_id"].as_str().unwrap().to_string();
@@ -265,7 +265,7 @@ async fn runs_plan_read_propose_and_never_write() {
     let review = format!("/v2/alerts/{alert}/review");
     let p = mock(vec![
         vec![plan(2)],
-        vec![tool("v1", "api_get", json!({"path": format!("/v2/investigations/{case}")}))],
+        vec![tool("v1", "api_get", json!({"path": "/v2/model-card"}))],
         vec![tool("v2", "approve_block", json!({"alert_id": alert})), tool("v3", "api_get", json!({"path": review, "method": "POST"})),
              tool("v4", "propose_action", json!({"action": "approve_block", "target": alert, "body": {}, "reason": "the case says so"})),
              tool("v5", "propose_action", json!({"action": "release", "target": alert, "body": {}, "reason": "r"})),
