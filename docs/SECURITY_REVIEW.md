@@ -16,7 +16,9 @@ Every `/api` request passes `require_key` (`crates/rusetect-server/src/lib.rs`),
   `lookup`), and the role sets the reach: any role reads, a write needs `channel` or above, a review, triage, case or
   consortium publish needs `analyst` or `supervisor`, `/v2/demo/*` needs `supervisor`, and `POST /v2/ai/copilot` and
   `POST /v2/ai/intel/query`, reads whose tools or plan steps pass this gate again with the caller's key, are open to any role, while every `POST /v2/ai/runs*`
-  (agentic runs: create, advance, pause, resume, cancel, checkpoint decisions) needs `analyst` or `supervisor`. A write route not named in
+  (agentic runs: create, advance, pause, resume, cancel, checkpoint decisions) needs `analyst` or `supervisor`. Evidence
+  uploads (`/v2/evidence/*`, `/v2/ai/evidence/*`, docs/EVIDENCE_UPLOADS.md): metadata is a read for any role; uploading,
+  reading content and extraction need `analyst` or `supervisor`; `DELETE` needs `supervisor`. A write route not named in
   the rule falls to the channel rule, so a new route is never open to a viewer.
 
 Handlers add their own checks on top (nonce, four-eyes, assignment rules, and `require_reader` on every read that names
@@ -98,6 +100,11 @@ static files, which need no key.
 | POST | `/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; marks the proposal approved and returns its request; the server never sends it |
 | POST | `/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce` |
 | POST | `/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; records that an approved request was sent; executes nothing |
+| POST | `/api/v2/evidence/uploads` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `503` until storage is configured and while `RUSETECT_UPLOAD_KEY` is missing; type from magic bytes only (`415`); 8 MB filesystem, 4 MB Redis (`413`); `evidence_upload` ledger entry |
+| GET | `/api/v2/evidence/uploads/{sha256}` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; metadata only |
+| DELETE | `/api/v2/evidence/uploads/{sha256}` | 401 | 403 | 403 | 403 | yes | supervisor, also in demo mode; `X-Nonce`; `evidence_delete` ledger entry |
+| GET | `/api/v2/evidence/uploads/{sha256}/content` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; an attachment with the detected type, `nosniff` and a sandbox policy |
+| POST | `/api/v2/ai/evidence/{sha256}/extract` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `503` without storage or a multimodal route; `422` when the routed model lacks pdf or image, or a PDF or image would reach a provider not in `RUSETECT_AI_ALLOW_PII`; output labelled `extracted_unverified` |
 | GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | always `404` |
 | POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | always `404` |
 | GET | `/` | open | open | open | open | open | page or file, no key |

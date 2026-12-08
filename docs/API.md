@@ -17,6 +17,9 @@ review desk already hold, and each response says where it came from.
 | `POST /api/v2/ai/copilot`, `/ai/intel/query` | open (needs AI configured) | `X-Analyst-Key` of any role and a fresh `X-Nonce`; their reads use the same key |
 | `POST /api/v2/ai/runs`, `/ai/runs/{id}/advance`, `/pause`, `/resume`, `/cancel`, `/checkpoints/{cid}/approve`, `/reject`, `/performed` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key and a fresh `X-Nonce`; viewer and channel `403`; reads during `advance` use the caller's key |
 | `GET /api/v2/ai/runs/{id}` | open | `X-Analyst-Key` of any role |
+| `POST /api/v2/evidence/uploads`, `GET /api/v2/evidence/uploads/{sha256}/content`, `POST /api/v2/ai/evidence/{sha256}/extract` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key (the POSTs also a fresh `X-Nonce`); viewer and channel `403` |
+| `GET /api/v2/evidence/uploads/{sha256}` | a known demo key | `X-Analyst-Key` of any role |
+| `DELETE /api/v2/evidence/uploads/{sha256}` | the demo supervisor key (checked in the handler) | supervisor key and a fresh `X-Nonce`; other roles `403` |
 | `POST /api/v2/demo/reset`, `/demo/next` | open | refused to every role: `403` with `detail.code` `demo_route_refused` for a supervisor (the reset would clear the audit log), `403` for other roles, no key `401` |
 
 Writes also need a fresh `X-Nonce` (8 to 128 characters, not seen in the last 10 minutes; `409` otherwise), as a review
@@ -292,6 +295,24 @@ model, run_id, ledger_seq, ...}`: every statement cites an id or read a step ret
 the server) says what the backend does not hold (devices, IP addresses, locations, balances, KYC) or did not read
 (further pages, graph bounds). `503 {"ai":"not_configured"}` without an AI route. Full contract: [AI.md](AI.md)
 section 6.
+
+## Evidence uploads: /api/v2/evidence/uploads
+
+`POST /api/v2/evidence/uploads` takes a PDF, PNG, JPEG or UTF-8 text/CSV file, as a multipart `file` field (with an
+optional `case_id` field) or as the raw body (`?case_id=`). The server decides the type from the content's first bytes
+only: `415` with `detail.code` `unsupported_type` for anything else and `type_mismatch` when the declared Content-Type
+disagrees. The id is the SHA-256 of the content. `201` returns `{sha256, size, media_type, case_id, uploaded_by,
+uploaded_at, expires_at, backend, label, ledger_seq}` and the ledger gets an `evidence_upload` entry (uploader, sha256,
+size, type, case; never the content). Limits: 8 MB on the filesystem store, 4 MB on Redis (`413 upload_too_large`).
+`GET .../{sha256}` returns the metadata, `GET .../{sha256}/content` the file as an attachment (detected type,
+`nosniff`, a sandbox policy), and `DELETE .../{sha256}` deletes it and appends `evidence_delete`. Without storage every
+route answers `503 {"evidence":"not_configured"}`; with storage but no `RUSETECT_UPLOAD_KEY` uploads and reads answer
+`503` with `detail.code` `upload_key_missing`.
+
+`POST /api/v2/ai/evidence/{sha256}/extract` with `{"question"}` asks the multimodal AI route about one upload and returns
+typed statements (`fact`, `model_output`, `interpretation`, `recommendation`), each with citations `{kind: "upload",
+sha256, page, line, quote, verification}`. Every statement is labelled `extracted_unverified`. Storage, retention,
+encryption and privacy: [EVIDENCE_UPLOADS.md](EVIDENCE_UPLOADS.md); the AI contract: [AI.md](AI.md) section 7.
 
 ## Agentic runs: /api/v2/ai/runs
 
