@@ -13,7 +13,7 @@
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
-//!   /api/v2/ai/status    AI gateway status; other /api/v2/ai/* paths are 404 until a later AI change adds task endpoints (ai.rs)
+//!   /api/v2/ai/status    AI gateway status (ai.rs); /api/v2/ai/copilot (copilot.rs); /api/v2/ai/runs/* agentic runs (runs.rs); other /api/v2/ai/* paths are 404
 //!   /api/v2/onboard      L0 onboarding gate for a new account application (Feedzai BAF schema)
 //!   /docs                OpenAPI docs (Swagger UI), /openapi.json
 //!
@@ -30,6 +30,7 @@ pub mod inputs;
 pub mod intel;
 pub mod live;
 pub mod openapi;
+pub mod runs;
 pub mod scale;
 pub mod validate;
 pub mod workflow;
@@ -116,6 +117,8 @@ pub struct AppState {
     pub ai: Option<rusetect_ai::Gateway>,
     /// routes, fallback, breakers, accounting and budget over `ai` (ai_ops::router); None when `ai` is
     pub ai_router: Option<Arc<rusetect_ai::Router>>,
+    /// agentic runs (runs.rs) when there is no Redis store: run id -> JSON, this instance only
+    pub ai_runs: IndexMap<String, String>,
 }
 
 /// The served payment model files, the set research/out/payment_baseline.json pins (docs/RUNBOOK.md section 10).
@@ -209,6 +212,7 @@ impl AppState {
             // a bad AI route is dropped and listed by /api/v2/ai/status; it never stops fraud scoring
             ai: ai::from_env(),
             ai_router: None,
+            ai_runs: IndexMap::new(),
         };
         st.ai_router = ai_ops::router(st.ai.as_ref(), &st.live);
         st
@@ -500,6 +504,14 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/ai/status", get(ai_ops::status))
         .route("/v2/ai/config", get(ai_ops::config_get).put(ai_ops::config_put))
         .route("/v2/ai/copilot", post(copilot::copilot))
+        .route("/v2/ai/runs", post(runs::create))
+        .route("/v2/ai/runs/{run_id}", get(runs::read))
+        .route("/v2/ai/runs/{run_id}/advance", post(runs::advance))
+        .route("/v2/ai/runs/{run_id}/pause", post(runs::pause))
+        .route("/v2/ai/runs/{run_id}/resume", post(runs::resume))
+        .route("/v2/ai/runs/{run_id}/cancel", post(runs::cancel))
+        .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve", post(runs::approve))
+        .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject", post(runs::reject))
         .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()
         .route("/", get(|s| page(s, "assets/ui/index.html")))
