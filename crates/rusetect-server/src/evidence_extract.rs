@@ -24,6 +24,12 @@ const TASK: &str = "evidence_extract";
 const MAX_QUESTION_CHARS: usize = 2000;
 const MAX_OUT_TOKENS: u32 = 4096;
 const MAX_QUOTE_CHARS: usize = 1000;
+/// A shorter quote (after normalising) could match almost anywhere, so it is never `verified`.
+const MIN_QUOTE_CHARS: usize = 8;
+/// PDF limits: pages examined, decompressed bytes per stream (loading) and per page (text), and page text in total.
+const PDF_MAX_PAGES: usize = 500;
+const PDF_STREAM_MAX: usize = 16 << 20;
+const PDF_TEXT_MAX: usize = 32 << 20;
 /// Statement types an extraction may return.
 pub const TYPES: [&str; 4] = ["fact", "model_output", "interpretation", "recommendation"];
 
@@ -53,11 +59,33 @@ fn norm(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-/// The text of each PDF page, in order. shortcut: lopdf has no decompression limit, so a crafted 8 MB PDF can use a
-/// lot of memory here; move this to a worker with a memory cap if uploads come from outside the bank.
+/// The text of each PDF page, in order, or why it was not read: unreadable, a stream decompressing past 16 MB, more
+/// than 500 pages, or over 32 MB of page text (a decompression bomb, or many pages sharing one content stream).
 pub fn pdf_pages(b: &[u8]) -> Result<Vec<String>, String> {
-    let doc = lopdf::Document::load_mem(b).map_err(|e| e.to_string())?;
-    doc.get_pages().keys().map(|n| doc.extract_text(&[*n]).map_err(|e| e.to_string())).collect()
+    pdf_pages_within(b, PDF_MAX_PAGES, PDF_TEXT_MAX)
+}
+
+fn pdf_pages_within(b: &[u8], max_pages: usize, max_text: usize) -> Result<Vec<String>, String> {
+    let why = |e: lopdf::Error| match e {
+        lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { .. }) => format!("a stream decompresses past {} MB", PDF_STREAM_MAX >> 20),
+        _ => "its text could not be read".to_string(),
+    };
+    let opts = lopdf::LoadOptions { max_decompressed_size: Some(PDF_STREAM_MAX), ..Default::default() };
+    let doc = lopdf::Document::load_mem_with_options(b, opts).map_err(why)?;
+    let pages = doc.get_pages();
+    if pages.len() > max_pages {
+        return Err(format!("it has {} pages, more than the {max_pages} examined", pages.len()));
+    }
+    let (mut out, mut total) = (vec![], 0usize);
+    for n in pages.keys() {
+        let t = doc.extract_text_with_limit(&[*n], PDF_STREAM_MAX).map_err(why)?;
+        total += t.len();
+        if total > max_text {
+            return Err(format!("its page text passes {} MB", max_text >> 20));
+        }
+        out.push(t);
+    }
+    Ok(out)
 }
 
 /// The source a quote is checked against: PDF pages, text lines, or nothing (an image).
@@ -67,11 +95,12 @@ pub enum Source {
     None,
 }
 
-/// "verified" when the quote is on the cited page (PDF) or starts on the cited line (text), else "location_unverified".
+/// "verified" when the quote, at least 8 characters once normalised, is on the cited page (PDF) or starts on the cited
+/// line (text), else "location_unverified".
 pub fn verify(src: &Source, page: Option<i64>, line: Option<i64>, quote: &str) -> &'static str {
     let q = norm(quote);
     let at = |v: &Vec<String>, i: Option<i64>| i.filter(|i| *i >= 1 && (*i as usize) <= v.len()).map(|i| i as usize - 1);
-    let found = !q.is_empty() && match src {
+    let found = q.chars().count() >= MIN_QUOTE_CHARS && match src {
         Source::Pages(p) => at(p, page).is_some_and(|i| norm(&p[i]).contains(&q)),
         // a quote may run over the next lines
         Source::Lines(l) => at(l, line).is_some_and(|i| {
@@ -145,8 +174,8 @@ async fn run(app: AppRef, sha: String, req: Request) -> Result<Response, Respons
             let c = content.clone();
             match tokio::task::spawn_blocking(move || pdf_pages(&c)).await.map_err(|_| e(ApiError::new(500, "internal error")))? {
                 Ok(p) => Source::Pages(p),
-                Err(_) => {
-                    limitations.push("the PDF's text could not be read, so no quote could be verified".into());
+                Err(why) => {
+                    limitations.push(format!("the PDF's text was not checked ({why}), so every quote is location_unverified"));
                     Source::None
                 }
             }
@@ -232,5 +261,46 @@ mod tests {
         assert_eq!(verify(&pages, None, None, "signed by"), "location_unverified");
         assert_eq!(verify(&Source::None, Some(1), None, "anything"), "location_unverified");
         assert_eq!(verify(&pages, Some(1), None, "  "), "location_unverified");
+        // too short to locate: a common word or number matches almost anywhere
+        assert_eq!(verify(&pages, Some(1), None, "9500"), "location_unverified");
+        assert_eq!(verify(&pages, Some(1), None, " total  "), "location_unverified", "5 characters once normalised");
+        assert_eq!(verify(&pages, Some(1), None, "total 95"), "verified", "8 characters");
+        assert_eq!(verify(&lines, None, Some(3), "Zed"), "location_unverified", "on its line but too short");
+    }
+
+    /// A PDF of `n` pages that all share one content stream showing `text`.
+    fn shared_pdf(n: usize, text: &str) -> Vec<u8> {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{dictionary, Document, Object, Stream};
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font = doc.add_object(dictionary! {"Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier"});
+        let resources = doc.add_object(dictionary! {"Font" => dictionary! {"F1" => font}});
+        let c = Content { operations: vec![Operation::new("BT", vec![]), Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                                           Operation::new("Tj", vec![Object::string_literal(text)]), Operation::new("ET", vec![])] };
+        let content = doc.add_object(Stream::new(dictionary! {}, c.encode().unwrap()));
+        let kids: Vec<Object> = (0..n).map(|_| doc.add_object(dictionary! {"Type" => "Page", "Parent" => pages_id, "Contents" => content}).into()).collect();
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! {"Type" => "Pages", "Kids" => kids, "Count" => n as i64, "Resources" => resources,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()]}));
+        let catalog = doc.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages_id});
+        doc.trailer.set("Root", catalog);
+        let mut out = vec![];
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn pdf_limits_stop_reading_and_say_why() {
+        let pages = pdf_pages(&shared_pdf(3, "Signed by the director")).unwrap();
+        assert_eq!(pages.len(), 3);
+        assert!(pages.iter().all(|p| p.contains("Signed by the director")));
+        let err = pdf_pages(&shared_pdf(PDF_MAX_PAGES + 1, "x")).unwrap_err();
+        assert!(err.contains("501 pages"), "{err}");
+        // many pages sharing one content stream: text adds up per page until the total limit trips
+        let text = "A".repeat(1000);
+        assert_eq!(pdf_pages_within(&shared_pdf(40, &text), PDF_MAX_PAGES, 50_000).unwrap().len(), 40);
+        let err = pdf_pages_within(&shared_pdf(60, &text), PDF_MAX_PAGES, 50_000).unwrap_err();
+        assert!(err.contains("page text passes"), "{err}");
+        assert_eq!(pdf_pages(b"%PDF-1.7 broken").unwrap_err(), "its text could not be read");
     }
 }

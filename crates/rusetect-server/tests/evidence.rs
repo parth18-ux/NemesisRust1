@@ -171,6 +171,14 @@ async fn evidence_uploads_store_serve_and_extract() {
     let on_disk: Vec<u8> = std::fs::read_dir(&dir).unwrap().flatten().flat_map(|f| std::fs::read(f.path()).unwrap()).collect();
     assert!(!on_disk.windows(4).any(|w| w == b"ACME") && !on_disk.windows(4).any(|w| w == b"asha"), "content and metadata are encrypted at rest");
 
+    // the same content again from someone else: ledgered, but the first uploader and case stay
+    let r = send(&app, "POST", "/api/v2/evidence/uploads?case_id=C-9", Some(SUPERVISOR), true, Some("text/csv"), csv.to_vec()).await;
+    assert_eq!((r.status, &r.json()["uploaded_by"], &r.json()["case_id"], &r.json()["uploaded_at"]), (StatusCode::CREATED, &json!("asha"), &Value::Null, &m["uploaded_at"]));
+    let e = ledger(&app).await.last().unwrap().clone();
+    assert_eq!((&e["type"], &e["uploader"], &e["case_id"], &e["sha256"]), (&json!("evidence_upload"), &json!("ravi"), &json!("C-9"), &json!(sha)));
+    let r = send(&app, "GET", &format!("/api/v2/evidence/uploads/{sha}"), Some(VIEWER), false, None, vec![]).await;
+    assert_eq!((&r.json()["uploaded_by"], &r.json()["case_id"]), (&json!("asha"), &Value::Null));
+
     // multipart with a case link; the magic bytes decide the type
     let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0u8; 64]].concat();
     let (ct, body) = multipart(&[("file", Some("image/png"), &png), ("case_id", None, b"C-0001")]);
