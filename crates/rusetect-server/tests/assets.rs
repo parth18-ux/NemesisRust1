@@ -22,7 +22,7 @@ async fn app_shell_and_assets() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(h["content-security-policy"], rusetect_server::APP_CSP);
     assert!(h["content-type"].to_str().unwrap().starts_with("text/html"));
-    // the shell itself is React (assets/ui/app.js), mounted on #app; the old section modules stay in assets/js
+    // the shell itself is React (assets/ui/app.js), mounted on #app
     assert!(html.contains("<title>RuseTect Workspace</title>") && html.contains("<div id=\"app\"></div>") && html.contains("/assets/ui/app.js"));
     // the policy allows no inline code, so the shell must carry none
     assert!(!html.contains("<style") && !html.contains("style=\"") && !html.contains("onclick="));
@@ -76,7 +76,7 @@ async fn app_shell_and_assets() {
         assert_eq!(status, StatusCode::FOUND, "{page}");
         assert_eq!(h["location"], to, "{page}");
     }
-    for gone in ["console.html", "investigate.html", "legacy/console.js", "legacy/investigate.js", "js/evidence.js"] {
+    for gone in ["console.html", "investigate.html", "legacy/console.js", "legacy/investigate.js", "js/evidence.js", "js/network.js", "js/api.js", "js/util.js"] {
         assert!(!assets.iter().any(|(p, _)| *p == gone), "{gone} is retired");
     }
     for csp in [rusetect_server::APP_CSP, rusetect_server::DOCS_CSP] {

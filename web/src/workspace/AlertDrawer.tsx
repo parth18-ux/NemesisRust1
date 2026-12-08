@@ -1,6 +1,6 @@
 // The alert drawer (deep link #/alerts/{id}): score and reason codes, the decision (maker-checker review), the transaction
 // timeline, the evidence pack and triage. Focus moves in on open, Tab stays inside, Escape closes (Workspace owns #scrim).
-import {useEffect, useRef, useState, type FormEvent} from "react";
+import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from "react";
 import {api, ApiError} from "../lib/api";
 import {REVIEW, PRIOS, STATES, decide, decisionMessage, money, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
 import {toast} from "../lib/toast";
@@ -37,7 +37,8 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
   const version = a.actions?.length ?? 0;
 
   // the drawer owns the shell's scrim while it is open
-  useEffect(() => {
+  // layout effects run in the commit that adds the drawer, so focus is already inside when the element becomes visible
+  useLayoutEffect(() => {
     const scrim = document.getElementById("scrim");
     if (scrim) { scrim.hidden = false; scrim.addEventListener("click", onClose); }
     closeBtn.current?.focus();
@@ -45,7 +46,7 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
   }, [onClose]);
   // focus goes back to what opened the drawer, in the same commit that removes it
   // a deep-linked drawer has no opener: fall back to the main region
-  useEffect(() => () => (returnTo.current ?? document.getElementById("main"))?.focus?.(), [returnTo]);
+  useLayoutEffect(() => () => (returnTo.current ?? document.getElementById("main"))?.focus?.(), [returnTo]);
   // Escape closes wherever focus is (a button disabled while saving drops focus to the page); an open dialog takes Escape itself
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) onClose(); };
