@@ -26,6 +26,8 @@
 pub mod ai;
 pub mod ai_ops;
 pub mod copilot;
+pub mod evidence;
+pub mod evidence_extract;
 pub mod inputs;
 pub mod intel;
 pub mod intel_query;
@@ -122,6 +124,8 @@ pub struct AppState {
     pub ai_runs: IndexMap<String, String>,
     /// token budget of one agentic run (RUSETECT_AI_RUN_TOKENS, default runs::RUN_TOKENS); tests set it on the state
     pub run_tokens: u64,
+    /// evidence uploads (evidence.rs, docs/EVIDENCE_UPLOADS.md); None when no storage is configured
+    pub uploads: Option<Arc<evidence::Uploads>>,
 }
 
 /// The served payment model files, the set research/out/payment_baseline.json pins (docs/RUNBOOK.md section 10).
@@ -217,8 +221,10 @@ impl AppState {
             ai_router: None,
             ai_runs: IndexMap::new(),
             run_tokens: runs::run_tokens_from_env(),
+            uploads: None,
         };
         st.ai_router = ai_ops::router(st.ai.as_ref(), &st.live);
+        st.uploads = evidence::from_env(st.live.redis.clone());
         st
     }
 
@@ -518,6 +524,10 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve", post(runs::approve))
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject", post(runs::reject))
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed", post(runs::performed))
+        .route("/v2/evidence/uploads", post(evidence::upload).layer(DefaultBodyLimit::max(evidence::ROUTE_LIMIT)))
+        .route("/v2/evidence/uploads/{sha256}", get(evidence::meta).delete(evidence::remove))
+        .route("/v2/evidence/uploads/{sha256}/content", get(evidence::content))
+        .route("/v2/ai/evidence/{sha256}/extract", post(evidence_extract::extract))
         .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()
         .route("/", get(|s| page(s, "assets/ui/index.html")))

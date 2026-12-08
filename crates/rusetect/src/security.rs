@@ -131,6 +131,18 @@ pub fn gate(keys: &Keys, method: &str, path: &str, key: Option<&str>) -> Result<
         // creating, advancing or deciding on an agentic run; its reads pass this gate again with the caller's key
         return if allowed(role, "hold") { Ok(()) } else { Err((403, "AI runs need an analyst or supervisor key")) };
     }
+    if path.starts_with("/v2/evidence/") || path.starts_with("/v2/ai/evidence/") {
+        // uploaded evidence: metadata is a read for any role; uploads, content and extraction need an analyst or
+        // supervisor; deleting needs a supervisor
+        let meta_read = matches!(method, "GET" | "HEAD" | "OPTIONS") && !path.ends_with("/content");
+        return match method {
+            _ if meta_read => Ok(()),
+            "DELETE" if role == "supervisor" => Ok(()),
+            "DELETE" => Err((403, "deleting an upload needs a supervisor key")),
+            _ if allowed(role, "hold") => Ok(()),
+            _ => Err((403, "evidence uploads and their content need an analyst or supervisor key")),
+        };
+    }
     if path.starts_with("/v2/demo/") {
         return if role == "supervisor" { Ok(()) } else { Err((403, "demo reset and replay need a supervisor key")) };
     }

@@ -196,7 +196,8 @@ Every environment variable the code reads, from
 `grep -rhoE '(var|var_os|option_env!|rev_of|env)\("[A-Z][A-Z0-9_]*"' --include=*.rs crates api | sort -u`.
 Rerun it after adding a variable. It misses names read through a constant: `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `RUSETECT_AI_SELFHOSTED_*` (`KEY_VARS` and the constants in `crates/rusetect-ai/src/config.rs`) and
-`RUSETECT_AI_DAILY_TOKENS` (`crates/rusetect-server/src/ai_ops.rs`), listed below. Defaults are named where the code sets them, not copied here. `check_config`
+`RUSETECT_AI_DAILY_TOKENS` (`crates/rusetect-server/src/ai_ops.rs`) and the `RUSETECT_UPLOAD_*` names (constants in
+`crates/rusetect-server/src/evidence.rs`), listed below. Defaults are named where the code sets them, not copied here. `check_config`
 (`crates/rusetect-server/src/lib.rs`) refuses to start on a missing production secret or an unusable Redis URL.
 
 | Variable | Default when unset | Purpose (where read) |
@@ -230,6 +231,11 @@ Rerun it after adding a variable. It misses names read through a constant: `OPEN
 | `RUSETECT_AI_ROUTES` | no routes | JSON `{"profile": ["provider:model", ...]}`, list order is the fallback chain; a route the registry or the keys cannot serve is dropped with one stderr line and listed under `errors` in `/api/v2/ai/status`, never stopping start-up. A supervisor can replace the routes at run time with `PUT /api/v2/ai/config`, saved in Redis as `{prefix}ai:config` and then taking precedence over this variable (docs/AI.md) |
 | `RUSETECT_AI_DAILY_TOKENS` | no budget | input plus output tokens all AI calls may use per UTC day, counted across instances in Redis (`{prefix}ai:tokens:{day}`) when configured, else per instance; once reached, AI tasks answer `429` `ai_budget_exhausted`. A value that is not a whole number allows no tokens, with one stderr line (`ai_ops::router`) |
 | `RUSETECT_AI_RUN_TOKENS` | 200000 (`RUN_TOKENS`, `runs.rs`) | input plus output tokens one agentic run may use; checked before each call against the request's estimated size (bytes / 3) plus the output cap. A value that is not a positive whole number is logged once and the default is used |
+| `RUSETECT_AI_ALLOW_PII` | none: every provider gets redacted text | comma-separated providers that may see identifiers unredacted (`redact_for`, `copilot.rs`); evidence extraction sends a PDF or image only when every provider on the multimodal route is listed (docs/EVIDENCE_UPLOADS.md) |
+| `RUSETECT_UPLOAD_DIR` | none | evidence uploads on the filesystem in this directory (created mode 0700); takes precedence over `RUSETECT_UPLOAD_STORE` (`evidence::from_env`) |
+| `RUSETECT_UPLOAD_STORE` | none | `redis` keeps evidence uploads in the live store's Redis (`{prefix}evidence:*`, files up to 4 MB), for Vercel. With neither this nor `RUSETECT_UPLOAD_DIR` uploads answer `503 {"evidence":"not_configured"}` |
+| `RUSETECT_UPLOAD_KEY` | none: with storage configured, uploads and reads are refused (`503` `upload_key_missing`) | **secret**: 32 bytes, standard base64 (`openssl rand -base64 32`), the AES-256-GCM key for uploads at rest; never logged. Rotating it makes earlier uploads unreadable (they fail their integrity check); delete them or let them expire |
+| `RUSETECT_UPLOAD_TTL_DAYS` | `DEFAULT_TTL_DAYS` (`evidence.rs`) | days an upload is kept: the Redis TTL, or file age on the filesystem (swept at start-up, on every upload and on access). A value that is not a whole number from 1 is logged once and the default is used |
 | `RUSETECT_ROOT` | repository found from the working directory or binary, else the embedded copy (`ensure_root`) | folder with `service/models` and pages (`paths.rs`) |
 | `RUSETECT_HISTORY_GLOB` | none: no full account history | IBM HI-Small CSV files for full console history (`full_history_rows`, `lib.rs`) |
 | `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` | `unknown` | build commit reported as `commit` in `/api/health`; build-time value first, then run time (`build_commit`, `lib.rs`). On GitHub `pull_request` CI runs `GITHUB_SHA` is the merge commit, not the PR head |
