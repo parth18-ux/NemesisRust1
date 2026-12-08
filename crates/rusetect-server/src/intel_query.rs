@@ -145,6 +145,9 @@ impl Step {
 }
 
 fn time_ok(s: &str) -> bool {
+    if !s.chars().all(|c| c.is_ascii_digit() || "-: T".contains(c)) {
+        return false;
+    }
     let s = s.replace('T', " ");
     parse_minutes(&s).or_else(|| parse_minutes(&format!("{s} 00:00"))).is_some()
 }
@@ -382,12 +385,13 @@ pub async fn query(State(app): State<AppRef>, req: Request) -> ApiResult {
     if !bad_scope.is_empty() {
         return Err(ApiError { status: 422, detail: json!({"code": "invalid_scope", "errors": bad_scope}) });
     }
+    let forwarded = caller.forwarded.as_ref().and_then(|v| v.to_str().ok());
+    // the slot first: a busy 429 must not burn the caller's nonce, so a retry with it works
+    let _slot = Slot::take(&bucket(caller.key.as_deref(), caller.peer.as_ref(), forwarded, *crate::TRUST_PROXY)).ok_or_else(|| ApiError {
+        status: 429, detail: json!({"code": "copilot_busy", "detail": "at most 2 copilot turns or intel queries at once per analyst key; wait for one to finish"}) })?;
     if !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(&parts.headers, "x-nonce").as_deref()) {
         return Err(ApiError::new(409, "X-Nonce missing or already used"));
     }
-    let forwarded = caller.forwarded.as_ref().and_then(|v| v.to_str().ok());
-    let _slot = Slot::take(&bucket(caller.key.as_deref(), caller.peer.as_ref(), forwarded, *crate::TRUST_PROXY)).ok_or_else(|| ApiError {
-        status: 429, detail: json!({"code": "copilot_busy", "detail": "at most 2 copilot turns or intel queries at once per analyst key; wait for one to finish"}) })?;
     let analyst = analyst_for(caller.key.as_deref()).map(|a| a.analyst).unwrap_or_else(|| "demo".into());
 
     // 1. the plan: the question and scope are the analyst's data, so they go in the user message
@@ -518,6 +522,18 @@ mod tests {
 
     fn step(endpoint: &str, id: Value, params: Value) -> Value {
         json!({"endpoint": endpoint, "id": id, "params": params})
+    }
+
+    #[test]
+    fn time_params_take_only_digits_and_dash_colon_space_t() {
+        for ok in ["2022-09-09", "2022-09-09 10:30", "2022-09-09T10:30"] {
+            assert!(time_ok(ok), "{ok}");
+        }
+        for bad in ["2022-09-09\n10:30", "2022-09-09\t10:30", "2022-09-09\r", "2022-09-09\u{a0}10:30"] {
+            assert!(!time_ok(bad), "{bad:?}");
+            let plan = json!({"steps": [step("transactions", Value::Null, json!({"from": bad}))], "unavailable": []});
+            assert!(validate(&plan).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
