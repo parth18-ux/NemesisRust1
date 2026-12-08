@@ -3,7 +3,7 @@ name = "rusetect-ai"
 description = "RuseTect AI gateway: provider-neutral chat types, model capability registry, env configuration and provider adapters"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+publish = false
 authors.workspace = true
 
 [dependencies]

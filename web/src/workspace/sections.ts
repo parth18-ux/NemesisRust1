@@ -1,4 +1,4 @@
-// The workspace sections A to J, each a React page.
+// The workspace sections A to J, L, each a React page.
 import type {ComponentType} from "react";
 import Dashboard from "./Dashboard";
 import Operations from "./Operations";
@@ -10,6 +10,7 @@ import Behaviour from "./Behaviour";
 import Scam from "./Scam";
 import Network from "./Network";
 import Reports from "./Reports";
+import AiSettings from "./AiSettings";
 import {OPS_SOURCES} from "../lib/opsFacts";
 import {BH_SOURCES, simulation, typingTest} from "../lib/behaviourFacts";
 import {SCAM_SOURCES, SCAM_LIVE} from "../lib/scamFacts";
@@ -28,6 +29,7 @@ export const SECTIONS: Section[] = [
   {k: "H", id: "assistant", name: "AI-assisted investigation", title: "AI-assisted investigation", page: Assistant},
   {k: "I", id: "reports", name: "Reports and evidence", title: "Reports and evidence", page: Reports},
   {k: "J", id: "pilot", name: "Operations", title: "Operations · pilot health", page: Operations, sources: OPS_SOURCES},
+  {k: "L", id: "ai-settings", name: "Admin · AI settings", title: "Admin · AI settings", page: AiSettings, live: "GET /api/v2/ai/status, GET and PUT /api/v2/ai/config (supervisor); POST /api/v2/ai/copilot"},
 ];
 
 const ALIAS: Record<string, string> = {cases: "investigations", scams: "scam", operations: "pilot"};
