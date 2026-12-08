@@ -34,6 +34,19 @@ pub const MAX_STEPS: usize = 20;
 pub const MAX_TOOL_CALLS: usize = 40;
 /// Input plus output tokens one run may use over all its calls (the router's daily budget applies as well).
 pub const RUN_TOKENS: u64 = 200_000;
+pub const RUN_TOKENS_ENV: &str = "RUSETECT_AI_RUN_TOKENS";
+
+/// The per-run token budget: RUSETECT_AI_RUN_TOKENS when it is a positive whole number, else [`RUN_TOKENS`]
+/// (a bad value is logged once and ignored).
+pub fn run_tokens_from_env() -> u64 {
+    match std::env::var(RUN_TOKENS_ENV).ok().filter(|v| !v.trim().is_empty()) {
+        None => RUN_TOKENS,
+        Some(v) => v.trim().parse().ok().filter(|n| *n > 0).unwrap_or_else(|| {
+            eprintln!("{} {RUN_TOKENS_ENV} is not a positive whole number: using {RUN_TOKENS}", rusetect::branding::NAME);
+            RUN_TOKENS
+        }),
+    }
+}
 /// Model calls one `advance` makes at most, and the time after which it starts no new one.
 pub const STEPS_PER_ADVANCE: usize = 5;
 pub const ADVANCE_SECONDS: u64 = 60;
@@ -414,6 +427,7 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
     let who = analyst_plus(&app, &parts.headers)?;
     let Some((router, redis, chain)) = router(&app).await? else { return not_configured() };
     let caller = caller_of(&parts);
+    let budget = app.state.lock().unwrap().run_tokens;
     let (a2, r2, id2) = (app.clone(), redis.clone(), id.clone());
     let (held, mut run) = tokio::task::spawn_blocking(move || {
         let l = lease(r2.clone(), &id2)?;
@@ -443,8 +457,8 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
         }
         let req = request(RUN_SYSTEM, &run.messages, run_tools());
         let (input, output) = bound(&req);
-        if run.tokens() + input + output > RUN_TOKENS {
-            run.fail(&format!("run_token_budget: the next call could take the run past {RUN_TOKENS} tokens"));
+        if run.tokens() + input + output > budget {
+            run.fail(&format!("run_token_budget: the next call could take the run past {budget} tokens"));
             break;
         }
         // a provider failure or a call past CALL_SECONDS leaves the run running: the next advance tries again
@@ -466,7 +480,7 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
             StopReason::Refusal => run.fail("ai_refused: the model declined to go on"),
             // a call cut off by the output cap may be incomplete: never run it
             StopReason::MaxTokens => run.fail("max_tokens: a model call was cut off at the output limit"),
-            _ if run.tokens() > RUN_TOKENS => run.fail(&format!("run_token_budget: the run used more than {RUN_TOKENS} tokens")),
+            _ if run.tokens() > budget => run.fail(&format!("run_token_budget: the run used more than {budget} tokens")),
             _ => {}
         }
         if run.status == "failed" {
