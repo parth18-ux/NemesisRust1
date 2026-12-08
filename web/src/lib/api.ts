@@ -100,7 +100,9 @@ export async function api<T = any>(path: string, {method = "GET", body}: {method
       ? d.map((x: {msg: string}) => x.msg.replace(/^Value error, /, "")).join("; ") : null;
     const coded = d && typeof d === "object" && !Array.isArray(d) ? d : null;
     const msg = list ?? (typeof d === "string" ? d : coded?.message ?? JSON.stringify(d ?? r.statusText));
-    throw new ApiError(r.status, msg, {code: coded?.code ?? null, version: coded?.version ?? null});
+    // the AI routes answer {code, detail} or {ai: "not_configured"} at the top level, not under `detail`
+    const top = data && typeof data === "object" ? (typeof data.code === "string" ? data.code : typeof data.ai === "string" ? data.ai : null) : null;
+    throw new ApiError(r.status, msg, {code: coded?.code ?? top, version: coded?.version ?? null});
   }
   return data as T;
 }

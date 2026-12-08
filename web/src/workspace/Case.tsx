@@ -156,7 +156,8 @@ export default function Case({id}: {id: string}) {
         {s.state === "overdue" && <p className="msg err">The SLA is past due.</p>}
       </section>
       <section className="card" aria-labelledby="ws-ai"><div className="card-h"><h2 id="ws-ai">Narrative draft (template)</h2>
-        <a className="btn" href={`#/assistant/${enc(inv.case_id)}`}>Open on its own page</a></div>
+        <a className="btn" href={`#/assistant/${enc(inv.case_id)}`}>Open on its own page</a>
+        <a className="btn" id="ws-agent" href={`#/assistant?view=agent&case=${enc(inv.case_id)}`}>Run an agent investigation</a></div>
         <NarrativePanel caseId={inv.case_id} onAccepted={async (saved) => { await load(); location.hash = `#/investigations/${enc(id)}?focus=ledger-${(saved.history || []).at(-1)?.ledger_seq}`; }} /></section>
       <div className="ws-grid">
         <div className="ws-col">
