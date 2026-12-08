@@ -4,8 +4,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rusetect_ai::mock::MockProvider;
-use rusetect_ai::{Part, Profile, Provider, Registry, Role, Router, Target};
-use rusetect_server::runs::{MAX_STEPS, MAX_TOOL_CALLS, STEPS_PER_ADVANCE};
+use rusetect_ai::{Part, Profile, Provider, Registry, Role, Router, Target, Usage};
+use rusetect_server::runs::{MAX_STEPS, MAX_TOOL_CALLS, RUN_TOKENS, STEPS_PER_ADVANCE};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
@@ -67,9 +67,12 @@ async fn create(app: &axum::Router, objective: &str, case: Option<&str>) -> Valu
     ok(app, "POST", "/api/v2/ai/runs", ANALYST, Some(json!({"objective": objective, "case_id": case}))).await
 }
 
+async fn ledger_since(app: &axum::Router, seq: u64) -> Vec<Value> {
+    ok(app, "GET", "/api/v2/audit", ANALYST, None).await["entries"].as_array().unwrap().iter().filter(|e| e["seq"].as_u64().unwrap() > seq).cloned().collect()
+}
+
 async fn ledger_types_since(app: &axum::Router, seq: u64) -> Vec<String> {
-    ok(app, "GET", "/api/v2/audit", ANALYST, None).await["entries"].as_array().unwrap().iter()
-        .filter(|e| e["seq"].as_u64().unwrap() > seq).map(|e| e["type"].as_str().unwrap().to_string()).collect()
+    ledger_since(app, seq).await.iter().map(|e| e["type"].as_str().unwrap().to_string()).collect()
 }
 
 async fn last_seq(app: &axum::Router) -> u64 {
@@ -115,6 +118,7 @@ async fn runs_plan_read_propose_and_never_write() {
         assert_eq!(call(&app, "POST", "/api/v2/ai/runs", Some(k), Some(json!({"objective": "x"}))).await.0, StatusCode::FORBIDDEN);
     }
     assert_eq!(call(&app, "POST", "/api/v2/ai/runs", None, Some(json!({"objective": "x"}))).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "POST", "/api/v2/ai/runs", None, Some(json!({}))).await.0, StatusCode::UNAUTHORIZED, "authentication before validation");
     for bad in [json!({}), json!({"objective": " "}), json!({"objective": "x", "case_id": "../x"}), json!({"objective": "x", "tools": []})] {
         assert_eq!(call(&app, "POST", "/api/v2/ai/runs", Some(ANALYST), Some(bad.clone())).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
@@ -163,7 +167,9 @@ async fn runs_plan_read_propose_and_never_write() {
     assert!(text.starts_with("Pattern on <b>") && !text.contains("[ACCT_1]"), "the placeholder is restored in the request: {text}");
     assert_eq!(call(&app, "POST", &format!("{base}/advance"), Some(ANALYST), None).await.0, StatusCode::CONFLICT, "waits for the decision");
     assert_eq!(call(&app, "POST", &format!("{base}/checkpoints/c1/approve"), Some(VIEWER), None).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(call(&app, "POST", &format!("{base}/checkpoints/c9/approve"), Some(ANALYST), None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&app, "POST", &format!("{base}/checkpoints/c9/approve"), Some(SUPERVISOR), None).await.0, StatusCode::NOT_FOUND);
+    let (s, v) = call(&app, "POST", &format!("{base}/checkpoints/c1/approve"), Some(ANALYST), None).await;
+    assert_eq!((s, &v["detail"]["code"]), (StatusCode::CONFLICT, &json!("same_analyst")), "the creator cannot approve: {v}");
     let d = ok(&app, "POST", &format!("{base}/checkpoints/c1/approve"), SUPERVISOR, None).await;
     assert_eq!((&d["executed"], &d["status"], &d["checkpoint"]["status"], &d["checkpoint"]["decided_by"]),
                (&json!(false), &json!("running"), &json!("approved"), &json!("meera")));
@@ -179,7 +185,13 @@ async fn runs_plan_read_propose_and_never_write() {
     assert!(run["provenance"]["summary"]["output_sha256"].is_string());
     assert_eq!((&run["usage"]["model_calls"], &run["usage"]["tool_calls"]), (&json!(4), &json!(3)));
     assert_eq!(call(&app, "POST", &format!("{base}/advance"), Some(ANALYST), None).await.0, StatusCode::CONFLICT, "a completed run is done");
-    assert_eq!(ledger_types_since(&app, seq0).await, ["ai_output", "ai_output"], "plan and summary provenance, no write");
+    let audit: Vec<Value> = ledger_since(&app, seq0).await.into_iter().filter(|e| e["type"] == "ai_run")
+        .map(|e| json!([e["analyst"], e["action"], e["checkpoint_id"], e["run_id"] == json!(id)])).collect();
+    assert_eq!(audit, [json!(["asha", "create", null, true]), json!(["asha", "advance", null, true]), json!(["meera", "approve", "c1", true]),
+                       json!(["asha", "advance", null, true])], "every action on the run is audited");
+    assert!(!ledger_since(&app, seq0).await.iter().any(|e| e.to_string().contains("Why was")), "no objective in the ledger");
+    assert_eq!(ledger_types_since(&app, seq0).await.into_iter().filter(|t| t != "ai_run").collect::<Vec<_>>(), ["ai_output", "ai_output"],
+               "plan and summary provenance, no write");
     let seen = p.seen.lock().unwrap().clone();
     let sent = serde_json::to_string(&seen).unwrap();
     for pii in ["MULE", "COLLECTOR", "VICTIM0"] {
@@ -192,6 +204,7 @@ async fn runs_plan_read_propose_and_never_write() {
     install(&shared, &p);
     let id2 = create(&app, "model?", None).await["run_id"].as_str().unwrap().to_string();
     let b2 = format!("/api/v2/ai/runs/{id2}");
+    let seq2 = last_seq(&app).await;
     assert_eq!(ok(&app, "POST", &format!("{b2}/pause"), ANALYST, None).await["status"], "paused");
     assert_eq!(call(&app, "POST", &format!("{b2}/advance"), Some(ANALYST), None).await.0, StatusCode::CONFLICT, "a paused run does not advance");
     assert_eq!(call(&app, "POST", &format!("{b2}/pause"), Some(ANALYST), None).await.0, StatusCode::CONFLICT);
@@ -202,9 +215,33 @@ async fn runs_plan_read_propose_and_never_write() {
     for a in ["resume", "cancel", "advance", "pause"] {
         assert_eq!(call(&app, "POST", &format!("{b2}/{a}"), Some(ANALYST), None).await.0, StatusCode::CONFLICT, "{a} after cancel");
     }
+    let actions: Vec<Value> = ledger_since(&app, seq2).await.iter().filter(|e| e["type"] == "ai_run").map(|e| e["action"].clone()).collect();
+    assert_eq!(actions, ["pause", "resume", "advance", "cancel"], "refused calls append nothing");
+    // the creator may reject their own run's proposal
+    let p = mock(vec![vec![plan(1)], vec![tool("y", "propose_action", json!({"action": "comment", "target": case, "body": {"text": "t"}, "reason": "r"}))]]);
+    install(&shared, &p);
+    let b7 = format!("/api/v2/ai/runs/{}", create(&app, "propose", None).await["run_id"].as_str().unwrap());
+    assert_eq!(ok(&app, "POST", &format!("{b7}/advance"), ANALYST, None).await["status"], "awaiting_approval");
+    assert_eq!(ok(&app, "POST", &format!("{b7}/checkpoints/c1/reject"), ANALYST, None).await["checkpoint"]["status"], "rejected");
+
+    // the token budget is checked before each call; a provider that reports 0 usage is charged each call's bound
+    let p = Arc::new(MockProvider::new("anthropic", vec![Ok(vec![plan(1)]), Ok(vec![Part::Text { text: "thinking ".repeat(1000) }])]).with_usage(Usage::default()));
+    install(&shared, &p);
+    let b8 = format!("/api/v2/ai/runs/{}", create(&app, "budget", None).await["run_id"].as_str().unwrap());
+    let mut run = Value::Null;
+    for _ in 0..MAX_STEPS {
+        run = ok(&app, "POST", &format!("{b8}/advance"), ANALYST, None).await;
+        if run["status"] != "running" {
+            break;
+        }
+    }
+    assert!(run["error"].as_str().unwrap_or("").starts_with("run_token_budget"), "{run}");
+    let used = run["usage"]["input_tokens"].as_u64().unwrap() + run["usage"]["output_tokens"].as_u64().unwrap();
+    assert!(used <= RUN_TOKENS && used > RUN_TOKENS / 2, "the run stops before it overshoots: {used}");
+    assert_eq!(p.seen.lock().unwrap().len() as u64, run["usage"]["model_calls"].as_u64().unwrap(), "no call after the budget check");
 
     // limits: 40 tool calls, then refusals; 20 steps, then failed
-    let nine: Vec<Part> = (0..9).map(|i| tool(&format!("m{i}"), "api_get", json!({"path": "/v2/model-card"}))).collect();
+    let nine: Vec<Part> = (0..9).map(|i| tool(&format!("m{i}"), "api_get", json!({"path": format!("/v2/investigations/{case}")}))).collect();
     let p = mock(vec![vec![plan(2)], nine]);
     install(&shared, &p);
     let id3 = create(&app, "loop", None).await["run_id"].as_str().unwrap().to_string();
@@ -247,7 +284,7 @@ async fn runs_plan_read_propose_and_never_write() {
     }
     assert!(run["checkpoints"].as_array().unwrap().is_empty(), "no checkpoint for a payment decision");
     assert_eq!(ok(&app, "GET", &format!("/api/v2/transactions/{alert}"), ANALYST, None).await["alert"], alert_before, "no write happened");
-    assert_eq!(ledger_types_since(&app, seq1).await, ["ai_output", "ai_output"], "only provenance entries");
+    assert_eq!(ledger_types_since(&app, seq1).await, ["ai_output", "ai_run", "ai_output", "ai_run"], "only provenance and audit entries");
     let reqs = p.seen.lock().unwrap().clone();
     let last = reqs.last().unwrap();
     assert_eq!(last.messages[0].role, Role::System);

@@ -4,11 +4,12 @@
 //! without Redis), so any instance can continue a run and no request outlives a serverless timeout.
 //!
 //! The run reuses the copilot's pieces (`copilot.rs`): the read-only GET dispatcher, redaction, the statement source
-//! check and the `ai_output` ledger entry. Reads run with the key of whoever calls `advance` (an analyst or supervisor
-//! the gate accepts), never a stored key: the run keeps only the SHA-256 of its creator's key, so a viewer cannot advance
-//! a run to read more than they may, and a run cannot outlive its creator's permissions. Writes are never executed:
-//! `propose_action` records a checkpoint, and approving it only hands the exact request back for the analyst to send
-//! themselves. Payment decisions and `approve_close` are refused even as proposals.
+//! check and the `ai_output` ledger entry. The run stores no key: every call is authorised with the role of its own
+//! caller (an analyst or supervisor the gate accepts), and reads run with that caller's key, so a viewer cannot advance
+//! a run to read more than they may. Writes are never executed: `propose_action` records a checkpoint, and approving it
+//! (never by the run's creator) only hands the exact request back for the analyst to send themselves. Payment decisions
+//! and `approve_close` are refused even as proposals. Every advance, status change and decision appends an `ai_run`
+//! ledger entry.
 use crate::ai_ops::{self, AiOutput};
 use crate::copilot::{api_get, caller_of, check_statements, cut, handles, id_segment, new_id, plain, redact_for, tools as copilot_tools, Redactor,
                      TOOL_RESULT_BYTES};
@@ -21,7 +22,6 @@ use rusetect::security::{allowed, analyst_for, Analyst};
 use rusetect_ai::{CallMeta, ChatReq, Message, Part, Profile, Role, StopReason, Tool, Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -37,11 +37,14 @@ pub const RUN_TOKENS: u64 = 200_000;
 /// Model calls one `advance` makes at most, and the time after which it starts no new one.
 pub const STEPS_PER_ADVANCE: usize = 5;
 pub const ADVANCE_SECONDS: u64 = 60;
+/// The longest one provider call may take inside an advance (the router's fallbacks included); then it is dropped.
+pub const CALL_SECONDS: u64 = 240;
 pub const RUN_TTL_S: u64 = 7 * 86_400;
 /// Runs kept in memory without Redis (oldest dropped first).
 const MEM_MAX: usize = 1000;
-/// A lease longer than an advance (60 s plus one provider call), so two calls never work on one run at once.
-const LEASE_S: u64 = 180;
+/// Longer than the slowest advance (no call starts after ADVANCE_SECONDS, each ends by CALL_SECONDS, plus a margin for
+/// tools and the save), so a lease never expires under the call that holds it.
+const LEASE_S: u64 = ADVANCE_SECONDS + CALL_SECONDS + 60;
 const MAX_OUT_TOKENS: u32 = 4096;
 const MAX_OBJECTIVE_CHARS: usize = 2000;
 /// Never proposed, not even as a checkpoint: payment decisions and the second signature on a closure are an analyst's.
@@ -148,8 +151,6 @@ struct Run {
     objective: String,
     case_id: Option<String>,
     created_by: String,
-    /// SHA-256 of the creator's key, never the key: tool calls use the key of whoever advances the run
-    creator_key_sha256: String,
     created_at: String,
     updated_at: String,
     /// planned, running, paused, awaiting_approval, completed, cancelled or failed
@@ -190,9 +191,11 @@ impl Run {
         self.error = Some(why.into());
     }
 
-    fn add(&mut self, u: Usage) {
-        self.usage.input_tokens += u.input_tokens;
-        self.usage.output_tokens += u.output_tokens;
+    /// Count a call's usage; a part the provider reported as 0 is charged at the call's bound.
+    fn add(&mut self, u: Usage, req: &ChatReq) {
+        let (input, output) = bound(req);
+        self.usage.input_tokens += if u.input_tokens == 0 { input } else { u.input_tokens };
+        self.usage.output_tokens += if u.output_tokens == 0 { output } else { u.output_tokens };
         self.usage.model_calls += 1;
     }
 
@@ -212,6 +215,17 @@ impl Run {
                                                                   prompt, output, input_refs: &refs });
         self.provenance.insert(name.into(), json!({"ledger_seq": e["seq"], "output_sha256": e["output_sha256"]}));
     }
+
+    /// Append the `ai_run` audit entry for an action on this run: ids only, never the objective or the conversation.
+    fn audit(&self, app: &AppRef, analyst: &str, action: &str, checkpoint_id: Option<&str>) {
+        app.state.lock().unwrap_or_else(|p| p.into_inner()).desk.append(json!({"type": "ai_run", "run_id": self.run_id, "analyst": analyst,
+            "action": action, "checkpoint_id": checkpoint_id, "status": self.status}));
+    }
+}
+
+/// The most tokens a call can use: its serialised request as input (a token is at least one byte) and its output cap.
+fn bound(req: &ChatReq) -> (u64, u64) {
+    (serde_json::to_vec(req).map_or(u64::MAX / 4, |b| b.len() as u64), req.max_tokens.unwrap_or(MAX_OUT_TOKENS).into())
 }
 
 fn tool_calls(parts: &[Part]) -> Vec<(String, String, Value)> {
@@ -264,23 +278,33 @@ fn save(app: &AppRef, redis: Option<&Durable>, run: &mut Run) -> Result<(), ApiE
 static LEASES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 
 /// One call at a time per run (`{prefix}ai:run:{id}:lease` in Redis for every instance, else this process); released on
-/// drop, which does Redis I/O, so a lease is dropped on a blocking thread.
-struct Lease(String, Option<Arc<Durable>>);
+/// drop, which does Redis I/O, so a lease is dropped on a blocking thread. The Redis lease holds a random token and is
+/// released only while it still holds that token, so a holder whose lease expired never frees a later holder's.
+struct Lease(String, Option<(Arc<Durable>, String)>);
+
+/// Delete KEYS[1] only if it still holds ARGV[1].
+const RELEASE: &str = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
+
+fn lease_key(id: &str) -> String {
+    format!("{}:lease", run_key(id))
+}
 
 fn lease(redis: Option<Arc<Durable>>, id: &str) -> Result<Lease, ApiError> {
-    let busy = || ApiError::new(409, "another call is working on this run; try again when it has finished");
-    let taken = match &redis {
-        Some(d) => d.with_con(|c| redis::cmd("SET").arg(d.prefixed(&format!("{}:lease", run_key(id)))).arg(1).arg("NX").arg("EX").arg(LEASE_S)
-            .query::<Option<String>>(c)).map_err(|e| ApiError::new(503, format!("run not locked: Redis error ({e})")))?.is_some(),
-        None => LEASES.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string()),
+    let held = match redis {
+        Some(d) => {
+            let token = new_id();
+            d.with_con(|c| redis::cmd("SET").arg(d.prefixed(&lease_key(id))).arg(&token).arg("NX").arg("PX").arg(LEASE_S * 1000).query::<Option<String>>(c))
+                .map_err(|e| ApiError::new(503, format!("run not locked: Redis error ({e})")))?.map(|_| Some((d, token)))
+        }
+        None => LEASES.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string()).then_some(None),
     };
-    if taken { Ok(Lease(id.to_string(), redis)) } else { Err(busy()) }
+    held.map(|h| Lease(id.to_string(), h)).ok_or_else(|| ApiError::new(409, "another call is working on this run; try again when it has finished"))
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
         match self.1.take() {
-            Some(d) => drop(d.with_con(|c| redis::cmd("DEL").arg(d.prefixed(&format!("{}:lease", run_key(&self.0)))).query::<()>(c))),
+            Some((d, token)) => drop(d.with_con(|c| redis::cmd("EVAL").arg(RELEASE).arg(1).arg(d.prefixed(&lease_key(&self.0))).arg(&token).query::<i64>(c))),
             None => drop(LEASES.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.0)),
         }
     }
@@ -327,6 +351,7 @@ struct RunIn {
 /// once; the answer is the run (`status` `planned`, or `failed` when no valid plan came back).
 pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
     let (parts, body) = req.into_parts();
+    let who = analyst_plus(&app, &parts.headers)?;
     let b = axum::body::to_bytes(body, crate::MAX_BODY_BYTES).await.map_err(|_| ApiError::new(413, "body too large"))?;
     let input: RunIn = serde_json::from_slice(&b).map_err(|e| ApiError::new(422, format!("body: {e}")))?;
     let objective = input.objective.trim().to_string();
@@ -337,11 +362,9 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
         return Err(ApiError::new(422, "case_id: a plain id"));
     }
     let Some((router, redis, chain)) = router(&app).await? else { return not_configured() };
-    let who = analyst_plus(&app, &parts.headers)?;
-    let key = header(&parts.headers, "x-analyst-key").unwrap_or_default();
     let now = utc_now_z();
     let mut run = Run { run_id: new_id(), objective, case_id: input.case_id, created_by: who.analyst, created_at: now.clone(), updated_at: now,
-                        creator_key_sha256: hex::encode(Sha256::digest(key.as_bytes())), status: "planned".into(), redacted: redact_for(&chain),
+                        status: "planned".into(), redacted: redact_for(&chain),
                         ..Default::default() };
     // the objective is the analyst's data: it goes in the user message, never the system prompt
     let ask = format!("Objective: {}{}", run.objective, run.case_id.as_ref().map(|c| format!("\n(case: {c})")).unwrap_or_default());
@@ -352,7 +375,7 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
         Ok(r) => r,
         Err(e) => return Ok(ai_ops::router_error(&e)),
     };
-    run.add(meta.usage);
+    run.add(meta.usage, &req);
     let call = tool_calls(&resp.parts).into_iter().find(|(_, name, _)| name == "plan");
     let steps: Vec<Value> = call.as_ref().and_then(|(_, _, input)| input["steps"].as_array()).into_iter().flatten().filter_map(|s| {
         let (intent, tool) = (s["intent"].as_str()?.trim(), s["tool"].as_str()?);
@@ -372,6 +395,7 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
     run.ledger(&app, "plan", &meta, &resp.model, &req, &resp.parts);
     blocking(move || {
         save(&app, redis.as_deref(), &mut run)?;
+        run.audit(&app, &run.created_by, "create", None);
         ok(run.view())
     }).await
 }
@@ -386,8 +410,8 @@ pub async fn read(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMa
 /// calls or [`ADVANCE_SECONDS`], then the run is saved and returned. Tool calls use the caller's key.
 pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Request) -> ApiResult {
     let (parts, _) = req.into_parts();
+    let who = analyst_plus(&app, &parts.headers)?;
     let Some((router, redis, chain)) = router(&app).await? else { return not_configured() };
-    analyst_plus(&app, &parts.headers)?;
     let caller = caller_of(&parts);
     let (a2, r2, id2) = (app.clone(), redis.clone(), id.clone());
     let (held, mut run) = tokio::task::spawn_blocking(move || {
@@ -417,15 +441,24 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
             break;
         }
         let req = request(RUN_SYSTEM, &run.messages, run_tools());
-        let (resp, meta) = match router.complete(PROFILE, &req).await {
-            Ok(r) => r,
-            Err(e) => {
-                // a provider failure leaves the run running: the next advance tries again
+        let (input, output) = bound(&req);
+        if run.tokens() + input + output > RUN_TOKENS {
+            run.fail(&format!("run_token_budget: the next call could take the run past {RUN_TOKENS} tokens"));
+            break;
+        }
+        // a provider failure or a call past CALL_SECONDS leaves the run running: the next advance tries again
+        let (resp, meta) = match tokio::time::timeout(Duration::from_secs(CALL_SECONDS), router.complete(PROFILE, &req)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
                 answer = Some(ai_ops::router_error(&e));
                 break;
             }
+            Err(_) => {
+                answer = Some(PyJson(StatusCode::GATEWAY_TIMEOUT, json!({"code": "ai_timeout", "detail": "the model call took too long"})));
+                break;
+            }
         };
-        run.add(meta.usage);
+        run.add(meta.usage, &req);
         run.step_n += 1;
         run.messages.push(Message { role: Role::Assistant, parts: resp.parts.clone() });
         match resp.stop {
@@ -506,6 +539,7 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
     blocking(move || {
         let _held = held;
         save(&app, redis.as_deref(), &mut run)?;
+        run.audit(&app, &who.analyst, "advance", None);
         match answer {
             Some(PyJson(code, mut body)) => {
                 body["run"] = run.view();
@@ -520,7 +554,7 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
 /// call is working on it.
 async fn control(app: AppRef, id: String, h: HeaderMap, action: &'static str) -> ApiResult {
     blocking(move || {
-        analyst_plus(&app, &h)?;
+        let who = analyst_plus(&app, &h)?;
         let redis = handles(&app).1;
         let _lease = lease(redis.clone(), &id)?;
         let mut run = load(&app, redis.as_deref(), &id)?;
@@ -533,6 +567,7 @@ async fn control(app: AppRef, id: String, h: HeaderMap, action: &'static str) ->
         };
         run.status = next.into();
         save(&app, redis.as_deref(), &mut run)?;
+        run.audit(&app, &who.analyst, action, None);
         ok(run.view())
     }).await
 }
@@ -549,7 +584,8 @@ pub async fn cancel(State(app): State<AppRef>, Path(id): Path<String>, h: Header
     control(app, id, h, "cancel").await
 }
 
-/// Approve or reject a pending checkpoint. Approval only marks it: the answer carries the exact request for the analyst
+/// Approve or reject a pending checkpoint; the run's creator may reject but not approve (maker-checker, as for
+/// `approve_close`). Approval only marks it: the answer carries the exact request for the analyst
 /// to send through the normal API with their own key and a fresh nonce; the server never replays it.
 async fn decide(app: AppRef, id: String, cid: String, h: HeaderMap, approve: bool) -> ApiResult {
     blocking(move || {
@@ -560,12 +596,17 @@ async fn decide(app: AppRef, id: String, cid: String, h: HeaderMap, approve: boo
         if matches!(run.status.as_str(), "cancelled" | "failed") {
             return Err(ApiError::new(409, format!("the run is {}", run.status)));
         }
+        let creator = who.analyst == run.created_by;
         let c = run.checkpoints.iter_mut().find(|c| c.id == cid).ok_or_else(|| ApiError::new(404, "unknown checkpoint"))?;
         if c.status != "pending" {
             return Err(ApiError::new(409, format!("checkpoint {cid} is already {}", c.status)));
         }
+        if approve && creator {
+            return Err(ApiError { status: 409, detail: json!({"code": "same_analyst",
+                "message": "maker-checker: the analyst who created the run cannot approve its proposals; another analyst or supervisor must"}) });
+        }
         c.status = if approve { "approved" } else { "rejected" }.into();
-        c.decided_by = Some(who.analyst);
+        c.decided_by = Some(who.analyst.clone());
         let (c, note) = (c.clone(), format!("An analyst {} checkpoint {cid} ({}); the server does not execute it.", c.status, c.kind));
         // the decision reaches the model with the next advance, next to the tool results it follows
         match run.messages.last_mut() {
@@ -576,6 +617,7 @@ async fn decide(app: AppRef, id: String, cid: String, h: HeaderMap, approve: boo
             run.status = "running".into();
         }
         save(&app, redis.as_deref(), &mut run)?;
+        run.audit(&app, &who.analyst, if approve { "approve" } else { "reject" }, Some(&cid));
         ok(json!({"run_id": run.run_id, "status": run.status, "checkpoint": c, "executed": false,
                   "request": if approve { c.request.clone() } else { Value::Null },
                   "note": if approve { "not executed: send this request yourself with your own X-Analyst-Key and a fresh X-Nonce" } else { "rejected" }}))
@@ -616,10 +658,39 @@ mod tests {
     }
 
     #[test]
-    fn the_view_holds_no_conversation_or_key_hash() {
-        let mut r = Run { run_id: "r1".into(), creator_key_sha256: "abc123".into(), ..Default::default() };
+    fn the_view_holds_no_conversation() {
+        let mut r = Run { run_id: "r1".into(), ..Default::default() };
         r.messages.push(Message { role: Role::User, parts: vec![Part::Text { text: "secret history".into() }] });
-        let v = r.view().to_string();
-        assert!(!v.contains("abc123") && !v.contains("secret history"));
+        assert!(!r.view().to_string().contains("secret history"));
+    }
+
+    #[test]
+    fn a_zero_usage_report_is_charged_at_the_bound() {
+        let req = request(RUN_SYSTEM, &[], vec![]);
+        let (input, output) = bound(&req);
+        assert!(input > 0 && output == u64::from(MAX_OUT_TOKENS));
+        let mut r = Run::default();
+        r.add(Usage::default(), &req);
+        r.add(Usage { input_tokens: 7, output_tokens: 0 }, &req);
+        assert_eq!((r.usage.input_tokens, r.usage.output_tokens, r.usage.model_calls), (input + 7, 2 * output, 2));
+    }
+
+    /// A holder whose Redis lease expired and was taken by another call cannot delete the new holder's lease.
+    #[test]
+    fn a_stale_lease_never_frees_a_new_holders() {
+        let Some(server) = crate::live::tests::server() else { return };
+        let d = crate::live::Live::redis(&server.1, "lt:").unwrap().redis.unwrap();
+        let key = d.prefixed(&lease_key("r1"));
+        let get = |d: &Durable| d.with_con(|c| redis::cmd("GET").arg(&key).query::<Option<String>>(c)).unwrap();
+        let stale = lease(Some(d.clone()), "r1").unwrap();
+        assert_eq!(lease(Some(d.clone()), "r1").err().map(|e| e.status), Some(409), "one holder at a time");
+        // the stale lease expires and another call takes the run
+        d.with_con(|c| redis::cmd("DEL").arg(&key).query::<()>(c)).unwrap();
+        let fresh = lease(Some(d.clone()), "r1").unwrap();
+        let token = get(&d);
+        drop(stale);
+        assert_eq!(get(&d), token, "the stale holder left the new lease alone");
+        drop(fresh);
+        assert_eq!(get(&d), None, "the holder frees its own lease");
     }
 }
