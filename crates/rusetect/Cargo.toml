@@ -3,7 +3,7 @@ name = "rusetect"
 description = "RuseTect core: streaming features, model inference, context rules, review desk and signing"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+publish = false
 authors.workspace = true
 
 [dependencies]

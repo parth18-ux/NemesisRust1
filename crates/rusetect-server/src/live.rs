@@ -122,12 +122,15 @@ const REPAIR: &str = "if redis.call('EXISTS', KEYS[5]) == 0 then return {1, '0'}
 /// its last write, so a reader can fetch only the alerts written since it last looked (Durable::rows). Every write to
 /// `live:alerts` goes through APPLY or this. Compare-and-set: the write lands only while the stored alert is still `prev`
 /// (the value the caller acted on, '' when absent); otherwise -1 and nothing is written (another instance acted first).
+/// Idempotent: a stored value already equal to `alert` answers 0 (a retry after a lost reply; its action ids make it unique).
 /// KEYS alerts alerts_rev alerts_n alerts_history; ARGV alert_id alert marker prev.
 fn save_alert_script() -> &'static str {
     static S: OnceLock<String> = OnceLock::new();
     S.get_or_init(|| format!("{MARK_ALERT}if bad_type(KEYS[1], 'hash') or not alert_index_ok(KEYS[2], KEYS[3], KEYS[4]) then \
         return redis.error_reply('invalid alert index metadata') end \
-        if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[4] then return -1 end \
+        local cur = redis.call('HGET', KEYS[1], ARGV[1]) or '' \
+        if cur == ARGV[2] then return 0 end \
+        if cur ~= ARGV[4] then return -1 end \
         mark_alert(KEYS[2], KEYS[3], KEYS[4], ARGV[1], ARGV[3]) \
         return redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])"))
 }
@@ -460,6 +463,9 @@ pub struct Live {
     /// Redis mode: attempts whose commit outcome was unknown (store unreachable), by event id; their desk-chain entries
     /// still in the log are voided if a later attempt finds the event uncommitted (`settle_unknown`)
     unsettled: IndexMap<String, Attempt>,
+    /// Redis mode: analyst actions whose write-back outcome was unknown (store error), by alert id: (the ids of the
+    /// actions the write-back added, its desk-chain entries); settled when this instance next reads the stored alert
+    unsettled_actions: IndexMap<String, (Vec<Value>, Vec<(Value, Value)>)>,
     /// Tests: runs once in `act_on_alert` after the action and before the Redis compare-and-set, without the state lock,
     /// so a test can make another write land first and lose the race deterministically.
     /// Public in production builds: `cfg(test)` would hide it from the integration tests (a separate crate); it is always None there.
@@ -834,10 +840,36 @@ pub fn with_alert<T>(app: &crate::Shared, id: &str, f: impl FnOnce(&mut AppState
     let _io = du.as_deref().map(read_io);
     let a = match &du { Some(d) => d.get_alert(id)?, None => None };
     let mut s = lock(&app.state);
+    if du.is_some() {
+        settle_action(&mut s, id, a.as_ref());
+    }
     if let Some(a) = a {
         s.desk.alerts.insert(id.to_string(), a);
     }
     f(&mut s)
+}
+
+/// The void entry naming an action's desk-chain entries still in the log (a demo reset meanwhile may have dropped
+/// them); the audit log is never truncated.
+fn void_action(s: &mut AppState, id: &str, added: &[(Value, Value)], reason: &str) {
+    let (seqs, voids) = still_logged(&s.desk.log, added);
+    if !voids.is_empty() {
+        s.desk.append(json!({"type": "alert_action_void", "alert_id": id, "voided_seqs": seqs, "voids": voids, "reason": reason}));
+    }
+}
+
+/// The void reason for an analyst action whose write-back did not land.
+pub const WRITE_BACK_NOT_APPLIED: &str = "write_back_not_applied";
+
+/// An action on `id` whose write-back outcome was unknown, now that the stored alert is read again: its entries stand
+/// if the stored actions hold every action id it wrote, else a void entry names them. A stored action without an id
+/// (written before ids) never matches, so it cannot pass for ours.
+fn settle_action(s: &mut AppState, id: &str, stored: Option<&Value>) {
+    let Some((ours, added)) = s.live.unsettled_actions.shift_remove(id) else { return };
+    let held = stored.and_then(|a| a["actions"].as_array()).map(Vec::as_slice).unwrap_or_default();
+    if !ours.iter().all(|o| held.iter().any(|x| x.get("id") == Some(o))) {
+        void_action(s, id, &added, WRITE_BACK_NOT_APPLIED);
+    }
 }
 
 /// Stable error code of the `409` a stale alert version gets (P-02).
@@ -870,6 +902,12 @@ fn check_version(s: &AppState, id: &str, expected: Option<usize>) -> Result<(), 
 /// later one is refused (409) and its ledger entries stay, named by an `alert_action_void` entry.
 pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
                        act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<T, ApiError> {
+    act_on_alert_stored(app, id, expected, pre, act).map(|(out, _)| out)
+}
+
+/// `act_on_alert`, also returning the acted alert as stored (in Redis mode with its actions' ids) for a response body.
+pub fn act_on_alert_stored<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
+                              act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<(T, Option<Value>), ApiError> {
     let d = {
         let mut s = lock(&app.state);
         pre(&mut s)?;
@@ -877,23 +915,40 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
             Some(d) => d,
             None => {
                 check_version(&s, id, expected)?;
-                return act(&mut s);
+                let out = act(&mut s)?;
+                return Ok((out, s.desk.alerts.get(id).cloned()));
             }
         }
     };
     let _io = d.alert_io.write().unwrap_or_else(|p| p.into_inner());
     let prev = d.get_alert_raw(id)?;
-    let (out, save, added, hook) = {
+    let (out, stored_out, save, pending, hook) = {
         let mut s = lock(&app.state);
-        if let Some(a) = prev.as_deref().and_then(|v| serde_json::from_str(v).ok()) {
+        let stored: Option<Value> = prev.as_deref().and_then(|v| serde_json::from_str(v).ok());
+        settle_action(&mut s, id, stored.as_ref());
+        if let Some(a) = stored {
             s.desk.alerts.insert(id.to_string(), a);
         }
         check_version(&s, id, expected)?;
         let mark = s.desk.log.len();
+        let before = s.desk.alerts.get(id).map_or(0, alert_version);
         let out = act(&mut s)?;
+        // a server-generated id on each action this call added: settle_action and the idempotent write-back match by it,
+        // so an identical action from another instance is never taken for this one
+        let mut ids = vec![];
+        if let Some(mut acted) = s.desk.alerts.get(id).cloned() {
+            for o in acted["actions"].as_array_mut().into_iter().flatten().skip(before).filter_map(Value::as_object_mut) {
+                let i = json!(alert_marker());
+                o.insert("id".into(), i.clone());
+                ids.push(i);
+            }
+            s.desk.alerts.insert(id.to_string(), acted);
+        }
         // the desk-chain entries this action added, by seq and hash: they are voided by name if the write-back loses
         let added = chain_ids(&s.desk.log, mark);
-        (out, s.desk.alerts.get(id).filter(|a| a.get("event_id").is_some()).map(|a| a.to_string()), added, s.live.before_cas.take())
+        let acted = s.desk.alerts.get(id).cloned();
+        let save = acted.as_ref().filter(|a| a.get("event_id").is_some()).map(|a| a.to_string());
+        (out, acted, save, (ids, added), s.live.before_cas.take())
     };
     if let Some(h) = hook {
         h();
@@ -902,22 +957,26 @@ pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, p
         let keys = [d.key("alerts"), d.key("alerts_rev"), d.key("alerts_n"), d.key("alerts_history")];
         let marker = alert_marker();
         let n = d.run(true, |st| redis::cmd("EVAL").arg(save_alert_script()).arg(keys.len()).arg(&keys[..]).arg(id).arg(&a)
-            .arg(&marker).arg(prev.as_deref().unwrap_or("")).query::<i64>(&mut st.con)).map_err(store_err)?;
+            .arg(&marker).arg(prev.as_deref().unwrap_or("")).query::<i64>(&mut st.con)).map_err(|e| {
+            // the write may or may not have landed (a lost reply): the stored alert is the authority, and the next read
+            // of it settles this action's entries
+            let mut s = lock(&app.state);
+            s.desk.alerts.remove(id);
+            s.live.unsettled_actions.insert(id.to_string(), pending.clone());
+            if s.live.unsettled_actions.len() > MAX_UNSETTLED {
+                s.live.unsettled_actions.shift_remove_index(0);
+            }
+            store_err(e)
+        })?;
         if n < 0 {
             let mut s = lock(&app.state);
             // the stored alert is the authority; the next read loads it again
             s.desk.alerts.remove(id);
-            // the audit log is never truncated: a void entry names the losing entries still in the log (a demo reset
-            // meanwhile may have dropped them)
-            let (seqs, voids) = still_logged(&s.desk.log, &added);
-            if !voids.is_empty() {
-                s.desk.append(json!({"type": "alert_action_void", "alert_id": id, "voided_seqs": seqs, "voids": voids,
-                                     "reason": STALE_ALERT_VERSION}));
-            }
+            void_action(&mut s, id, &pending.1, STALE_ALERT_VERSION);
             return Err(stale(None));
         }
     }
-    Ok(out)
+    Ok((out, stored_out))
 }
 
 /// The desk's alerts newest first, then (Redis mode) live alerts only in `live:alerts`, newest id first. A live alert

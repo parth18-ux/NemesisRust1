@@ -78,7 +78,7 @@ async fn health_and_pages() {
     for f in rusetect_server::SERVED_MODELS {
         assert_eq!(h["models_sha256"][f], base["artifacts"][f]["sha256"], "{f}");
     }
-    for p in ["/", "/console", "/report", "/docs"] {
+    for p in ["/", "/app", "/report", "/docs"] {
         assert_eq!(t.req("GET", p, None, &[]).await.0, StatusCode::OK, "{p}");
     }
 }
@@ -608,7 +608,7 @@ async fn typing_check_endpoint_uses_the_verifier() {
 #[tokio::test]
 async fn pages_use_the_name_and_api_identity() {
     let t = T::new();
-    for (path, title) in [("/", "<title>RuseTect</title>"), ("/console", "<title>RuseTect Live Console</title>"), ("/report", "<title>RuseTect Benchmark</title>")] {
+    for (path, title) in [("/", "<title>RuseTect</title>"), ("/app", "<title>RuseTect Workspace</title>"), ("/report", "<title>RuseTect</title>")] {
         let html = t.req("GET", path, None, &[]).await.2;
         assert!(html.contains(title) && html.contains("href=\"/favicon.svg\""), "{path}");
     }
@@ -640,35 +640,6 @@ fn engine_loads_all_live_models() {
 }
 
 #[test]
-fn report_embeds_committed_benchmark_exactly() {
-    // the report's data lives in its script file since the page moved its code out of the HTML (CSP)
-    let html = std::fs::read_to_string(paths::static_dir().join("assets/legacy/report.js")).unwrap();
-    let start = html.find("const DATA = ").unwrap() + "const DATA = ".len();
-    let end = start + html[start..].find(";\n").unwrap();
-    let data: Value = serde_json::from_str(&html[start..end]).unwrap();
-    let bench: Value = serde_json::from_str(&std::fs::read_to_string(paths::models_dir().join("benchmark_results.json")).unwrap()).unwrap();
-    assert_eq!(data["aml"], bench["aml_models"]);
-    assert_eq!(data["baf"], bench["baf_models"]);
-    assert_eq!(data["cascade"], bench["cascade"]);
-    assert_eq!(data["l0"], bench["l0_final"]);
-}
-
-#[test]
-fn landing_page_benchmark_numbers_match_committed_results() {
-    let html = std::fs::read_to_string(paths::static_dir().join("assets/legacy/index.js")).unwrap();
-    let bench: Value = serde_json::from_str(&std::fs::read_to_string(paths::models_dir().join("benchmark_results.json")).unwrap()).unwrap();
-    let re = fancy_regex::Regex::new(r#"\["([^"]+)", ([0-9.]+)"#).unwrap();
-    let shown: std::collections::HashMap<String, f64> = re.captures_iter(&html).filter_map(|c| c.ok())
-        .map(|c| (c[1].to_string(), c[2].parse().unwrap())).collect();
-    for (label, key) in [("XGBoost + graph features", "XGBoost+graph"), ("Random Forest + graph", "RandomForest+graph"), ("CatBoost + graph", "CatBoost+graph"),
-                         ("LightGBM + graph", "LightGBM+graph"), ("Decision Tree + graph", "DecisionTree+graph"),
-                         ("Logistic Regression + graph", "LogisticRegression+graph"), ("MLP", "MLP"), ("XGBoost, raw fields only", "XGBoost")] {
-        let v = shown.get(label).unwrap_or_else(|| panic!("{label}"));
-        assert!((v - bench["aml_models"][key]["pr_auc"].as_f64().unwrap()).abs() < 0.0005, "{label}");
-    }
-}
-
-#[test]
 fn no_legacy_names_anywhere_in_source() {
     use base64::Engine as _;
     let pat = String::from_utf8(base64::engine::general_purpose::STANDARD.decode("cmFrc2hhbXxjaXRhZGVsfGlpdFtcc18tXSpkZWxoaXx0cmFja1xzKjA/MlxifGFtYXpvbg==").unwrap()).unwrap();
@@ -679,7 +650,7 @@ fn no_legacy_names_anywhere_in_source() {
             let p = e.path();
             let name = p.file_name().unwrap().to_string_lossy().to_string();
             if p.is_dir() {
-                if ![".git", "target", "work", "data", "graphify-out"].contains(&name.as_str()) { // graphify-out: local, git-ignored graph cache
+                if ![".git", "target", "work", "data", "graphify-out", "node_modules"].contains(&name.as_str()) { // graphify-out, node_modules: local, git-ignored
                     walk(&p, out);
                 }
             } else {

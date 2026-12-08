@@ -48,7 +48,7 @@ The port was checked against the Python service it replaces:
 * the message model, redaction and context cues on 809 messages: every probability, band, workflow, key phrase,
   entity and salted hash identical (`cargo run --release --example text_dump`)
 * 321 API calls replayed against both servers (payments, assessments with messages and session signals, alerts,
-  reviews, STR drafts, campaigns, onboarding, typing checks, validation errors, the console replay): identical
+  reviews, STR drafts, campaigns, onboarding, typing checks, validation errors, the dashboard replay): identical
   responses apart from timings, random keys and timestamps
 * the original Python test suite run against the Rust server through an HTTP proxy: 44 of 44 API tests pass
 * evidence pack hashes, the audit chain and Ed25519 signatures from the Rust server verify with the Python code
@@ -111,9 +111,9 @@ Install Rust from [rustup.rs](https://rustup.rs), then:
 RUSETECT_DEMO=1 cargo run --release -p rusetect-server -- --port 8001
 ```
 
-Open `http://localhost:8001`. The site has four pages: the overview (`/`), the investigator (`/investigate`) where you
-can replay scam scenarios and review alerts, a live console (`/console`) that replays test period payments through the
-engine, and the benchmark report (`/report`). The interactive API reference is at `/docs`. On Windows you can also run
+Open `http://localhost:8001`. The site has three parts: the overview (`/`), the analyst workspace (`/app`) with its sections A to J (the
+demo replay of test period payments is on the dashboard, scam scoring and alert review have their own sections), and the
+benchmark report (`/report`). The retired `/console` and `/investigate` pages redirect to `/app#/dashboard` and `/app#/alerts`. The interactive API reference is at `/docs`. On Windows you can also run
 `.\run_local.ps1` (demo mode unless you set `RUSETECT_ANALYST_KEYS` first).
 
 Score a payment:
@@ -144,7 +144,7 @@ cargo test --release --workspace
 The Redis scale tests start their own Redis, so they need the `redis-server` program on your PATH (Linux:
 `apt install redis-server`, macOS: `brew install redis`, Windows: run the tests in WSL). Without it, they are skipped.
 
-For the console to use full account history, point `RUSETECT_HISTORY_GLOB` at the IBM HI-Small CSV files; otherwise it
+For the dashboard's demo replay to use full account history, point `RUSETECT_HISTORY_GLOB` at the IBM HI-Small CSV files; otherwise it
 uses a bundled sample of 100,000 payments.
 
 ## Website
@@ -182,6 +182,23 @@ for v in desktop tablet phone; do BASE=http://localhost:8011 VIEWPORT=$v node sm
 SHOTS=1 BASE=http://localhost:8011 node smoke.js   # also rewrites the screenshots
 ```
 
+### Web UI (`web/`)
+
+The landing page `/` is a React and TypeScript app in `web/`, built by Vite into `service/static/assets/ui/` (fixed names
+`index.html`, `app.js`, `app.css`, no code splitting). The build output is committed and embedded in the server binary,
+so no deployment needs Node; CI (job `ui`) rebuilds it and fails if the committed files differ. Every number on the page
+is imported at build time from `results/` or `research/out/` (`web/src/lib/facts.ts`) or read from the API, and is cited
+in the sources panel. The page runs under `APP_CSP`: no inline scripts and no `style="…"` attributes.
+
+```bash
+cd web && npm ci --ignore-scripts
+npm test             # type check, then Vitest (API client, session, router, every landing number against its file)
+npm run build        # writes service/static/assets/ui/; commit the result
+# live development: start a demo server on :8000, then Vite proxies /api to it
+RUSETECT_DEMO=1 ./target/release/rusetect-server --port 8000 &
+npm run dev          # open http://localhost:5173/assets/ui/
+```
+
 CI runs the same suite (`.github/workflows/ci.yml`, job `website`). Results and what each check covers:
 `docs/FINAL_TEST_REPORT.md`.
 
@@ -209,7 +226,7 @@ the API with Redis and two scoring workers (`rusetect-worker`, `rusetect-replay`
 takes `RUSETECT_DEMO` and the keys from your shell: `RUSETECT_DEMO=1` for a local demo, analyst keys and secrets for real use.
 **Vercel.** `api/rusetect.rs` wraps the same server for Vercel's Rust runtime (beta), and `vercel.json` routes every
 path to it. Import the repository in Vercel (or run `npx vercel deploy --prod`) and set `RUSETECT_DEMO=1` for the public demo. The models and
-pages are embedded in the function binary. Serverless instances do not share memory, so demo state such as the console
+pages are embedded in the function binary. Serverless instances do not share memory, so demo state such as the dashboard
 replay can reset between requests.
 
 All requests are applied one at a time behind a single lock, the same order the Python event loop gave them, so demo
@@ -249,3 +266,7 @@ Redis state layer or a feature store.
 Datasets by IBM Research (AMLworld, Altman et al., NeurIPS 2023), Feedzai (Bank Account Fraud, Jesus et al., NeurIPS
 2022), Aalto University (Dhakal, Feit, Kristensson and Oulasvirta, "Observations on Typing from 136 Million
 Keystrokes", CHI 2018), Balabit (Mouse Dynamics Challenge) and Lopez-Rojas, Elmir and Axelsson (PaySim, 2016).
+
+## Copyright
+
+Copyright © Parth Sharma. All rights reserved. No licence is granted.

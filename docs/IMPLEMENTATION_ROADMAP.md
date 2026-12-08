@@ -178,7 +178,7 @@ SLA computation, audit chain.
 `POST /api/v2/verify` takes `signed_fields` and a `signature`, checks the Ed25519 signature over those fields against
 the server's public key and returns `{"valid": bool}`; it does not recompute `pack_hash`. The website sends the pack's
 `pack_hash` and `alert_id` as the signed fields. There is no server report route: the website builds the printable investigation
-report in the browser at `#/reports/{id}` (`service/static/assets/js/reports.js`, see [API.md](API.md), "Investigation
+report in the browser at `#/reports/{id}` (`web/src/workspace/CaseReport.tsx`, see [API.md](API.md), "Investigation
 report (website)") from the investigation, narrative, `/api/v2/verify` and `/api/v2/audit` responses. Tests: determinism, every statement sourced, tamper detection.
 
 **W1g Messages and behaviour summaries.** A bounded log of scored messages (redacted text, band, workflow, tactics,
