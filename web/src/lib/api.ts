@@ -1,0 +1,167 @@
+// API client, ported from service/static/assets/js/api.js: JSON in and out, the analyst key the user chose (kept for this tab
+// only, in sessionStorage), and a fresh X-Nonce on every write. No key is written in this file: demo keys come from the server.
+
+const KEY_SLOT = "rt-analyst-key";
+
+/** Stable error codes the server sends in `detail.code`. */
+export const STALE_ALERT_VERSION = "stale_alert_version";
+export const DEMO_ROUTE_REFUSED = "demo_route_refused";
+
+export type ErrorKind = "network" | "auth" | "demoRefused" | "role" | "stale" | "conflict" | "invalid" | "rateLimited" | "other";
+
+export class ApiError extends Error {
+  /** HTTP status, or 0 when the server could not be reached. */
+  readonly status: number;
+  /** A readable message. */
+  readonly detail: string;
+  /** `detail.code` when the server sent one. */
+  readonly code: string | null;
+  /** The alert's current version, on a 409 stale_alert_version. */
+  readonly version: number | null;
+
+  constructor(status: number, detail: string, {code = null, version = null}: {code?: string | null; version?: number | null} = {}) {
+    super(detail);
+    this.status = status;
+    this.detail = detail;
+    this.code = code;
+    this.version = version;
+  }
+
+  get kind(): ErrorKind {
+    if (this.status === 0) return "network";
+    if (this.status === 401) return "auth";
+    if (this.status === 403) return this.code === DEMO_ROUTE_REFUSED ? "demoRefused" : "role";
+    if (this.status === 409) return this.code === STALE_ALERT_VERSION ? "stale" : "conflict";
+    if (this.status === 422) return "invalid";
+    if (this.status === 429) return "rateLimited";
+    return "other";
+  }
+
+  /** A message an analyst can act on. */
+  get explain(): string {
+    const m: Record<ErrorKind, string> = {
+      network: `The server could not be reached (${this.detail}).`,
+      auth: `Sign-in needed: choose an analyst key (server: ${this.detail}).`,
+      demoRefused: `This runs only on the public demo (server: ${this.detail}).`,
+      role: `Not allowed for this role (server: ${this.detail}). Triage and case work need an analyst or supervisor key.`,
+      stale: `Another analyst changed this alert (now at version ${this.version}). Reload it and decide again.`,
+      conflict: `Conflict (server: ${this.detail}).`,
+      invalid: `The request was not valid: ${this.detail}.`,
+      rateLimited: "Too many requests: wait a few seconds and try again.",
+      other: `Request failed with ${this.status} (server: ${this.detail}).`,
+    };
+    return m[this.kind];
+  }
+}
+
+export type ErrorHandlers<T> = Partial<Record<ErrorKind, (e: ApiError) => T>>;
+
+/** Calls the handler named after the error's kind, else `other`, else rethrows. A non-ApiError is always rethrown. */
+export function onError<T>(e: unknown, handlers: ErrorHandlers<T>): T {
+  if (!(e instanceof ApiError)) throw e;
+  const h = handlers[e.kind] ?? handlers.other;
+  if (!h) throw e;
+  return h(e);
+}
+
+export function getKey(): string {
+  try { return sessionStorage.getItem(KEY_SLOT) || ""; } catch { return ""; }
+}
+export function setKey(k: string): void {
+  try { sessionStorage.setItem(KEY_SLOT, k || ""); } catch { /* storage blocked */ }
+}
+
+// randomUUID exists only in secure contexts; plain http on a LAN address falls back to 16 random bytes
+const nonce = () => (crypto.randomUUID ? crypto.randomUUID()
+  : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
+
+/** `path` is below /api, e.g. "/health". */
+export async function api<T = any>(path: string, {method = "GET", body}: {method?: string; body?: unknown} = {}): Promise<T> {
+  const headers: Record<string, string> = {accept: "application/json"};
+  const key = getKey();
+  if (key) headers["X-Analyst-Key"] = key;
+  if (method !== "GET") {
+    headers["X-Nonce"] = nonce();
+    if (body !== undefined) headers["content-type"] = "application/json";
+  }
+  let r: Response;
+  try {
+    r = await fetch("/api" + path, {method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin"});
+  } catch (e) {
+    throw new ApiError(0, (e instanceof Error && e.message) || "network error");
+  }
+  const text = await r.text();
+  let data: any = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!r.ok) {
+    const d = data && typeof data === "object" ? data.detail : data;
+    // a validation error is a list of {loc, msg}: show the messages, not the JSON
+    const list = Array.isArray(d) && d.every((x) => x && typeof x.msg === "string")
+      ? d.map((x: {msg: string}) => x.msg.replace(/^Value error, /, "")).join("; ") : null;
+    const coded = d && typeof d === "object" && !Array.isArray(d) ? d : null;
+    const msg = list ?? (typeof d === "string" ? d : coded?.message ?? JSON.stringify(d ?? r.statusText));
+    throw new ApiError(r.status, msg, {code: coded?.code ?? null, version: coded?.version ?? null});
+  }
+  return data as T;
+}
+
+/** Paged lists: the field holding the rows and the cursor parameter that `next` fills. */
+const PAGING: Record<string, [string, "offset" | "before"]> = {"/v2/alerts": ["alerts", "offset"], "/v2/audit": ["entries", "before"]};
+
+function paging(path: string) {
+  const base = path.split("?")[0];
+  const p = PAGING[base];
+  if (!p) throw new Error(`${base} is not a paged list`);
+  return p;
+}
+
+/**
+ * Each page of GET /v2/alerts (by `offset`) or GET /v2/audit (by `before`), following `next` until it is null. The generator is
+ * lazy: a caller that wants one page at a time ("Load more") just awaits `next()` again. `meta` sees each whole answer
+ * (total, assignees, ...) before its rows are yielded.
+ */
+export async function* pages<T = any>(path: string, meta?: (page: any) => void): AsyncGenerator<T[]> {
+  const [items, cursor] = paging(path);
+  const sep = path.includes("?") ? "&" : "?";
+  let p = await api(path);
+  meta?.(p);
+  yield p[items];
+  while (p.next != null) {
+    p = await api(`${path}${sep}${cursor}=${encodeURIComponent(p.next)}`);
+    meta?.(p);
+    yield p[items];
+  }
+}
+
+/**
+ * Every row of a paged list. Audit pages walk back in time, so they are joined oldest first; alert pages can repeat a row
+ * when alerts arrive during paging, so alerts are kept once by `alert_id`.
+ */
+export async function all<T extends Record<string, any> = any>(path: string): Promise<T[]> {
+  const [, cursor] = paging(path);
+  let rows: T[] = [];
+  for await (const page of pages<T>(path)) rows = cursor === "before" ? page.concat(rows) : rows.concat(page);
+  if (cursor === "before") return rows;
+  const seen = new Set();
+  return rows.filter((r) => !seen.has(r.alert_id) && seen.add(r.alert_id));
+}
+
+/**
+ * Records a review decision. `version` is the alert version the analyst decided on (the length of its `actions`); it is
+ * always sent, so a concurrent decision gives 409 stale_alert_version instead of last-write-wins.
+ */
+export function review(id: string, action: string, note: string, version: number) {
+  if (!Number.isInteger(version) || version < 0) throw new TypeError("review needs the alert version (a whole number)");
+  return api(`/v2/alerts/${encodeURIComponent(id)}/review`, {method: "POST", body: {action, note, expected_version: version}});
+}
+
+type LedgerEntry = {seq?: number; type?: string; voided_seqs?: number[]; reason?: string};
+
+/** Ledger seq -> void reason, for every entry an `alert_action_void` entry voided. */
+export const voidedSeqs = (entries: LedgerEntry[]) =>
+  new Map(entries.flatMap((e) => (e.type === "alert_action_void" ? e.voided_seqs || [] : []).map((q) => [q, e.reason] as const)));
+
+/** The warning to show when a block went out but its published record was not saved on the alert, else null. */
+export const publishWarning = (alert: {warning?: string} | null | undefined) => alert?.warning === "published_record_not_saved"
+  ? "The block was recorded and published, but its published record wasn't saved on the alert. Do not decide again."
+  : null;

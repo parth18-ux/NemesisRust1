@@ -99,7 +99,7 @@ const ROUTES: &[(&str, &str, &str, Option<&str>, &[(&str, &str, &str)])] = &[
      &[("status", "query", "string"), ("q", "query", "string"), ("band", "query", "string"), ("state", "query", "string"), ("priority", "query", "string"), ("assigned_to", "query", "string"),
        ("demo", "query", "boolean"), ("sort", "query", "string"), ("order", "query", "string"), ("limit", "query", "integer"), ("offset", "query", "integer")]),
     ("get", "/api/v2/whoami", "The analyst id and role behind the presented X-Analyst-Key (401 without a known key). The key is never returned.", None, &[("x-analyst-key", "header", "string")]),
-    ("post", "/api/v2/alerts/{alert_id}/review", "Analyst action. Needs X-Analyst-Key and a fresh X-Nonce. Two different analysts must approve a block; the block then publishes the payee to the consortium mule registry (hashed).", Some("ReviewIn"),
+    ("post", "/api/v2/alerts/{alert_id}/review", "Analyst action. Needs X-Analyst-Key and a fresh X-Nonce. Two different analysts must approve a block; the block then publishes the payee to the consortium mule registry (hashed). Redis mode only: each entry in the answer's actions has a server-generated id, part of the signed evidence pack's pack_hash and the consortium publish hash.", Some("ReviewIn"),
      &[("alert_id", "path", "string"), ("x-analyst-key", "header", "string"), ("x-nonce", "header", "string")]),
     ("get", "/api/v2/alerts/{alert_id}/evidence", "Signed evidence pack for one alert", None, &[("alert_id", "path", "string")]),
     ("get", "/api/v2/alerts/{alert_id}/str", "STR draft built from the evidence pack (template, not a language model). For analyst review; never filed automatically.", None, &[("alert_id", "path", "string")]),

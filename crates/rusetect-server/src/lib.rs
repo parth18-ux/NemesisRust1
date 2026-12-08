@@ -1,14 +1,15 @@
 //! RuseTect API (port of service/server.py): layered filtration cascade for mule accounts and scam money flows.
 //!
-//!   /                    landing page (links to the console, report and API docs)
-//!   /console             Live Console: replays recorded IBM AMLworld (synthetic) test-period payments through the live path
-//!   /report              benchmark report (21 AML models, 8 onboarding models)
+//!   /                    landing page (links to the workspace, report and API docs)
+//!   /app                 React workspace (dashboard with demo replay, alerts, investigations, reports, operations ...)
+//!   /console, /investigate  302 to /app#/dashboard and /app#/alerts (the retired Live Console and Investigator pages)
+//!   /report              benchmark report (React page; every figure read from results/ files)
 //!   /api/health          engine status
 //!   /api/v2/message      L-1 lure detector: score an SMS / WhatsApp / e-mail / call transcript, decide whether to warn
 //!   /api/v2/payment      score one payment (L1 -> L2 -> decision band -> L4 case), escalated by recent lures
 //!   /api/v2/assess       payment cascade + context layer + session domain, signed verdict, review alert
 //!   /api/v2/events/payment  signed ingest webhook: score, decide, alert, ledger and commit one payment event (live.rs)
-//!   /api/v2/live         latest live decisions for the console
+//!   /api/v2/live         latest live decisions (Operations section)
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
@@ -501,10 +502,10 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/ai/copilot", post(copilot::copilot))
         .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()
-        .route("/", get(|s| page(s, "index.html")))
-        .route("/console", get(|s| page(s, "console.html")))
-        .route("/investigate", get(|s| page(s, "investigate.html")))
-        .route("/report", get(|s| page(s, "report.html")))
+        .route("/", get(|s| page(s, "assets/ui/index.html")))
+        .route("/console", get(|| async { moved("/app#/dashboard") }))
+        .route("/investigate", get(|| async { moved("/app#/alerts") }))
+        .route("/report", get(|s| page(s, "assets/ui/index.html")))
         .route("/app", get(|s| page(s, "app.html")))
         .route("/assets/{*path}", get(asset))
         .route("/favicon.svg", get(favicon))
@@ -535,17 +536,12 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "service/models/hardening.json", "service/models/hardening_xgb.json", "service/models/drift_reference.json", "service/models/auth_config.json", "service/models/auth_xgb.json",
     "service/models/sanctions_sdn.csv", "research/out/sanctions_eval.json", "research/out/sanctions_eval_v2.json",
     "research/out/payee_check_eval.json", "research/out/payee_check_eval_v2.json",
-    "service/static/index.html", "service/static/console.html", "service/static/investigate.html", "service/static/report.html",
-    "service/static/app.html", "service/static/assets/tokens.css", "service/static/assets/app.css", "service/static/assets/js/theme.js", "service/static/assets/js/app.js",
-    "service/static/assets/js/api.js", "service/static/assets/js/util.js", "service/static/assets/js/dashboard.js", "service/static/assets/js/alerts.js",
-    "service/static/assets/js/network.js", "service/static/assets/js/transactions.js", "service/static/assets/js/investigations.js",
-    "service/static/assets/js/assistant.js", "service/static/assets/js/reports.js",
-    "service/static/assets/js/scam.js", "service/static/assets/js/behaviour.js",
-    "service/static/assets/js/evidence.js", "service/static/assets/js/docs.js", "service/static/assets/js/pilot.js",
-    "service/static/assets/legacy/index.css", "service/static/assets/legacy/index.js", "service/static/assets/legacy/console.css",
-    "service/static/assets/legacy/console.js", "service/static/assets/legacy/investigate.css", "service/static/assets/legacy/investigate.js",
-    "service/static/assets/legacy/report.css", "service/static/assets/legacy/report.js", "service/static/assets/legacy/motion.css",
-    "service/static/assets/legacy/motion.js", "service/static/assets/vendor/cytoscape.esm.min.js", "service/static/assets/vendor/cytoscape.LICENSE.txt",
+    "service/static/app.html", "service/static/assets/tokens.css", "service/static/assets/app.css", "service/static/assets/js/theme.js",
+    "service/static/assets/js/api.js", "service/static/assets/js/util.js",
+    "service/static/assets/js/network.js",
+    "service/static/assets/js/docs.js",
+    "service/static/assets/ui/index.html", "service/static/assets/ui/app.js", "service/static/assets/ui/app.css",
+    "service/static/assets/vendor/cytoscape.esm.min.js", "service/static/assets/vendor/cytoscape.LICENSE.txt",
     "service/static/favicon.svg", "fixtures/mule_replay.json", "results/message_model_eval.json",
 ];
 
@@ -709,30 +705,27 @@ async fn rate_limit(State(app): State<AppRef>, req: Request, next: Next) -> Resp
 
 // ---------------------------------------------------------------- pages
 
+/// The retired Live Console and Investigator pages: a 302 to the workspace section that replaced each.
+fn moved(to: &'static str) -> Response {
+    (StatusCode::FOUND, [("location", to)]).into_response()
+}
+
 /// A page from `service/static`, served with its content security policy.
 async fn page(State(app): State<AppRef>, name: &'static str) -> Response {
     let root = app.root.clone();
     match tokio::fs::read_to_string(root.join("service/static").join(name)).await {
         Ok(html) => {
-            let csp = if name == "app.html" { APP_CSP } else { LEGACY_CSP };
-            ([("content-security-policy", csp)], axum::response::Html(html)).into_response()
+            ([("content-security-policy", APP_CSP)], axum::response::Html(html)).into_response()
         }
         Err(_) => ApiError::new(404, "Not Found").into_response(),
     }
 }
 
-/// Policy for the app shell (`/app`). Its scripts and styles are files under `/assets`, so nothing inline is allowed;
+/// Policy for the app shell (`/app`) and the React pages built from `web/` (`/`, `/report`). Their scripts and styles are files under `/assets`, so nothing inline is allowed;
 /// the three font families come from Google Fonts, as on the other pages.
 pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
 font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
 frame-ancestors 'none'; form-action 'self'";
-
-/// Policy for the four older pages (`/`, `/console`, `/investigate`, `/report`). Their scripts and style sheets are
-/// files under `/assets/legacy`, so no inline script runs; they still carry `style="..."` attributes (some built in
-/// their templates), which `style-src-attr` allows. Scripts stay limited to this origin.
-pub const LEGACY_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
-style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; \
-object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 /// Policy for `/docs` (Swagger UI): its two files come from jsDelivr, pinned to one version with subresource
 /// integrity (`openapi::DOCS_HTML`); the start-up script is `/assets/js/docs.js`.
@@ -742,7 +735,8 @@ object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
 /// The app's embedded files under `service/static/assets/`, as (path below `/assets/`, content type).
 pub fn app_assets() -> impl Iterator<Item = (&'static str, &'static str)> {
-    ASSETS.iter().filter_map(|(p, _)| p.strip_prefix("service/static/assets/")).map(|p| {
+    // a built page (assets/ui/index.html) is served only by its route, with its policy, never as a raw asset
+    ASSETS.iter().filter_map(|(p, _)| p.strip_prefix("service/static/assets/")).filter(|p| !p.ends_with(".html")).map(|p| {
         (p, if p.ends_with(".css") { "text/css; charset=utf-8" } else if p.ends_with(".js") { "text/javascript; charset=utf-8" }
             else if p.ends_with(".txt") { "text/plain; charset=utf-8" } else { "application/octet-stream" })
     })
@@ -1091,7 +1085,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
         }
         let nonce_ok = |s: &mut AppState| if s.nonces.use_nonce(nonce.as_deref()) { Ok(()) } else { Err(ApiError::new(409, "X-Nonce missing or already used")) };
         // the block reaches other banks only once it stands: publish after the compare-and-set, never inside `act`
-        let (alert, publish) = live::act_on_alert(&app, &alert_id, expected, nonce_ok, |s| {
+        let ((alert, publish), stored) = live::act_on_alert_stored(&app, &alert_id, expected, nonce_ok, |s| {
             let a = s.desk.act(&alert_id, &who.analyst, &action, &note).map_err(review_err)?;
             let unpublished = a.get("published").map(|p| p.is_null() || p == &json!(false) || p == &json!(0)).unwrap_or(true);
             let p = &a["payment"];
@@ -1099,6 +1093,8 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
                 .then(|| format!("{}:{}", p["to_bank"].as_str().unwrap_or(""), p["to_account"].as_str().unwrap_or("")));
             Ok((a, ident))
         })?;
+        // as stored: in Redis mode the new action's id is added after `act`
+        let alert = stored.unwrap_or(alert);
         let Some(ident) = publish else { return ok(alert) };
         let res = live::with_alert(&app, &alert_id, |s| {
             let pack_hash = s.desk.evidence(&alert_id).and_then(|e| e["pack_hash"].as_str().map(String::from));
@@ -1108,7 +1104,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
         let mut tries = 0;
         loop {
             tries += 1;
-            let r = live::act_on_alert(&app, &alert_id, None, |_| Ok(()), |s| {
+            let r = live::act_on_alert_stored(&app, &alert_id, None, |_| Ok(()), |s| {
                 // the block stands even when the ledger refuses the entry (e.g. full); the alert records why it was not shared
                 match &res {
                     Ok(e) => {
@@ -1121,7 +1117,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
                         s.desk.system_event(&alert_id, "consortium_publish_failed", "system", m, false).map_err(review_err)?;
                     }
                 }
-                ok(s.desk.alerts[&alert_id].clone())
+                Ok(s.desk.alerts[&alert_id].clone())
             });
             match r {
                 Err(e) if tries < 3 && e.detail["code"] == live::STALE_ALERT_VERSION => continue,
@@ -1132,7 +1128,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
                     a["warning"] = json!("published_record_not_saved");
                     return ok(a);
                 }
-                r => return r,
+                Ok((a, stored)) => return ok(stored.unwrap_or(a)),
             }
         }
     }).await

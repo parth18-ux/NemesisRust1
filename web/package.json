@@ -1,0 +1,29 @@
+{
+  "name": "rusetect-web",
+  "private": true,
+  "description": "RuseTect web frontend (React + TypeScript on Vite). Builds to service/static/assets/ui/, which is committed so no deployment needs Node.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "facts": "node scripts/extract-facts.mjs",
+    "predev": "npm run facts",
+    "dev": "vite",
+    "prebuild": "npm run facts",
+    "build": "vite build",
+    "pretypecheck": "npm run facts",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run facts",
+    "test": "tsc --noEmit && vitest run"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "6.0.3",
+    "vite": "7.3.8",
+    "vitest": "5.1.0"
+  }
+}

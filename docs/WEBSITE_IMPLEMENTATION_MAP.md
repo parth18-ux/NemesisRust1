@@ -181,7 +181,7 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 
 - **Source**: `S/lib.rs` (router, middleware, handlers), `S/live.rs`, `S/validate.rs`, `S/inputs.rs`,
   `S/openapi.rs`, `S/main.rs`, `api/rusetect.rs` (Vercel), `S/scale/*` + `bin/worker.rs`, `bin/replay.rs`.
-- **Pages**: `/`, `/console`, `/investigate`, `/report`, `/favicon.svg`, `/openapi.json`, `/docs`.
+- **Pages**: `/`, `/app`, `/report`, `/console` and `/investigate` (302 to `/app#/dashboard` and `/app#/alerts`; the old pages are removed), `/favicon.svg`, `/openapi.json`, `/docs`.
 - **State**: one `Mutex<AppState>` per process; memory store by default, Redis (`REDIS_URL` or `KV_URL`) for the live
   path. Models and pages are embedded in the binary (`ASSETS`) and unpacked to a temp folder on a cold start.
 - **Security**: fail-closed start-up (`check_config`), constant-time key lookup, `X-Nonce` replay guard on reviews,
@@ -231,7 +231,7 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 
 ### 2.10 Reporting
 
-- **Source**: `R/str_report.rs` (template, "not a language model"), `service/static/report.html` (static benchmark
+- **Source**: `R/str_report.rs` (template, "not a language model"), the React `/report` page (`web/src/routes/Report.tsx`; replaced the static `report.html`, benchmark
   report), `S/lib.rs::v2_model_card` (reads `service/models/benchmark_results.json`).
 - **Endpoints**: `GET /v2/alerts/{id}/str` (reader) -> `status` ("DRAFT ..."), `summary`, `sections`
   (`A_reporting_entity`, `B_transactions`, `C_linked_accounts_and_alerts`, `D_grounds_of_suspicion`,
@@ -246,8 +246,8 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 |---|---|---|
 | A. Executive dashboard | Built in W3 (`#/dashboard`): one `/v2/dashboard` read (counts with their source, hour and day activity series, health, drift, model card) | confirmed fraud only from two-analyst blocks or the demo stream's synthetic labels (shown as not available otherwise); counts are per instance without Redis |
 | B. Transaction intelligence | Built in W5 (`#/transactions`, detail `#/transactions/{id}`): `/v2/transactions` search and filters, detail with SHAP and motif reasons, related accounts, beneficiary history, ledger timeline | Redis lists only the newest 200 live events (older ones by id); approved `/assess` calls are not stored |
-| C. Scam intelligence | Built in W7 (`#/scam`, `assets/js/scam.js`): `/v2/message` (band, workflow, tactics, key phrases highlighted from the model's output, entities, lure outcome), `GET /v2/messages` (history and search), `/v2/message-model` (card, synthetic Indian rows labelled), lure-raised alerts from `/v2/alerts`, campaigns | no version string for the message model; history in memory only (per instance with Redis); a history row is not joined to an alert |
-| D. Behavioural | Built in W7 (`#/behaviour`, `assets/js/behaviour.js`), each panel marked consent-based: typing enrol and check (browser keystroke capture or labelled synthetic), session signals read from stored `/v2/assess` alerts, identity check, PRAMAAN with challenge outcome, duress PIN | mouse dynamics not served (shown as not available); no summary counts or PRAMAAN and typing history endpoint; profiles not persisted |
+| C. Scam intelligence | Built in W7, now React (`#/scam`, `web/src/workspace/Scam.tsx`; `#/scam/screening` adds sanctions, payee check and the consortium): `/v2/message` (band, workflow, tactics, key phrases highlighted from the model's output, entities, lure outcome), `GET /v2/messages` (history and search), `/v2/message-model` (card, synthetic Indian rows labelled), lure-raised alerts from `/v2/alerts`, campaigns | no version string for the message model; history in memory only (per instance with Redis); a history row is not joined to an alert |
+| D. Behavioural | Built in W7 (`#/behaviour`, React `web/src/workspace/Behaviour.tsx`), each panel marked consent-based: typing enrol and check (browser keystroke capture or labelled synthetic), session signals read from stored `/v2/assess` alerts, identity check, PRAMAAN with challenge outcome, duress PIN (PINs are password fields; a duress match shows the customer "Payment successful" and keeps the server record folded away), onboarding (`/v2/onboard`), model figures from `results/aalto_eval.json` and `research/out/pramaan_eval.json` | mouse dynamics not served (shown as not available); no summary counts or PRAMAAN and typing history endpoint; profiles not persisted |
 | E. Network graph | Built in W4 (`#/network`): `/v2/graph` (typed edges with evidence ids, depth, time range, backend indicators), Cytoscape.js (MIT, vendored) | no device, customer or merchant nodes in the stored data (labelled not available) |
 | F. Alert management | Built in W3, completed in W8 (`#/alerts`, drawer `#/alerts/{id}`): server-side search, filters, sort and paging (`/v2/alerts?q=&sort=...`), per-alert demo label, triage, the review decision in the drawer (hold, verify, release, approve block; two analysts for a block, the approver's second click disabled via `/v2/whoami`), investigations from a selection | concurrent edits across instances are last-write-wins (`docs/live.md`) |
 | G. Case management | Built in W5 (`#/investigations`, workspace `#/investigations/{id}`): assignment, priority, status, SLA, comments, alerts, network excerpt, timeline, audit, two-person closure, supervisor reopen | file attachments not supported (said on the page) |
@@ -255,6 +255,8 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 | I. Reports and evidence | Built in W6 (`#/reports/{id}`): printable ten-section report, verification from `/v2/verify` and `chain_valid`, JSON and STR draft downloads | no server-side pack re-hash route; the demo signing key is ephemeral per process |
 
 ## 4. Frontend as it is
+
+> Historical: this section describes the frontend before UI-1; the old `index.html` is superseded by the React landing page in `web/`, and `report.html` was replaced by the React `/report` page (`web/src/routes/Report.tsx`), whose figures are read from `results/` at build time.
 
 - **Architecture**: four self-contained static HTML pages in `service/static/` (`index.html` 565 lines,
   `console.html` 480, `investigate.html` 498, `report.html` 440), each with its own inline `<style>` and inline

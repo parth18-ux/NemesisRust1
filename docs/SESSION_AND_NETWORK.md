@@ -32,10 +32,11 @@ knowledge proofs, and the public testnet anchor.
 
 ## 2. Try it
 
-Open `/investigate`, pick a scam (digital arrest, KYC lure with remote access, investment, account takeover chain,
-SIM swap login, a genuine family call), press Assess. You see the 0 to 1000 score, the reasons, and the customer's
-phone with the pause screen (English or Hindi); stop or continue, or confirm with the duress PIN. Approve a block with
-two different demo analysts and the payee is published to the cross bank ledger. Open the STR draft from the alert.
+The scenario picker of the retired `/investigate` page (digital arrest, KYC lure with remote access, investment,
+account takeover chain, SIM swap login, a genuine family call) has no page in `/app`: send a scenario with
+`POST /api/v2/assess` (see `/docs`). You get the 0 to 1000 score, the reasons and the pause screen text (English or
+Hindi). Review the alert in `/app#/alerts`: approve a block with two different demo analysts and the payee is published
+to the cross bank ledger. Open the STR draft from the alert.
 
 ## 3. Measured
 

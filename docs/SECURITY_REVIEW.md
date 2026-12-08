@@ -189,20 +189,19 @@ is not built.
 | Page | Policy | Notes |
 |---|---|---|
 | `/app` | `APP_CSP` | Scripts and styles only from this origin, fonts from Google Fonts, `connect-src 'self'` |
-| `/`, `/console`, `/investigate`, `/report` | `LEGACY_CSP` | Same, plus `style-src-attr 'unsafe-inline'` for the `style="..."` attributes the pages and their templates use |
+| `/`, `/report` | `APP_CSP` | The same React bundle as `/app`; `/console` and `/investigate` only redirect |
 | `/docs` | `DOCS_CSP` | Swagger UI from `cdn.jsdelivr.net`, pinned to 5.32.0 with subresource integrity |
 
-All three set `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'` and `form-action 'self'`, and no
+Both set `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'` and `form-action 'self'`, and no
 `script-src` contains `unsafe-*` (checked in `tests/assets.rs`). Every response also carries `X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 
 **Fixed (finding F2):** the four older pages ran inline `<script>` and `<style>` blocks and were served with no CSP,
-so an injected script would have run with access to the analyst key. Their code moved, unchanged, to
-`service/static/assets/legacy/` (the landing page's colour tokens come from the shared `assets/tokens.css`), and they
-are served with `LEGACY_CSP`. Tests: `tests/assets.rs` (header set, no inline `<script>` or `<style>`, every linked file
-embedded) and `tests/e2e/smoke.js` ("legacy pages: CSP set, ...": each page draws, one action reaches the API, no CSP
-violation or console error, at desktop, tablet and phone). Before and after were compared in Chromium: the computed
-style of every element and full-page screenshots of `/` are identical at 1440, 834 and 390 px wide.
+so an injected script would have run with access to the analyst key. They were first moved under a separate
+`LEGACY_CSP`; that policy and the legacy pages are now removed: `/` and `/report` are the React bundle under `APP_CSP`,
+and `/console` and `/investigate` only redirect to `/app`. Tests: `tests/assets.rs` (header set, no inline `<script>`
+or `<style>`, every linked file embedded) and `tests/e2e/smoke.js` (no CSP violation or console error, at desktop,
+tablet and phone).
 
 **Fixed (finding F3):** `/docs` loaded Swagger UI from the floating tag `swagger-ui-dist@5` with no integrity check, on
 the origin that holds the analyst key, so any new release (or a compromised CDN) ran there. It is now pinned to 5.32.0
@@ -244,7 +243,7 @@ would show them to anyone. A pilot runs the binary inside the bank with keys set
 | # | Severity | Finding | Status | Test |
 |---|---|---|---|---|
 | F1 | Low | A failed fixture read answered `500` with the server's absolute file path | Fixed: path logged, only the file name returned | `read_json_failure_does_not_show_the_server_path` (`lib.rs`) |
-| F2 | Medium | `/`, `/console`, `/investigate`, `/report` ran inline script with no CSP on the origin that holds the analyst key | Fixed: code in `/assets/legacy`, `LEGACY_CSP` | `tests/assets.rs`, `smoke.js` |
+| F2 | Medium | `/`, `/console`, `/investigate`, `/report` ran inline script with no CSP on the origin that holds the analyst key | Fixed: legacy pages and `LEGACY_CSP` removed, all pages under `APP_CSP` | `tests/assets.rs`, `smoke.js` |
 | F3 | Medium | `/docs` loaded a floating Swagger UI release without integrity on the same origin | Fixed: pinned, SRI, `DOCS_CSP`, no inline script | `tests/assets.rs` |
 | F4 | Low | This document's route table had drifted from the handler checks in the code (four routes' handler checks missing) | Fixed: the table is generated and checked by a test | `tests/routes.rs` |
 | F5 | Medium | The dashboard, transaction search, graph and alert list each build a full copy of every stored alert; with a large store, concurrent requests (by any reader, or anyone on the demo) grew the server until the kernel killed it (`results/perf_f1.json`, run `f1_before`) | `HEAVY_READS` in `lib.rs` caps concurrent blocking reads at the logical CPU count (minimum two). Each task holds its permit until the read ends, including after request cancellation. Each read still costs time in proportion to the stored alerts (residual). | Read-limit and cancellation tests in `lib.rs`, and run `f1_after` |

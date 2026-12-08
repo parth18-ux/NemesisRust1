@@ -7,8 +7,7 @@ Every number below comes from a script in `ml/` and a file in `results/`; all da
 ```bash
 pip install -r requirements.txt polars
 uvicorn index:app --port 8001
-# console      http://localhost:8001/console
-# investigator http://localhost:8001/investigate
+# workspace    http://localhost:8001/app  (/console and /investigate redirect to #/dashboard and #/alerts)
 pytest tests/
 ```
 
@@ -18,7 +17,7 @@ pytest tests/
 | --- | --- | --- |
 | 1 | Context layer: consent, redaction, keyword baseline, risk point fusion, context veto; 12 reference fixtures | `ml/context_validation.py`: 12 of 12 match the expected table |
 | 2 | Negation aware cues, sender mule signature, intent model option, `POST /api/v2/assess` | `ml/ablation_context.py`, `ml/mule_signature_check.py` |
-| 3 | Review desk: alerts, four eyes block approval, hash chained audit log, evidence packs, `/investigate` page | `tests/test_review.py` |
+| 3 | Review desk: alerts, four eyes block approval, hash chained audit log, evidence packs, `/app#/alerts` section | `tests/test_review.py` |
 | 4 | Holdout (412 unseen fills, 144 templates), payment ablation on 60,000 IBM payments, out of fold model fusion | `ml/holdout_eval.py`, `ml/fusion_oof.py` |
 | 5 | Load test, unseen scam replay demo | `ml/load_test.py`, `ml/demo_unseen.py` |
 
@@ -32,8 +31,8 @@ pytest tests/
 
 ## Demo
 
-1. Open `/investigate`, press **Reset**, then **Replay mule fixture**: 24 payments flow; the payment model approves almost all, the context layer raises the mule's onward transfers to verification once it has 4 senders.
-2. Press **Assess** with the S09 message: payment model says Approve, context says HIGH, the veto raises it to Hold for analyst.
+1. Open `/app#/alerts` on a demo server and press **Load demonstration alerts** (the mule fixture): 24 payments flow; the payment model approves almost all, the context layer raises the mule's onward transfers to verification once it has 4 senders.
+2. Check the S09 message in `/app#/scam`: payment model says Approve, context says HIGH, the veto raises it to Hold for analyst.
 3. Open the alert: points per domain, plain reasons, redacted message, linked accounts.
 4. Press **Approve block** as one analyst, then again as the same analyst: refused (four eyes). Sign in as a second analyst: blocked. The audit log shows a valid hash chain; **evidence pack** downloads the STR draft.
 

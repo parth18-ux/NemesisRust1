@@ -39,15 +39,105 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   // narrow layouts hide the section menu behind the menu button
   const openMenu = async () => { if (await page.locator("#menu").isVisible()) { if ((await page.getAttribute("#menu", "aria-expanded")) !== "true") await page.click("#menu"); } };
 
+  // UI-1: the landing page is the React app built from web/ (service/static/assets/ui), under the app CSP
+  await check("landing: renders under the app CSP with health chips, the model card and no console error or violation", async () => {
+    const r = await page.goto(BASE + "/");
+    const csp = r.headers()["content-security-policy"] || "";
+    assert(/script-src 'self';/.test(csp) && !/style-src-attr/.test(csp), "CSP: " + csp);
+    await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+    for (const c of ["ready", "store", "signing", "drift", "version", "commit", "models"]) assert(await page.locator(`[data-chip="${c}"]`).count() === 1, `${c} chip`);
+    assert(/ready/.test(await page.textContent('[data-chip="ready"]')), "ready chip text");
+    assert(await page.locator('[data-chip="demo"]').count() === 1, "demo chip on a demo server");
+    await page.waitForSelector("[data-model-card] .spec", {timeout: 15000});
+    assert(await page.locator("script:not([src])").count() === 0 && await page.locator("style").count() === 0, "inline script or style");
+    assert(await page.locator("[style]").count() === 0, "style attributes");
+    await page.waitForTimeout(300);
+    const v = await page.evaluate(() => window.__csp);
+    assert(v.length === 0, "CSP violations: " + v.join(", "));
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  await check("landing: a number is shown with its source file, and the citation resolves in the sources panel", async () => {
+    const big = (await page.textContent('[data-fact="cleared"] b')).trim();
+    assert(/^\d+(\.\d)?%$/.test(big), `headline number ${big}`);
+    const src = page.locator(".funnel-card .src a").first();
+    const text = await src.textContent();
+    assert(/^\[\d+\] results\/full_eval_HI\.json$/.test(text.trim()), `caption ${text}`);
+    const target = (await src.getAttribute("href")).slice(1);
+    assert(await page.locator(`.sources li#${target} code`).textContent() === "results/full_eval_HI.json", "sources panel entry");
+    assert(await page.locator('svg.bars g').count() >= 10, "scoreboard bars");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
+  });
+
+  await check("landing: skip link is the first Tab stop and moves focus to the content", async () => {
+    await page.goto(BASE + "/?kb=1");
+    await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+    await page.keyboard.press("Tab");
+    assert(await page.evaluate(() => document.activeElement.classList.contains("skip")), "first Tab stop is the skip link");
+    assert(await page.evaluate(() => document.activeElement.getBoundingClientRect().top >= 0), "skip link visible on focus");
+    await page.keyboard.press("Enter");
+    assert(await page.evaluate(() => document.activeElement.id === "main"), "skip link moves focus to the content");
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  // UI-02: /report is the React app too; every figure is a build-time fact with its source file
+  await check("report: renders under the app CSP with no console error, sections and tables", async () => {
+    errors.length = 0;
+    const r = await page.goto(BASE + "/report");
+    assert(/script-src 'self';/.test(r.headers()["content-security-policy"] || ""), "app CSP");
+    await page.waitForSelector("#models table tbody tr", {timeout: 15000});
+    for (const id of ["models", "evaluations", "holdout", "drift", "load", "bench", "audit", "rehearsals"]) assert(await page.locator(`section#${id}`).count() === 1, `section ${id}`);
+    assert(/Benchmark report/.test(await page.title()), "title " + await page.title());
+    assert(await page.locator('nav a[aria-current="page"]').textContent() === "Benchmark report", "nav marks the report");
+    assert(await page.locator("[style]").count() === 0 && await page.locator("script:not([src])").count() === 0, "inline style or script");
+    await page.waitForTimeout(300);
+    assert((await page.evaluate(() => window.__csp)).length === 0, "CSP violations");
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  await check("report: a number is shown with its source file, and the citation resolves in the sources panel", async () => {
+    const cell = (await page.locator("#models tbody tr").first().locator("td.n").first().textContent()).trim();
+    assert(/^0\.\d{3}$/.test(cell), `first model PR-AUC ${cell}`);
+    const src = page.locator("#models .src a").first();
+    assert(/^\[\d+\] results\/model_comparison_tabular\.json$/.test((await src.textContent()).trim()), "caption " + await src.textContent());
+    const target = (await src.getAttribute("href")).slice(1);
+    assert(await page.locator(`.sources li#${target} code`).textContent() === "results/model_comparison_tabular.json", "sources panel entry");
+    assert(await page.locator("#rehearsals .card").count() === 3, "three rehearsal cards");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
+  });
+
   await check("dashboard renders from the API with no console error", async () => {
     await page.goto(BASE + "/app#/dashboard");
     await page.waitForSelector(".kpi", {timeout: 15000});
     const kpis = await page.locator(".kpi").count();
-    assert(kpis >= 8, `${kpis} KPI cards`);
+    assert(kpis >= 9, `${kpis} KPI cards`);
+    // a sparkline needs two activity buckets, which a fresh server has not stored yet
+    if (await page.locator("#row1 g.col").count() >= 2) assert(await page.locator(".kpi svg.spark").count() >= 3, "KPI sparklines");
+    assert(/Scoring cascade: Scored \d/.test(await page.getAttribute("#dash-cascade svg", "aria-label")), "cascade funnel with a text alternative");
+    assert(await page.locator("#dash-queue").count() === 1 && await page.locator('#main a[href="#/alerts"]').count() >= 1, "alert queue links to section F");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes in the dashboard");
     assert(await page.locator("text=Model and API health").count() === 1, "health card");
     assert(await page.locator("text=Detection performance").count() === 1, "detection card");
     assert(await page.locator(".kpi .v.na").count() >= 1, "confirmed fraud shown as not available");
     await page.waitForTimeout(300);
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  await check("dashboard: demo controls render only when the server is in demo mode", async () => {
+    await page.goto(BASE + "/app#/dashboard");
+    await page.waitForSelector("[data-demo-controls]", {timeout: 15000});
+    for (const id of ["dm-reset", "dm-run", "dm-pause", "dm-mule"]) assert(await page.locator("#" + id).count() === 1, id);
+    await page.route("**/api/v2/demo/analysts", (r) => r.fulfill({status: 200, contentType: "application/json", body: "[]"}));
+    try {
+      await page.reload();
+      await page.waitForSelector(".kpi", {timeout: 15000});
+      await page.waitForSelector("#who-key[type=password]");
+      assert(await page.locator("[data-demo-controls]").count() === 0, "controls shown on a non-demo server");
+    } finally { await page.unroute("**/api/v2/demo/analysts"); }
+    await page.reload(); // back to the real demo session for the checks that follow
+    await page.waitForSelector("[data-demo-controls]", {timeout: 15000});
     assert(errors.length === 0, "console errors: " + errors.join(" | "));
   });
 
@@ -83,6 +173,84 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(errors.length === 0, "console errors: " + errors.join(" | "));
   });
 
+  // UI-03: the /app shell is React; the nine older sections are mounted by an adapter and keep the DOM ids they use
+  await check("shell: nav A to J, deep link, health chips, sources panel, DOM ids and no style attribute", async () => {
+    await page.goto(BASE + "/app#/alerts");
+    await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+    assert((await page.locator('#nav a[href^="#/"]').allTextContents()).map((t) => t.trim()[0]).join("") === "ABCDEFGHIJ", "nav letters");
+    assert(await page.locator('#nav a[href="#/alerts"][aria-current="page"]').count() === 1, "deep link opens its section");
+    assert((await page.textContent("#title")).includes("Alert management"), "title");
+    for (const c of ["ready", "store", "version", "commit", "models"]) assert(await page.locator(`#chips [data-chip="${c}"]`).count() === 1, `${c} chip`);
+    assert(/^store: \w+/.test((await page.textContent('[data-chip="store"]')).trim()), "store kind");
+    assert(/^v\d/.test((await page.textContent('[data-chip="version"]')).trim()), "version");
+    await page.click('[data-chip="models"] summary');
+    assert(await page.locator('[data-chip="models"] li code').count() >= 1 && /^[0-9a-f]{12}$/.test(await page.textContent('[data-chip="models"] li code')), "short sha256");
+    assert(await page.locator('[data-chip="models"] button.copy').count() >= 1, "copy button");
+    assert(await page.locator("input[type=search][aria-label]").count() === 1, "top-bar search");
+    assert(await page.locator(".sources-panel").count() === 1, "sources panel");
+    for (const id of ["main", "scrim", "toast", "nav"]) assert(await page.locator("#" + id).count() === 1, `#${id}`);
+    await page.fill("input[type=search]", "ACC9");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => location.hash === "#/transactions?account=ACC9");
+    assert(await page.locator("[style]").count() === 0 && await page.locator("script:not([src])").count() === 0, "inline style or script");
+  });
+
+  await check("shell: the DEMO DATA pill shows on a demo server and not on any other", async () => {
+    await page.goto(BASE + "/app#/dashboard");
+    await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+    await page.waitForSelector('[data-pill="demo"]');
+    assert(/demo data/i.test(await page.textContent('[data-pill="demo"]')), "pill text");
+    await page.route("**/api/v2/demo/analysts", (r) => r.fulfill({status: 200, contentType: "application/json", body: "[]"}));
+    try {
+      await page.reload(); // a hash-only goto would keep the page, and its session, as they are
+      await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
+      await page.waitForSelector("#who-key[type=password]");
+      assert(await page.locator('[data-pill="demo"]').count() === 0, "no pill when the server lists no demo analysts");
+    } finally {
+      await page.unroute("**/api/v2/demo/analysts");
+      await page.reload(); // the page's session still says "no demo analysts": later steps need the real one
+      await page.waitForSelector('[data-pill="demo"]');
+    }
+  });
+
+  await check("operations: figures come from the results files, each captioned and cited in the sources panel", async () => {
+    const R = (f) => require("../../results/" + f);
+    const load = R("load_test.json"), restore = R("standalone_restore.json"), reh = R("pilot_rehearsal.json"), roll = R("model_rollback_rehearsal.json");
+    const exc = R("audit_exceptions.json");
+    await page.goto(BASE + "/app#/pilot");
+    await page.waitForSelector("#ops-load");
+    assert((await page.textContent("#title")).includes("Operations"), "title");
+    const t = (id) => page.textContent("#" + id);
+    const nf = (n) => n.toLocaleString("en-US");
+    assert((await t("ops-load")).includes(`${load.latency_ms.p95.toFixed(1)}`) && (await t("ops-load")).includes(nf(load.requests)), "load test figures");
+    assert((await t("ops-rehearsal")).includes(nf(reh.first_pass.sent)) && (await t("ops-rehearsal")).includes(reh.latency_ms.server_p95.toFixed(2)), "rehearsal figures");
+    assert((await t("ops-rollback")).includes(roll.steps[0].cascade_config_sha256.slice(0, 12)), "rollback hash");
+    assert((await t("ops-restore")).includes(nf(restore.fixture_payments)), "restore figures");
+    assert((await t("ops-audit")).includes(exc.accepted[0].advisory), "audit exceptions");
+    for (const id of ["ops-load", "ops-rehearsal", "ops-rollback", "ops-restore", "ops-live-path", "ops-audit"]) {
+      const a = page.locator(`#${id} .src a`).first();
+      assert(/^\[\d+\] results\/[\w.]+\.json$/.test((await a.textContent()).trim()), `${id} caption`);
+      const target = (await a.getAttribute("href")).slice(1);
+      const file = (await a.textContent()).trim().replace(/^\[\d+\] /, "");
+      assert((await page.locator(`.sources-panel li#${target} code`).textContent()) === file, `${id} citation resolves`);
+    }
+    for (const id of ["pl-drift", "pl-latency", "pl-volume", "ops-health"]) assert(await page.locator("#" + id).count() === 1, id + " live card");
+    assert(await page.locator("#ops-health tbody tr").count() >= 1, "models_sha256 rows");
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(over <= 0, `page scrolls sideways by ${over}px`);
+  });
+
+  await check("operations: the restore audit gap is shown, not hidden", async () => {
+    const restore = require("../../results/standalone_restore.json");
+    await page.goto(BASE + "/app#/pilot");
+    await page.waitForSelector("#restore-gap");
+    const text = (await page.textContent("#restore-gap")).replace(/\s+/g, " ");
+    assert(/audit continuity not preserved/i.test(text), "gap headline");
+    assert(text.includes(`${restore.app_audit_entries_after} of ${restore.app_audit_entries_before} application audit entries`), "application entries");
+    assert(text.includes(`${restore.evidence_audit_entries_after} of ${restore.evidence_audit_entries_before} evidence audit entries`), "evidence entries");
+    assert(await page.locator("#restore-gap[role=alert]").count() === 1, "announced as an alert");
+  });
+
   // ---- network intelligence (W4). The Cytoscape instance is read from its container (_cyreg) to find where an
   // edge is drawn, so the test clicks the real canvas.
   const cyEval = (fn, arg) => page.evaluate(([f, a]) => new Function("cy", "a", "return (" + f + ")(cy, a)")(document.querySelector("#nw-graph")._cyreg.cy, a), [fn.toString(), arg]);
@@ -91,6 +259,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   await check("network: empty state is labelled and loads the demonstration network", async () => {
     await page.goto(BASE + "/app#/network");
     await page.waitForSelector("#main section.card");
+    await page.waitForSelector("#nw-graph, #nw-seed, #main .empty, #nw-msg"); // the start account is picked from the API first
     assert(await page.locator("text=A connection is not evidence of wrongdoing.").count() === 1, "disclaimer caption");
     if (await page.locator("#nw-seed").count()) {
       assert(await page.locator("text=No stored payment yet").count() === 1, "empty state text");
@@ -139,7 +308,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(pays.length > 0 && pays.length < 9, `${pays.length} payments at 15000 or more`);
     await page.fill("#nw-min", "0");
     await page.dispatchEvent("#nw-min", "change");
-    assert(await counts() === before, "reset");
+    { const a = await counts(); assert(a === before, `reset: ${before} -> ${a}`); }
     await page.selectOption("#nw-dir", "out");
     assert(await counts() !== before, "direction did not change the counts");
     await page.selectOption("#nw-dir", "all");
@@ -152,8 +321,58 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click('#nw-panel button[data-node="account:0200:MULE01"]');
     await page.click('#nw-panel [data-expand="account:0200:MULE01"]');
     await page.waitForFunction((n) => document.querySelector("#nw-graph")._cyreg.cy.nodes(".account").length > n, n1, {timeout: 10000});
-    await page.selectOption("#nw-depth", "2");
+    await page.click('[data-hops="2"]');
     await page.waitForFunction(() => /depth=2/.test(location.hash));
+    assert(await page.getAttribute('[data-hops="2"]', "aria-pressed") === "true", "hops button pressed");
+  });
+
+  await check("network: risk and relationship filters, reset, and the text alternative", async () => {
+    await page.goto(BASE + "/app#/network?account=COLL01&bank=0300");
+    // the previous step left depth 2 on screen: wait for this route's own render (1 hop) before reading the counts
+    await page.waitForSelector('[data-hops="1"][aria-pressed="true"]');
+    await page.waitForFunction(() => document.querySelector("#nw-graph")?._cyreg?.cy?.edges(".pay").length > 0 && /payments/.test(document.querySelector("#nw-counts")?.textContent));
+    const before = await counts();
+    await page.fill("#nw-risk", "1");
+    assert(await counts() !== before, "minimum risk did not change the counts");
+    await page.click("#nw-reset");
+    { const a = await counts(); assert(a === before, `reset: ${before} -> ${a}`); }
+    const opts = await page.locator("#nw-rel option").evaluateAll((o) => o.map((x) => x.value));
+    assert(opts.includes("flagged") && opts.some((v) => v.startsWith("t:")), "relationship types: " + opts);
+    await page.selectOption("#nw-rel", "flagged");
+    assert(await counts() !== before || (await cyEval((cy) => cy.edges(".pay.b-allow").length)) === 0, "flagged filter");
+    await page.selectOption("#nw-rel", "");
+    // the same nodes and edges as tables, for people who cannot use the canvas
+    await page.click(".nw-list summary");
+    const n = await cyEval((cy) => [cy.nodes(".account").length, cy.edges(".pay").length]);
+    assert(await page.locator("#nw-nodes tbody tr").count() === n[0], "nodes table rows");
+    assert(await page.locator("#nw-table tbody tr").count() === n[1], "payments table rows");
+    assert(/same accounts and payments/.test(await page.getAttribute("#nw-graph", "aria-label")), "graph text alternative");
+  });
+
+  await check("network: selecting an account opens its details and the related accounts table follows", async () => {
+    await page.goto(BASE + "/app#/network?account=COLL01&bank=0300");
+    await page.waitForSelector("#nw-related tbody [data-node]");
+    const first = await page.locator("#nw-related tbody [data-node]").first().getAttribute("data-node");
+    await page.locator("#nw-related tbody [data-node]").first().click();
+    await page.waitForFunction((id) => document.querySelector("#nw-panel h3")?.textContent.includes(id.split(":")[2]), first);
+    assert((await cyEval((cy) => cy.$("node:selected").map((n) => n.id())))[0] === first, "node selected in the graph");
+    assert(/of .* ·/.test(await page.textContent("#nw-rel-h")), "heading names the account");
+    assert(await page.locator("#nw-related progress").count() > 0, "score bars");
+  });
+
+  await check("network: mule ring view lists ring cases and draws one", async () => {
+    await page.goto(BASE + "/app#/network?account=COLL01&bank=0300");
+    await page.waitForSelector("#nw-m-ring");
+    await page.click("#nw-m-ring");
+    await page.waitForFunction(() => document.querySelector("#nw-rings button") || /linked no ring case|could not/.test(document.querySelector("#nw-filters")?.textContent));
+    if (await page.locator("#nw-rings button").count()) {
+      await page.waitForFunction(() => document.querySelector("#nw-graph")._cyreg.cy.edges(".pay").length > 0);
+      assert(/Linked by the engine/.test(await page.textContent("#nw-panel")), "ring panel");
+    } else {
+      assert(/no ring case/.test(await page.textContent("#nw-filters")), "empty ring list is stated");
+    }
+    await page.click("#nw-m-net");
+    await page.waitForFunction(() => document.querySelector("#nw-graph")._cyreg.cy.nodes(".seed").length > 0);
   });
 
   await check("network: View in network from the alert drawer", async () => {
@@ -192,6 +411,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector("#al-table >> text=No alert matches these filters.");
     await alertsReq(() => page.fill("#al-q", ""));
     await alertsReq(() => page.selectOption("#al-band", "verify"));
+    // the response can land before the rows render, and the old rows stay until it does
+    await page.waitForFunction(() => { const p = [...document.querySelectorAll("#al-table tbody tr td:nth-child(3) .pill")]; return p.length > 0 && p.every((e) => e.textContent === "verify"); }).catch(() => {});
     const bands = await page.locator("#al-table tbody tr td:nth-child(3) .pill").allTextContents();
     assert(bands.length > 0 && bands.every((t) => t === "verify"), "band filter: " + bands.join(","));
     await alertsReq(() => page.selectOption("#al-band", ""));
@@ -237,7 +458,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.check("#al-all");
     assert(/Create investigation \(\d+\)/.test(await page.textContent("#al-case")), "select all on the page");
     await page.uncheck("#al-all");
-    assert(await page.locator("#al-prev[disabled]").count() === 1, "first page: Previous disabled");
+    assert(/^\d+ of \d+ loaded/.test((await page.textContent("#al-pager")).trim()), "pager: " + await page.textContent("#al-pager"));
   });
 
   await check("alerts: the drawer's URL is the alert's deep link, and the link opens it", async () => {
@@ -359,6 +580,62 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.keyboard.press("Escape");
   });
 
+  await check("alerts: Load more takes the next page by offset and keeps the rows already shown", async () => {
+    // a page of 3 instead of 25, so the demo desk has a next page
+    const small = (r) => r.continue({url: r.request().url().replace("limit=25", "limit=3")});
+    await page.route(/\/api\/v2\/alerts\?/, small);
+    try {
+      await page.goto(BASE + "/app?more=1#/alerts");
+      await page.waitForFunction(() => document.querySelectorAll("#al-table tbody tr[data-id]").length === 3);
+      assert(/^3 of \d+ loaded/.test((await page.textContent("#al-pager")).trim()), await page.textContent("#al-pager"));
+      const first = await page.locator("#al-table tbody tr[data-id]").evaluateAll((t) => t.map((r) => r.dataset.id));
+      const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/alerts\?.*offset=3/.test(x.url())), page.click("#al-more")]);
+      assert(r.status() === 200, "next page status " + r.status());
+      await page.waitForFunction(() => document.querySelectorAll("#al-table tbody tr[data-id]").length === 6);
+      const all = await page.locator("#al-table tbody tr[data-id]").evaluateAll((t) => t.map((r) => r.dataset.id));
+      assert(first.every((id, i) => all[i] === id) && new Set(all).size === 6, "rows kept, none repeated: " + all);
+    } finally { await page.unroute(/\/api\/v2\/alerts\?/, small); }
+  });
+
+  await check("alerts: a stale decision from a second browser context is refused (409) and names who decided", async () => {
+    const analysts = (await (await page.request.get(BASE + "/api/v2/demo/analysts")).json()).filter((k) => k.role === "analyst");
+    assert(analysts.length >= 2, "need two analysts");
+    const id = (await (await page.request.get(BASE + "/api/v2/alerts?status=open")).json()).alerts.at(-1).alert_id;
+    const ctxB = await browser.newContext({viewport: {width: vw, height: vh}});
+    try {
+      const pageB = await ctxB.newPage();
+      const openAs = async (p, k) => { await p.goto(BASE + "/app#/alerts"); await p.waitForSelector(`#who-key option[value="${k.key}"]`, {state: "attached"}); await p.selectOption("#who-key", k.key);
+        await p.waitForSelector("#al-table tbody [data-open]"); await p.goto(BASE + "/app#/alerts/" + id); await p.waitForSelector(`#al-drawer h2:has-text("${id}")`); };
+      await openAs(page, analysts[0]);
+      await openAs(pageB, analysts[1]);
+      await pageB.click('[data-review="hold"]');
+      await pageB.waitForSelector("#al-rmsg .msg.ok", {timeout: 10000});
+      const n0 = errors.length;
+      await page.click('[data-review="hold"]');
+      await page.waitForSelector("#al-rmsg >> text=Another analyst decided this alert", {timeout: 10000});
+      assert((await page.textContent("#al-rmsg")).includes(analysts[1].analyst), "names the analyst who decided: " + await page.textContent("#al-rmsg"));
+      assert(await page.locator("#al-rmsg[aria-live=polite]").count() === 1, "live region");
+      assert(errors.slice(n0).every((e) => /409/.test(e)), errors.slice(n0).join(" | "));
+      errors.length = n0;
+      await page.keyboard.press("Escape");
+    } finally { await ctxB.close(); }
+  });
+
+  await check("alerts: the published_record_not_saved warning is shown after a decision", async () => {
+    const id = (await (await page.request.get(BASE + "/api/v2/alerts?status=open")).json()).alerts.at(-1).alert_id;
+    // the real review runs; the answer gets the warning a failed consortium save would add
+    const warn = async (route) => { const r = await route.fetch(); await route.fulfill({response: r, json: {...(await r.json()), warning: "published_record_not_saved"}}); };
+    await page.route(/\/api\/v2\/alerts\/[^/]+\/review/, warn);
+    try {
+      await page.goto(BASE + "/app#/alerts/" + id);
+      await page.waitForSelector(`#al-drawer h2:has-text("${id}")`);
+      await page.click('[data-review="hold"]');
+      await page.waitForSelector("#al-warn", {timeout: 10000});
+      assert(/Do not decide again/.test(await page.textContent("#al-warn")), await page.textContent("#al-warn"));
+      await page.keyboard.press("Escape");
+    } finally { await page.unroute(/\/api\/v2\/alerts\/[^/]+\/review/, warn); }
+  });
+
   await check("alerts: create an investigation from selected alerts", async () => {
     const free = await page.locator("#al-table tbody tr").evaluateAll((trs) => trs.filter((t) => !t.querySelector(".pill.plain.small")).map((t) => t.dataset.id));
     assert(free.length >= 2, "need two alerts outside an investigation");
@@ -431,8 +708,70 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator('#main a[href^="#/alerts/"]').count() > 0, "alert link");
     assert(await page.locator('#main a[href^="#/network?account="]').count() >= 2, "network links");
     assert(await page.locator("#main [data-ev-verify]").count() === 1, "evidence");
-    await page.click('#main a[href^="#/network?account="] >> nth=1');
+    for (const s2 of ["Cascade stages", "Not stored with a payment decision", "device or"]) assert(t.includes(s2), "missing: " + s2);
+    await page.click('#main .kv a[href^="#/network?account="] >> nth=1');
     await page.waitForFunction(() => location.hash.startsWith("#/network?account=COLL01") && document.querySelector("#nw-graph")?._cyreg?.cy?.nodes().length > 0);
+  });
+
+  await check("transactions: column sort sets aria-sort and reorders the loaded page; Back returns focus to the payment's row", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-table tbody tr a");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=time])', "aria-sort") === "descending", "time sorted newest first by default");
+    await page.click("#tx-table [data-sort=amount]");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=amount])', "aria-sort") === "descending", "amount descending");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=time])', "aria-sort") === "none", "time no longer sorted");
+    const amts = (await page.locator("#tx-table tbody td:nth-child(5)").allTextContents()).map((x) => Number(x.replace(/[^\d.]/g, "")));
+    assert(amts.length > 1 && amts.every((a, i) => i === 0 || amts[i - 1] >= a), "amounts descending: " + amts);
+    await page.click("#tx-table [data-sort=amount]");
+    assert(await page.getAttribute('#tx-table th:has(button[data-sort=amount])', "aria-sort") === "ascending", "second click flips");
+    const id = await page.locator("#tx-table tbody td:nth-child(2) a").nth(1).getAttribute("data-txn");
+    await page.click(`#tx-table a[data-txn="${id}"]`);
+    await page.waitForSelector("#td-h:focus");
+    await page.goBack();
+    await page.waitForFunction((x) => document.activeElement?.dataset?.txn === x, id, {timeout: 5000});
+  });
+
+  await check("transactions: scoring a payment shows the cascade stages and features; Assess answers with the context layer", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-score-form");
+    const fill = async (acct) => { for (const [n, v] of [["from_account", "SMK" + acct], ["to_account", "SMKP" + acct], ["amount_paid", "42"]]) await page.fill(`#tx-score-form [name=${n}]`, v); };
+    await page.click("#tx-score");
+    await page.waitForSelector("#tx-score-err >> text=Payer account is needed.");
+    await fill("1");
+    const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/payment$/.test(x.url())), page.click("#tx-score")]);
+    assert(r.status() === 200, "score status " + r.status());
+    await page.waitForSelector("#tx-score-out .stages");
+    let t = await page.textContent("#tx-score-out");
+    for (const x of ["Scored", "L1 gatekeeper", "L2 XGBoost", "Served risk", "Features at scoring time (31)"]) assert(t.includes(x), "score missing: " + x);
+    await fill("2");
+    const [r2] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/assess$/.test(x.url())), page.click("#tx-assess")]);
+    assert(r2.status() === 200, "assess status " + r2.status());
+    await page.waitForSelector("#tx-score-out >> text=Assessed");
+    t = await page.textContent("#tx-score-out");
+    assert(t.includes("context band") && t.includes("does not return the feature values"), "assess output: " + t.slice(0, 200));
+    await page.fill("#tx-score-form [name=amount_paid]", "-3");
+    await page.click("#tx-score");
+    await page.waitForSelector("#tx-score-err >> text=above 0");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes");
+  });
+
+  await check("transactions: the batch upload is refused in demo mode and the page shows the server's refusal", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-batch");
+    assert((await page.textContent("#tx-batch-demo")).includes("demo_mode_ingress_refused"), "demo note");
+    await page.click("#tx-batch [type=submit]");
+    await page.waitForSelector("#tx-batch-out >> text=Choose a CSV file first.");
+    const head = "timestamp,from_bank,from_account,to_bank,to_account,amount_paid,payment_currency,payment_format";
+    await page.setInputFiles("#tx-batch [name=csv]", {name: "bad.csv", mimeType: "text/csv", buffer: Buffer.from(head + "\n")});
+    await page.click("#tx-batch [type=submit]");
+    await page.waitForSelector("#tx-batch-out >> text=no payment");
+    await page.setInputFiles("#tx-batch [name=csv]", {name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(head + "\n2026-12-07 10:00,011,A1,0300,B1,10,US Dollar,Wire\n")});
+    const n0 = errors.length;
+    const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/payments\/batch$/.test(x.url())), page.click("#tx-batch [type=submit]")]);
+    assert(r.status() === 403, "batch status " + r.status());
+    await page.waitForSelector("#tx-batch-out .msg.err");
+    assert(/demo mode/.test(await page.textContent("#tx-batch-out")), "refusal text: " + await page.textContent("#tx-batch-out"));
+    errors.length = n0;
   });
 
   await check("transactions: links in the alert and network views open in the app, not as raw JSON", async () => {
@@ -483,7 +822,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (const h of ["Alerts and their payments", "Network excerpt", "Timeline", "Audit history", "Actions", "Analyst comments", "Evidence and attachments"]) {
       assert(await page.locator(".ws h2", {hasText: h}).count() === 1, "panel: " + h);
     }
-    await page.waitForFunction(() => document.querySelector("#ws-graph")?._cyreg?.cy?.nodes(".seed").length >= 2, null, {timeout: 10000});
+    assert(await page.locator('#ws-accounts a[href^="#/network?"]').count() >= 2, "network excerpt lists the case's accounts");
     const t = await page.textContent(".ws");
     for (const s of ["due in", "case: opened", "payment", "ledger chain valid", "file upload is not supported", "four-eyes"]) assert(t.includes(s), "missing: " + s);
     assert(await page.locator('.ws a[href^="#/transactions/"]').count() > 0, "transaction links");
@@ -497,6 +836,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (entries = p.entries; p.next != null; entries = p.entries.concat(entries)) p = await (await page.request.get(BASE + "/api/v2/audit?before=" + p.next)).json();
     const want = entries.filter((e) => e.case_id === caseId || ids.has(e.alert_id)).map((e) => String(e.seq));
     assert(entries.filter((e) => ids.has(e.alert_id)).length > ids.size, "need an alert with more than one ledger entry");
+    await page.waitForFunction((n) => document.querySelectorAll('.ws tr[data-focus^="ledger-"]').length === n, want.length, {timeout: 10000}); // the ledger renders after the case
     const shown = await page.locator('.ws tr[data-focus^="ledger-"]').evaluateAll((trs) => trs.map((t) => t.dataset.focus.slice(7)));
     assert(JSON.stringify(shown) === JSON.stringify(want), `audit history shows ${shown.length} of ${want.length} entries`);
   });
@@ -545,6 +885,31 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (const s of ["request close", "approve close", "reopen"]) assert(audit.includes(s), "audit: " + s);
   });
 
+  await check("investigations: maker-checker close, B rejects A's request, then B approves a second request", async () => {
+    const a = await who("analyst", 0);
+    await ws(caseId);
+    await page.fill('[data-act="request_close"] textarea', "Second request");
+    await page.click('[data-act="request_close"] [type=submit]');
+    await page.waitForSelector('[data-do="reject_close"]', {timeout: 10000});
+    assert(await page.locator('[data-do="reject_close"][disabled]').count() === 1, "reject not disabled for the requester");
+    const b = await who("analyst", 1);
+    assert(b.name !== a.name, "two analysts");
+    await page.waitForSelector('[data-do="reject_close"]:not([disabled])');
+    assert(await page.locator("#ws-4eyes").count() === 0, "rule warning shown to the checker");
+    await page.click('[data-do="reject_close"]');
+    await page.waitForSelector('[data-act="request_close"]', {timeout: 10000});
+    assert((await page.locator(".ws table").last().textContent()).includes("reject close"), "audit: reject close");
+  });
+
+  await check("assistant: Ask Copilot is hidden while /api/v2/ai/status does not exist", async () => {
+    const st = await page.request.get(BASE + "/api/v2/ai/status");
+    await page.goto(BASE + "/app#/assistant/" + caseId);
+    await page.waitForSelector("#as-pick");
+    await page.waitForTimeout(500);
+    const shown = await page.locator("#as-copilot").count();
+    assert(st.status() === 404 ? shown === 0 : shown === 1, `status ${st.status()}, entry point shown: ${shown}`);
+  });
+
   await check("investigations: evidence Verify shows the server's real result", async () => {
     await ws(caseId);
     await page.locator("[data-ev-verify]").first().click();
@@ -584,7 +949,9 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await who("analyst");
     await ws(caseId);
     assert((await page.textContent(".nr-banner")).includes("Draft — requires analyst review. AI-assisted interpretations are not conclusions."), "banner");
+    assert((await page.textContent("#nr-template")).includes("not AI") && (await page.textContent(".nr-banner")).includes("no AI"), "template label");
     await genDraft();
+    assert((await page.textContent(".nr-out .src")).includes("template v1 (Template-generated, not AI)"), "generated_by shown as template");
     const items = await page.locator(".nr-out .nr-st[data-st]").evaluateAll((ls) => ls.map((l) => [l.className, l.querySelectorAll(".src-link").length, l.querySelector(".nb").textContent]));
     assert(items.length >= 10 && items.every(([, n]) => n >= 1), `${items.length} statements, an unsourced one: ${JSON.stringify(items.find(([, n]) => n < 1))}`);
     const kinds = new Set(items.map(([c]) => c.split(" ").find((x) => x.startsWith("nr-") && x !== "nr-st")));
@@ -720,6 +1087,54 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(/DRAFT/.test(s.status), "STR draft");
   });
 
+  await check("reports: the overview shows the STR drafts, the signing key and the audit trail with the server's chain state", async () => {
+    await page.goto(BASE + "/app#/reports");
+    await page.waitForSelector("[data-str-row]");
+    const key = await (await page.request.get(BASE + "/api/v2/keys/public")).json();
+    const keyCard = page.locator('section[aria-labelledby="rp-key"]');
+    await keyCard.locator(".kv").waitFor();
+    const kt = await keyCard.textContent();
+    assert(kt.includes(key.key_id) && kt.includes(key.public_key_b64) && kt.includes(key.alg), "signing key: " + kt);
+    const alerts = (await (await page.request.get(BASE + "/api/v2/alerts?limit=200")).json()).alerts;
+    assert(await page.locator("[data-str-row]").count() === alerts.length, "one STR row per alert");
+    const audit = await (await page.request.get(BASE + "/api/v2/audit")).json();
+    const card = page.locator('section[aria-labelledby="rp-aud"]');
+    await card.locator("tbody tr").first().waitFor();
+    const at = await card.textContent();
+    assert(at.includes(audit.chain_valid ? "new entries verified" : "chain NOT valid"), "chain pill");
+    assert(at.includes("the entries appended since the last check verified"), "chain wording");
+  });
+
+  await check("reports: Verify an evidence pack shows the server's answer, and valid: false is Not verified", async () => {
+    await page.goto(BASE + "/app#/reports");
+    await page.waitForSelector("#rp-ver-out [data-ev-verify]");
+    await page.click("#rp-ver-out [data-ev-verify]");
+    await page.waitForSelector("#rp-ver-out .msg");
+    assert((await page.textContent("#rp-ver-out .msg")).startsWith("Verified"), "valid pack");
+    await page.route("**/api/v2/verify", (rt) => rt.fulfill({status: 200, contentType: "application/json", body: '{"valid":false}'}));
+    try {
+      await page.click("#rp-ver-out [data-ev-verify]");
+      await page.waitForSelector("#rp-ver-out .msg.err");
+      const t = await page.textContent("#rp-ver-out .ev-out");
+      assert(t.includes("Not verified") && !/\bVerified\b/.test(t), "valid: false shown as: " + t);
+    } finally { await page.unroute("**/api/v2/verify"); }
+  });
+
+  await check("reports: an STR draft opens from the list with its sections, stays a draft and downloads", async () => {
+    await page.goto(BASE + "/app#/reports");
+    await page.waitForSelector("[data-str-row]");
+    const id = await page.locator("[data-str-row]").first().getAttribute("data-str-row");
+    await page.locator("[data-str-row] a").first().click();
+    await page.waitForSelector(`[data-str="${id}"] #str-status`);
+    const draft = await (await page.request.get(BASE + `/api/v2/alerts/${id}/str`)).json();
+    assert((await page.textContent("#str-status")) === draft.status && /DRAFT/.test(draft.status), "status");
+    const t = await page.textContent(".rp");
+    for (const h of ["A. Reporting entity", "B. Transactions", "C. Linked accounts and alerts", "D. Grounds of suspicion", "E. Action taken", "F. Attachments"]) assert(t.includes(h), "missing: " + h);
+    assert(t.includes(draft.summary) && t.includes("Not filed"), "summary or not-filed notice");
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#str-json")]);
+    assert(JSON.parse(require("fs").readFileSync(await dl.path(), "utf8")).summary === draft.summary, "STR JSON");
+  });
+
   await check("reports: the print view hides the app chrome and prints with no console error", async () => {
     const n0 = errors.filter((e) => !/status of (401|403|400|503)/.test(e)).length;
     await report();
@@ -766,6 +1181,17 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const t = await page.textContent(".sc-res");
     for (const x of [r.workflow.label, ...r.tactics.map((y) => y.label), ...r.hard_signals.map((y) => y.label), scamModel.meta.trained_on, "no version string", "0101:W7V01"]) assert(t.includes(x), "missing: " + x);
   });
+  await check("scam: the two demo payments after a scored message show the decision and decision_before_lure", async () => {
+    for (const [btn, to] of [["#sc-pay-new", null], ["#sc-pay-upi", "upi"]]) {
+      if (await page.locator(btn).isDisabled()) { assert(btn === "#sc-pay-upi", "new-payee button disabled"); continue; }
+      const [resp] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/api/v2/payment") && x.request().method() === "POST"), page.click(btn)]);
+      const r = await resp.json();
+      assert(resp.status() === 200 && (to === null || resp.request().postDataJSON().to_bank === to), `payment ${resp.status()}`);
+      await page.waitForSelector("#sc-pay-out");
+      assert((await page.textContent("[data-pay-decision]")) === r.decision, "shown decision differs");
+      assert(r.decision_before_lure ? (await page.textContent("[data-pay-before]")) === r.decision_before_lure : (await page.locator("[data-pay-before]").count()) === 0, "decision_before_lure");
+    }
+  });
   await check("scam: a benign message scores low with nothing highlighted", async () => {
     await page.click('[data-sample="benign"]');
     await page.fill("#sc-form [name=account]", "");
@@ -779,7 +1205,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert((await page.textContent("#sc-out .msg.err")).includes("the text is empty"), "empty");
     await page.evaluate(() => { document.querySelector("#sc-input").value = "x".repeat(5001); });
     await page.click("#sc-go");
-    await page.waitForSelector("#sc-out .msg.err >> text=input was refused");
+    await page.waitForSelector("#sc-out .msg.err >> text=not valid");
     assert((await page.textContent("#sc-out .msg.err")).includes("at most 5000"), await page.textContent("#sc-out"));
     await page.fill("#sc-input", "hello");
     await page.fill("#sc-form [name=account]", "X1");
@@ -799,6 +1225,95 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("#sc-hf button");
     await page.waitForFunction(() => [...document.querySelectorAll("#sc-htable [data-band]")].every((b) => b.dataset.band === "high"));
     assert(await page.locator("#sc-htable tbody tr").count() >= 1, "no high row");
+  });
+  await check("scam: the page loads one page of alerts, Load more takes the next, and the model card has its source", async () => {
+    const urls = [];
+    const on = (r) => { if (r.url().includes("/api/v2/alerts?")) urls.push(r.url()); };
+    page.on("request", on);
+    try {
+      await page.goto(BASE + "/app#/scam");
+      await page.reload(); // a hash-only goto from the same section would keep the page, and its requests, as they are
+      await page.waitForSelector("#sc-links .sect >> text=Scam campaigns");
+      await page.waitForSelector("#sc-card table");
+      assert(urls.length === 1 && !/offset=/.test(urls[0]) && /limit=50/.test(urls[0]), "first page only: " + urls.join(" "));
+      assert((await page.textContent("#sc-card")).includes("results/message_model_eval.json"), "model card source caption");
+      if (await page.locator("#sc-more").count()) {
+        await page.click("#sc-more");
+        await page.waitForFunction(() => document.querySelector("#sc-links")?.textContent.includes("Looked at"));
+        assert(urls.length === 2 && /offset=/.test(urls[1]), "Load more asks for the next page: " + urls.join(" "));
+      }
+    } finally { page.off("request", on); }
+  });
+  await check("scam: server text is shown as text, not as markup", async () => {
+    await page.goto(BASE + "/app#/scam");
+    await page.waitForSelector("#sc-form");
+    const [resp] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/v2/message")),
+      (async () => { await page.fill("#sc-input", "<img src=x onerror=window.__xss=1> pay now"); await page.click("#sc-go"); })()]);
+    assert(resp.ok(), "scored");
+    await page.waitForSelector(".sc-res");
+    assert(await page.locator("#sc-text img, #sc-htable img").count() === 0 && !(await page.evaluate(() => window.__xss)), "markup was rendered");
+    assert((await page.textContent("#sc-text")).includes("<img src=x"), "text shown literally");
+  });
+  await check("screening: a listed name is a hit and an unrelated one is not, from the sanctions endpoint", async () => {
+    await page.goto(BASE + "/app#/scam/screening");
+    await page.waitForSelector("#sn");
+    const list = require("fs").readFileSync(path.join(__dirname, "..", "..", "service", "models", "sanctions_sdn.csv"), "utf8").split("\n")[1] || "";
+    const listed = list.split(",")[1]; // the first listed name
+    const screen = async (name) => {
+      await page.fill("#sn input[name=name]", name);
+      const [r] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/sanctions/screen")), page.click("#sn button[type=submit]")]);
+      await page.waitForSelector("#sn-out");
+      return r.json();
+    };
+    const hit = await screen(listed);
+    assert(await page.getAttribute("#sn-out", "data-hit") === String(hit.hit) && hit.matches.length >= 1, "shown hit differs");
+    assert((await page.textContent("#sn-out")).includes(hit.matches[0].list_id), "list id shown");
+    const miss = await screen("Zzqx Wvut");
+    assert(miss.hit === false && await page.getAttribute("#sn-out", "data-hit") === "false", "unrelated name flagged");
+    await page.fill("#sn input[name=name]", "");
+    await page.click("#sn button[type=submit]");
+    assert(await page.evaluate(() => document.querySelector("#sn input[name=name]").validity.valueMissing), "empty name accepted");
+    assert((await page.textContent("#sn-eval")).includes("research/out/sanctions_eval_v2.json"), "evaluation source caption");
+  });
+  await check("screening: the payee check gives a verdict and the evaluation card cites its file", async () => {
+    await page.goto(BASE + "/app#/scam/screening");
+    await page.waitForSelector("#py");
+    const ask = async (entered, holder) => {
+      await page.fill("#py input[name=entered_name]", entered);
+      await page.fill("#py input[name=account_name]", holder);
+      const [r] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/payee/check")), page.click("#py button[type=submit]")]);
+      await page.waitForSelector("#py-out");
+      return r.json();
+    };
+    const same = await ask("Priya Sharma", "Priya Sharma");
+    assert(same.verdict === "match" && await page.getAttribute("#py-out", "data-verdict") === "match", JSON.stringify(same));
+    const other = await ask("Priya Sharma", "Rahul Verma Traders");
+    assert(other.verdict === "no_match" && (await page.textContent("#py-out")).includes(other.score.toFixed(4)), JSON.stringify(other));
+    assert((await page.textContent("#py-eval")).includes("research/out/payee_check_eval_v2.json"), "evaluation source caption");
+  });
+  await check("screening: consortium check and publish; a viewer is refused, an analyst publishes and the ledger shows the entry", async () => {
+    await page.goto(BASE + "/app#/scam/screening");
+    await page.waitForSelector("#cs-ledger, #cs .empty");
+    const settle = async (role) => { await who(role); await page.waitForTimeout(500); await page.waitForSelector("#cs-ledger, #cs .empty"); }; // a new key remounts the section
+    const id = "0101:SMK" + Date.now();
+    await page.fill('form[aria-label="Check an identifier"] input[name=identifier]', id);
+    await page.click('form[aria-label="Check an identifier"] button');
+    await page.waitForSelector("#cs-out[data-flagged=false]");
+    const pub = async () => { await page.fill('form[aria-label="Publish a flag"] input[name=identifier]', id);
+      await page.fill('form[aria-label="Publish a flag"] input[name=reason]', "smoke");
+      await page.click('form[aria-label="Publish a flag"] button'); };
+    await settle("viewer");
+    await pub();
+    await page.waitForSelector("#cs .msg.err");
+    assert((await page.textContent("#cs .msg.err")).includes("Not allowed for this role"), await page.textContent("#cs .msg.err"));
+    await settle("analyst");
+    await pub();
+    await page.waitForSelector("#cs-pub");
+    await page.fill('form[aria-label="Check an identifier"] input[name=identifier]', id);
+    await page.click('form[aria-label="Check an identifier"] button');
+    await page.waitForSelector("#cs-out[data-flagged=true]");
+    assert(await page.locator("#cs-ledger tbody tr").count() >= 1 && (await page.textContent("#cs")).includes("chain valid"), "ledger");
+    assert(!(await page.textContent("#cs-ledger")).includes(id), "raw identifier in the ledger");
   });
   await check("behaviour: typed keystroke capture and the synthetic demo return the server's real result", async () => {
     await page.goto(BASE + "/app#/behaviour");
@@ -837,11 +1352,41 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     }
     await page.click("#bh-if button");
     await page.waitForSelector('[data-identity="deny_otp_reverify"]');
+    // the PINs are password fields, are cleared once sent and are never shown back
+    assert(await page.locator("#bh-df input[type=password]").count() === 3, "PIN fields are password fields");
+    await page.fill("#bh-df [name=normal]", "2580");
+    await page.fill("#bh-df [name=duress]", "0852");
     await page.click("#bh-dreg");
     await page.waitForSelector("#bh-dout .msg.ok");
+    assert(!/2580|0852/.test(await page.innerText("#bh-dout")), "registered PINs shown back");
+    assert(await page.inputValue("#bh-df [name=duress]") === "", "duress PIN field not cleared");
+    await page.fill("#bh-df [name=pin]", "0852");
     await page.click("#bh-df button[type=submit]");
     await page.waitForSelector('[data-duress="duress"]');
-    assert((await page.textContent("#bh-dout")).includes("Payment successful"), "duress outcome");
+    const shown = await page.innerText("#bh-dout");
+    assert(shown.includes("Payment successful") && !/held|duress|coerc|alerted/i.test(shown), "a duress match must look like success on screen: " + shown);
+    await page.click("#bh-dout summary");
+    assert(/held/.test(await page.innerText("#bh-dout")), "operator record");
+    await page.fill("#bh-df [name=pin]", "2580");
+    await page.click("#bh-df button[type=submit]");
+    await page.waitForSelector('[data-duress="ok"]');
+    assert(await page.textContent("#bh-dout [data-customer-sees]") === "Payment successful", "normal PIN outcome");
+  });
+  await check("behaviour: onboarding scores a sample application and the model figures carry their sources", async () => {
+    await page.goto(BASE + "/app#/behaviour");
+    await page.waitForSelector("#bh-of");
+    for (const k of ["mule", "genuine"]) {
+      await page.click(`[data-sample="${k}"]`);
+      const [resp] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/onboard")), page.click("#bh-of button[type=submit]")]);
+      const r = await resp.json();
+      await page.waitForSelector("[data-onboard]");
+      assert(typeof r.risk === "number" && (await page.textContent("#bh-oout")).includes(r.risk.toFixed(3)), "shown risk differs: " + JSON.stringify(r));
+      assert(await page.getAttribute("[data-onboard]", "data-onboard") === (r.flag ? "flag" : "open"), "flag");
+    }
+    assert(await page.locator("#bh-typing-fig tbody tr").count() === 2 && await page.locator("#bh-sim-fig tbody tr").count() >= 3, "figure tables");
+    assert(await page.locator("#bh-figs .src a[href^='#src-']").count() >= 2, "figure captions cite a source");
+    const panel = await page.textContent(".sources-panel");
+    assert(/results\/aalto_eval\.json/.test(panel) && /research\/out\/pramaan_eval\.json/.test(panel), "sources panel lists the result files");
   });
   await check("behaviour: unavailable signals are labelled and no console error", async () => {
     const mouse = await page.textContent('#bh-na [data-na="mouse"]');
@@ -890,7 +1435,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     out.csp = window.__csp;
     return out;
   });
-  const auditRoutes = () => ["dashboard", "transactions", `transactions/${triaged}`, "scam", "behaviour", "network?account=MULE01&bank=0200", "alerts", `alerts/${triaged}`,
+  const auditRoutes = () => ["dashboard", "transactions", `transactions/${triaged}`, "scam", "scam/screening", "behaviour", "network?account=MULE01&bank=0200", "alerts", `alerts/${triaged}`,
     "investigations", `investigations/${caseId}`, `assistant/${caseId}`, "reports", `reports/${caseId}`, "pilot"];
   for (const theme of ["light", "dark"]) {
     await check(`audit (${theme} theme): every route is console-error-free, CSP-clean, labelled, named, AA contrast and fits the width`, async () => {
@@ -915,34 +1460,25 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     });
   }
 
-  await check("audit: the CSP header is set on the app and the legacy pages keep working", async () => {
+  await check("audit: the CSP header is set on the app and every page route still answers", async () => {
     const r = await page.request.get(BASE + "/app");
     const csp = r.headers()["content-security-policy"] || "";
     assert(/script-src 'self'/.test(csp) && !/unsafe-inline'[^;]*script|script-src[^;]*unsafe/.test(csp), "CSP: " + csp);
     for (const href of ["/", "/console", "/investigate", "/report", "/docs", "/openapi.json", "/favicon.svg"]) assert((await page.request.get(BASE + href)).ok(), href);
   });
 
-  // S1: the four older pages run under their own CSP, with their scripts and styles in /assets/legacy. Each still works:
-  // its script draws the page, one action reaches the API, and no CSP violation or console error is raised.
-  await check("legacy pages: CSP set, no inline script, no violation or console error, behaviour kept", async () => {
-    const legacy = [
-      ["/", async () => { await page.waitForSelector("#bars .bar"); await page.waitForSelector(".scroll-progress", {state: "attached"}); }],
-      ["/console", async () => { await page.click("#msgSamples button.s"); await page.waitForFunction(() => /risk \d/.test(document.querySelector("#msgRes")?.textContent || ""), null, {timeout: 10000}); }],
-      ["/investigate", async () => { await page.waitForFunction(() => document.querySelectorAll("#who option").length > 1); await page.click("[data-preset]");
-        await page.click("#bAssess"); await page.waitForFunction(() => /^\d+$/.test(document.querySelector("#rScore")?.textContent.trim() || ""), null, {timeout: 10000}); }],
-      ["/report", async () => { await page.waitForSelector("#amlTable tbody tr"); }],
-    ];
+  // The retired Live Console and Investigator pages answer 302 to the workspace section that replaced each.
+  await check("retired pages: /console and /investigate redirect (302) to the workspace and land under the app CSP with no console error", async () => {
     const bad = [];
-    for (const [href, works] of legacy) {
+    for (const [href, to, hash] of [["/console", "/app#/dashboard", "#/dashboard"], ["/investigate", "/app#/alerts", "#/alerts"]]) {
+      const r = await page.request.get(BASE + href, {maxRedirects: 0});
+      if (r.status() !== 302 || r.headers()["location"] !== to) bad.push(`${href}: ${r.status()} ${r.headers()["location"]}`);
       errors.length = 0;
-      const r = await page.goto(BASE + href);
-      const csp = r.headers()["content-security-policy"] || "";
-      if (!/script-src 'self';/.test(csp) || /script-src[^;]*unsafe/.test(csp)) bad.push(`${href}: CSP ${csp || "missing"}`);
-      if (await page.locator("script:not([src])").count()) bad.push(`${href}: inline script`);
-      if (await page.locator("style").count()) bad.push(`${href}: inline <style>`);
-      await works().catch((e) => bad.push(`${href}: ${e.message.split("\n")[0]}`));
+      await page.goto(BASE + href);
+      await page.waitForFunction((h) => location.pathname === "/app" && location.hash === h, hash, {timeout: 10000}).catch(() => bad.push(`${href}: did not land on ${to}`));
+      await page.waitForSelector("#main > *:not([role=status])", {timeout: 10000});
       await page.waitForTimeout(300);
-      const v = await page.evaluate(() => window.__csp);
+      const v = await page.evaluate(() => window.__csp || []);
       if (v.length) bad.push(`${href}: CSP violation ${v.join(", ")}`);
       if (errors.length) bad.push(`${href}: console ${errors.join(" | ")}`);
     }
@@ -1040,11 +1576,16 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("#bh-pf button[type=submit]");
     await said("#bh-pout", /Amount must be a number of 0 or more/);
     await page.fill("#bh-df [name=normal]", "12");
+    await page.fill("#bh-df [name=duress]", "0852");
     await page.click("#bh-dreg");
     await said("#bh-dout", /PINs are 4 to 6 digits/);
     await page.click("#bh-reset");
     await page.click("#bh-check");
     await said("#bh-tout", /Type the sentence first/);
+    await page.click("[data-sample=genuine]");
+    await page.fill("#bh-of [name=age]", "4.5");
+    await page.click("#bh-of button[type=submit]");
+    await said("#bh-oout", /Customer age must be a whole number/);
   });
 
   await check("audit: every remaining control is exercised once (dashboard buckets, theme, filters, zoom, tabs, presets, pickers)", async () => {
@@ -1190,10 +1731,30 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     demoTxn = await page.locator("#tx-table tbody td:nth-child(2) a").first().getAttribute("href");
     await page.click(`#tx-table a[href="${demoTxn}"]`);
     await page.waitForSelector(".risk-box");
-    assert(await page.locator(".bars .bar-row").count() > 0, "SHAP rows");
+    assert(await page.locator(".shap-list progress.shap").count() > 0, "SHAP rows");
     assert(await page.locator(".banner.demo").count() === 1, "demo banner");
     // 503 only from the report check's simulated audit outage, 422 from the refused malformed inputs, 404 from the unknown account
     // the audit searches for, 409 from the replayed nonce
+    const real = errors.filter((e) => !/status of (401|403|400|404|409|422|503)/.test(e));
+    assert(real.length === 0, real.join(" | "));
+  });
+
+  await check("dashboard: demo replay loads history, streams, pauses and shows the cascade, truth and mule fixture", async () => {
+    await page.goto(BASE + "/app#/dashboard");
+    await page.waitForSelector("#dm-reset");
+    assert(await page.isDisabled("#dm-run"), "stream waits for the history");
+    await page.click("#dm-reset");
+    await page.waitForFunction(() => /History loaded/.test(document.querySelector("#dm-status")?.textContent || ""), null, {timeout: 120000});
+    await page.click("#dm-run");
+    await page.waitForFunction(() => document.querySelector("#dm-funnel li b")?.textContent !== "0", null, {timeout: 120000});
+    if (await page.isEnabled("#dm-pause")) await page.click("#dm-pause");
+    await page.waitForFunction(() => /paused|finished/.test(document.querySelector("#dm-status")?.textContent || ""), null, {timeout: 120000});
+    assert(/\/ \d/.test(await page.textContent("#dm-truth li:nth-child(3) b")), "ground-truth line");
+    await page.click("#dm-mule");
+    await page.waitForSelector("#dm-mule-out");
+    assert(/victims pay/.test(await page.textContent("#dm-mule-out")), "mule fixture summary");
+    assert(await page.locator("#dm-err").count() === 0, "replay error");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes");
     const real = errors.filter((e) => !/status of (401|403|400|404|409|422|503)/.test(e));
     assert(real.length === 0, real.join(" | "));
   });
