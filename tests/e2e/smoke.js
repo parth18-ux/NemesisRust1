@@ -950,10 +950,10 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const body = [
       sse("meta", {run_id: "r1", conversation_id: "conv-1", provider: "anthropic", model: "claude-opus-5-5", model_version: "v", task: "copilot"}),
       sse("tool_call", {id: "t1", name: "api_get", args: {path: "/v2/alerts/A00001/evidence"}}),
-      sse("tool_result", {id: "t1", ok: true, summary: "GET /v2/alerts/A00001/evidence: HTTP 200, 90 bytes", refs: ["A00001", "evt-9"]}),
+      sse("tool_result", {id: "t1", ok: true, summary: "GET /v2/alerts/A00001/evidence: HTTP 200, 90 bytes", refs: ["A00001", "ev-9"]}),
       sse("delta", {text: "Held for two reasons."}),
-      sse("statement", {id: "s1", type: "observed_fact", text: "Sent to a new payee.", sources: ["evt-9"]}),
-      sse("statement", {id: "s2", type: "model_output", text: "Scored 0.91 <img src=x onerror=alert(1)>.", sources: ["A00001", "evt-9"]}),
+      sse("statement", {id: "s1", type: "observed_fact", text: "Sent to a new payee.", sources: ["ev-9"]}),
+      sse("statement", {id: "s2", type: "model_output", text: "Scored 0.91 <img src=x onerror=alert(1)>.", sources: ["A00001", "ev-9"]}),
       sse("statement", {id: "s3", type: "recommendation", text: "Call the customer.", sources: ["A00001"]}),
       sse("usage", {input_tokens: 10, output_tokens: 5, tool_calls: 1}),
       sse("done", {ledger_seq: 1, output_sha256: "x", conversation_id: "conv-1", statements: 3, statements_dropped: 0}),
@@ -970,7 +970,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator(".cp-statements li").count() === 3, "three statements");
     assert((await page.locator(".cp-statements .nb").allTextContents()).join("|") === "Fact|Model output|Recommendation", "statement types");
     const cites = await page.locator(".cp-cites a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-    assert(cites.join(" ") === "#/transactions/evt-9 #/alerts/A00001", "citation links: " + cites);
+    assert(cites.join(" ") === "#/transactions/ev-9 #/alerts/A00001", "citation links: " + cites);
     assert(await page.locator(".cp-statements li:nth-child(2) .cp-ref").count() === 2, "second statement cites two sources");
     assert((await page.textContent(".cp-looked summary")).includes("What I looked at (1)"), "tool list");
     assert((await page.textContent("#cp-model")).includes("anthropic · claude-opus-5-5"), "provider and model");

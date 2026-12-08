@@ -21,10 +21,10 @@ beforeEach(() => {
 const ANSWER = sse([
   ["meta", {run_id: "r", conversation_id: "c1", provider: "anthropic", model: "claude-opus-5-5", model_version: "m", task: "copilot"}],
   ["tool_call", {id: "t1", name: "api_get", args: {path: "/v2/alerts/A00001/evidence"}}],
-  ["tool_result", {id: "t1", ok: true, summary: "GET /v2/alerts/A00001/evidence: HTTP 200, 120 bytes", refs: ["A00001", "evt-9"]}],
+  ["tool_result", {id: "t1", ok: true, summary: "GET /v2/alerts/A00001/evidence: HTTP 200, 120 bytes", refs: ["A00001", "ev-9"]}],
   ["delta", {text: "The payment was held "}], ["delta", {text: "for three reasons."}],
-  ["statement", {id: "s1", type: "observed_fact", text: "Sent to a new payee.", sources: ["evt-9"]}],
-  ["statement", {id: "s2", type: "model_output", text: "Scored <b>0.91</b>.", sources: ["A00001", "evt-9"]}],
+  ["statement", {id: "s1", type: "observed_fact", text: "Sent to a new payee.", sources: ["ev-9"]}],
+  ["statement", {id: "s2", type: "model_output", text: "Scored <b>0.91</b>.", sources: ["A00001", "ev-9"]}],
   ["statement", {id: "s3", type: "recommendation", text: "Call the customer.", sources: ["ledger #12"]}],
   ["usage", {input_tokens: 100, output_tokens: 20, tool_calls: 1}],
   ["done", {ledger_seq: 12, output_sha256: "x", conversation_id: "c1", statements: 3, statements_dropped: 1}],
@@ -65,10 +65,10 @@ describe("a streamed answer", () => {
     next.push(() => reply(ANSWER));
     await ask("q", ctx);
     const t = chat.get().turns[0];
-    expect(numbered(t.statements).list).toEqual(["evt-9", "A00001", "ledger #12"]);
+    expect(numbered(t.statements).list).toEqual(["ev-9", "A00001", "ledger #12"]);
     const h = html(t);
     for (const label of [">Fact<", ">Model output<", ">Recommendation<", "What I looked at (1)"]) expect(h).toContain(label);
-    expect(h).toContain('href="#/transactions/evt-9"');
+    expect(h).toContain('href="#/transactions/ev-9"');
     expect(h).toContain('href="#/alerts/A00001"');
     expect(h).toContain('href="#/investigations?focus=ledger-12"');
     expect(h).toContain('aria-label="citation 2"');
@@ -85,6 +85,9 @@ describe("a streamed answer", () => {
     expect(citation("ledger seq 5", "INV-1").href).toBe("#/investigations/INV-1?focus=ledger-5");
     expect(citation("GET /v2/dashboard")).toEqual({label: "GET /v2/dashboard", href: null});
     expect(citation("two words <x>").href).toBeNull();
+    expect(citation("D-0123456789abcdef").href).toBe("#/transactions/D-0123456789abcdef");
+    expect(citation("GET /v2/transactions/ev-3").label).toBe("payment ev-3");
+    expect(citation("risk-score")).toEqual({label: "risk-score", href: null}); // a bare token is not called a payment
   });
 
   it("builds the context from the route", () => {

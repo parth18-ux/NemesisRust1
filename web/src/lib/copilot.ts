@@ -57,7 +57,7 @@ export function numbered(statements: Statement[]): {list: string[]; of: (s: Stat
 const enc = encodeURIComponent;
 /**
  * What a cited source is and where it lives. A source is an id the model's own reads returned (an alert, case or payment id) or
- * `GET <path>` for a whole read; ledger entries are "ledger #N". Unknown shapes get a label and no link.
+ * `GET <path>` for a whole read; ledger entries are "ledger #N". Unknown shapes get a plain label and no link.
  */
 export function citation(src: string, caseId = ""): {label: string; href: string | null} {
   const get = /^GET (\/v2\/[^?]*)/.exec(src);
@@ -73,7 +73,8 @@ export function citation(src: string, caseId = ""): {label: string; href: string
   if (led) return {label: `ledger #${led[1]}`, href: `#/investigations${caseId ? "/" + enc(caseId) : ""}?focus=${enc("ledger-" + led[1])}`};
   if (/^(INV|CASE)-/.test(src)) return {label: `case ${src}`, href: `#/investigations/${enc(src)}`};
   if (/^A\d+$/.test(src)) return {label: `alert ${src}`, href: `#/alerts/${enc(src)}`};
-  if (/^[\w.:-]{1,128}$/.test(src)) return {label: `payment ${src}`, href: `#/transactions/${enc(src)}`};
+  // payment ids as /v2/transactions/{id} returns them: a live event "ev-<n>" or a demo-stream "D-<16 hex>"; any other token is a plain label
+  if (/^(ev-[\w.:-]{1,125}|D-[0-9a-f]{16})$/.test(src)) return {label: `payment ${src}`, href: `#/transactions/${enc(src)}`};
   return {label: src.slice(0, 60), href: null};
 }
 
