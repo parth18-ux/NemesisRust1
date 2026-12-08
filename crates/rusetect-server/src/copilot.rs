@@ -62,11 +62,11 @@ Write plain text, no HTML or markdown.";
 
 /// A statement type the copilot may emit: the narrative draft's types (rusetect::narrative::TYPES) except
 /// `analyst_conclusion`, which only an analyst writes, plus `recommendation`.
-fn statement_type(t: &str) -> bool {
+pub(crate) fn statement_type(t: &str) -> bool {
     t == "recommendation" || (t != "analyst_conclusion" && rusetect::narrative::TYPES.contains(&t))
 }
 
-fn tools() -> Vec<Tool> {
+pub(crate) fn tools() -> Vec<Tool> {
     let types: Vec<&str> = rusetect::narrative::TYPES.iter().copied().chain(["recommendation"]).filter(|t| statement_type(t)).collect();
     vec![
         Tool { name: "api_get".into(),
@@ -252,7 +252,7 @@ impl Redactor {
     /// History stored unredacted (every earlier target could see identifiers), about to go to a target that may not:
     /// learn the identifiers in its tool results, then rewrite every part. A cut tool body (not valid JSON, so its
     /// identifier keys cannot be read) is withheld, and provider-specific opaque blocks are dropped.
-    fn history(&mut self, msgs: &mut [Message]) {
+    pub(crate) fn history(&mut self, msgs: &mut [Message]) {
         for m in msgs.iter_mut() {
             m.parts.retain(|p| !matches!(p, Part::Opaque { .. }));
             for p in &mut m.parts {
@@ -277,11 +277,11 @@ impl Redactor {
     }
 
     /// Whether `s` contains a known identifier.
-    fn mentions(&self, s: &str) -> bool {
+    pub(crate) fn mentions(&self, s: &str) -> bool {
         self.tokens.values().any(|o| s.contains(o.as_str()))
     }
 
-    fn restore_json(&self, v: &Value) -> Value {
+    pub(crate) fn restore_json(&self, v: &Value) -> Value {
         match v {
             Value::String(s) => Value::String(self.restore(s)),
             Value::Array(a) => Value::Array(a.iter().map(|x| self.restore_json(x)).collect()),
@@ -312,13 +312,13 @@ impl Restoring {
 }
 
 /// Model text as plain text: angle brackets become look-alikes, so no tag survives even if a page inserts it as HTML.
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     s.replace('<', "\u{2039}").replace('>', "\u{203a}")
 }
 
 // ---------------------------------------------------------------- tools
 
-fn id_segment(s: &str) -> bool {
+pub(crate) fn id_segment(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))
 }
 
@@ -370,6 +370,32 @@ pub async fn dispatch(app: &AppRef, caller: &Caller, method: &str, path: &str) -
     })
 }
 
+/// One `api_get` call: (content for the model, ok, summary for the caller, refs this result adds)
+pub(crate) async fn api_get(app: &AppRef, caller: &Caller, red: &mut Redactor, redact: bool, args: &Value) -> (String, bool, String, Vec<String>) {
+    let path = args["path"].as_str().unwrap_or("");
+    let method = args["method"].as_str().unwrap_or("GET");
+    match dispatch(app, caller, method, path).await {
+        Err(why) => (format!("refused: {why}"), false, format!("refused: {why}"), vec![]),
+        Ok((status, body)) => {
+            let ok = (200..300).contains(&status);
+            let mut ids = BTreeSet::new();
+            if ok {
+                collect_ids(&body, &mut ids);
+                ids.insert(format!("GET {path}"));
+            }
+            let shown = if redact { red.json(&body) } else { body };
+            let full = shown.to_string();
+            let text = cut(&full, TOOL_RESULT_BYTES);
+            let truncated = text.len() < full.len();
+            let refs: Vec<String> = ids.into_iter().collect();
+            let hidden_refs: Vec<String> = refs.iter().map(|r| if redact { red.text(r) } else { r.clone() }).collect();
+            let content = format!("HTTP {status}{}\nrefs you may cite: {}\n{text}", if truncated { " (cut at 32 KB)" } else { "" },
+                                  serde_json::to_string(&hidden_refs).unwrap_or_default());
+            (content, ok, format!("GET {path}: HTTP {status}, {} bytes{}", full.len(), if truncated { ", cut at 32 KB" } else { "" }), refs)
+        }
+    }
+}
+
 /// Ids a statement may cite: values of id fields in a tool result.
 fn collect_ids(v: &Value, out: &mut BTreeSet<String>) {
     match v {
@@ -391,7 +417,7 @@ fn collect_ids(v: &Value, out: &mut BTreeSet<String>) {
 }
 
 /// `s` cut to at most `n` bytes on a character boundary.
-fn cut(s: &str, n: usize) -> &str {
+pub(crate) fn cut(s: &str, n: usize) -> &str {
     let mut i = n.min(s.len());
     while !s.is_char_boundary(i) {
         i -= 1;
@@ -531,6 +557,18 @@ struct Sel {
     id: String,
 }
 
+/// Redact unless every target that could answer (the whole fallback chain) is named in [`ALLOW_PII`].
+pub(crate) fn redact_for(chain: &[Target]) -> bool {
+    let allow: Vec<String> = std::env::var(ALLOW_PII).unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    !chain.iter().all(|t| allow.contains(&t.provider))
+}
+
+/// Caller identity of a request, for tool calls made on its behalf.
+pub(crate) fn caller_of(parts: &axum::http::request::Parts) -> Caller {
+    Caller { key: header(&parts.headers, "x-analyst-key"), peer: parts.extensions.get::<ConnectInfo<SocketAddr>>().copied(),
+             forwarded: parts.headers.get("x-forwarded-for").cloned() }
+}
+
 fn parse(b: &[u8]) -> Result<Ask, ApiError> {
     let a: Ask = serde_json::from_slice(b).map_err(|e| ApiError::new(422, format!("body: {e}")))?;
     let n = a.message.trim().chars().count();
@@ -544,7 +582,7 @@ fn parse(b: &[u8]) -> Result<Ask, ApiError> {
     Ok(a)
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     format!("{:032x}", rand::random::<u128>())
 }
 
@@ -578,15 +616,14 @@ impl From<ApiError> for Refusal {
     }
 }
 
-fn handles(app: &AppRef) -> (Option<Arc<Router>>, Option<Arc<Durable>>) {
+pub(crate) fn handles(app: &AppRef) -> (Option<Arc<Router>>, Option<Arc<Durable>>) {
     let s = app.state.lock().unwrap_or_else(|p| p.into_inner());
     (s.ai_router.clone(), s.live.redis.clone())
 }
 
 async fn start(app: AppRef, req: Request) -> Result<Response, Refusal> {
     let (parts, body) = req.into_parts();
-    let caller = Caller { key: header(&parts.headers, "x-analyst-key"), peer: parts.extensions.get::<ConnectInfo<SocketAddr>>().copied(),
-                          forwarded: parts.headers.get("x-forwarded-for").cloned() };
+    let caller = caller_of(&parts);
     let (router, redis) = handles(&app);
     let not_configured = || Refusal::Json(PyJson(StatusCode::SERVICE_UNAVAILABLE, json!({"ai": "not_configured"})));
     let router = router.ok_or_else(not_configured)?;
@@ -614,9 +651,7 @@ async fn start(app: AppRef, req: Request) -> Result<Response, Refusal> {
         }
         None => (new_id(), Conv { analyst, ..Default::default() }),
     };
-    let allow: Vec<String> = std::env::var(ALLOW_PII).unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-    // redact unless every target that could answer (the whole fallback chain) may see identifiers
-    let redact = !chain.iter().all(|t| allow.contains(&t.provider));
+    let redact = redact_for(&chain);
     let (tx, rx) = mpsc::channel::<Event>(64);
     let turn = Turn { app, router, redis, caller, conv_id, conv, redact, sink: Sink(tx), _slot: slot };
     tokio::spawn(turn.run(ask));
@@ -761,7 +796,7 @@ impl Turn {
                                                              false, "refused: tool call limit".to_string(), vec![]),
                     "api_get" => {
                         calls += 1;
-                        self.api_get(&shown_args).await
+                        api_get(&self.app, &self.caller, &mut self.conv.redactor, self.redact, &shown_args).await
                     }
                     "answer" => {
                         answered = true;
@@ -809,48 +844,31 @@ impl Turn {
                                       "statements": statements, "statements_dropped": dropped})).await
     }
 
-    /// (content for the model, ok, summary for the caller, refs this result adds)
-    async fn api_get(&mut self, args: &Value) -> (String, bool, String, Vec<String>) {
-        let path = args["path"].as_str().unwrap_or("");
-        let method = args["method"].as_str().unwrap_or("GET");
-        match dispatch(&self.app, &self.caller, method, path).await {
-            Err(why) => (format!("refused: {why}"), false, format!("refused: {why}"), vec![]),
-            Ok((status, body)) => {
-                let ok = (200..300).contains(&status);
-                let mut ids = BTreeSet::new();
-                if ok {
-                    collect_ids(&body, &mut ids);
-                    ids.insert(format!("GET {path}"));
-                }
-                let shown = if self.redact { self.conv.redactor.json(&body) } else { body };
-                let full = shown.to_string();
-                let text = cut(&full, TOOL_RESULT_BYTES);
-                let truncated = text.len() < full.len();
-                let refs: Vec<String> = ids.into_iter().collect();
-                let hidden_refs: Vec<String> = refs.iter().map(|r| self.hide(r)).collect();
-                let content = format!("HTTP {status}{}\nrefs you may cite: {}\n{text}", if truncated { " (cut at 32 KB)" } else { "" },
-                                      serde_json::to_string(&hidden_refs).unwrap_or_default());
-                (content, ok, format!("GET {path}: HTTP {status}, {} bytes{}", full.len(), if truncated { ", cut at 32 KB" } else { "" }), refs)
-            }
-        }
-    }
-
-    /// Emit the statements whose every source was returned by a tool call in this turn; (kept, dropped).
+    /// Emit the statements that pass [`check_statements`]; (kept, dropped).
     async fn statements(&self, args: &Value, refs: &BTreeSet<String>) -> Result<(usize, usize), Gone> {
-        let (mut kept, mut dropped) = (0, 0);
-        for s in args["statements"].as_array().into_iter().flatten() {
-            let (ty, text) = (s["type"].as_str().unwrap_or(""), s["text"].as_str().unwrap_or("").trim());
-            let sources: Vec<&str> = s["sources"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            let supported = !sources.is_empty() && sources.iter().all(|x| refs.contains(*x));
-            if !statement_type(ty) || text.is_empty() || text.len() > 2000 || !supported {
-                dropped += 1;
-                continue;
-            }
-            kept += 1;
-            self.sink.send("statement", json!({"id": format!("s{kept}"), "type": ty, "text": plain(text), "sources": sources})).await?;
+        let (kept, dropped) = check_statements(args, refs);
+        for (i, s) in kept.iter().enumerate() {
+            self.sink.send("statement", json!({"id": format!("s{}", i + 1), "type": s.0, "text": plain(&s.1), "sources": s.2})).await?;
         }
-        Ok((kept, dropped))
+        Ok((kept.len(), dropped))
     }
+}
+
+/// The source check ("never invent evidence"): keep a statement whose type is a model type, with 1 to 2000 bytes of
+/// text, and whose every source is in `refs`; ((type, text, sources) kept, number dropped).
+pub(crate) fn check_statements(args: &Value, refs: &BTreeSet<String>) -> (Vec<(String, String, Vec<String>)>, usize) {
+    let (mut kept, mut dropped) = (vec![], 0);
+    for s in args["statements"].as_array().into_iter().flatten() {
+        let (ty, text) = (s["type"].as_str().unwrap_or(""), s["text"].as_str().unwrap_or("").trim());
+        let sources: Vec<String> = s["sources"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        let supported = !sources.is_empty() && sources.iter().all(|x| refs.contains(x));
+        if !statement_type(ty) || text.is_empty() || text.len() > 2000 || !supported {
+            dropped += 1;
+        } else {
+            kept.push((ty.to_string(), text.to_string(), sources));
+        }
+    }
+    (kept, dropped)
 }
 
 #[cfg(test)]

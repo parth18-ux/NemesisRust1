@@ -360,3 +360,96 @@ provider; the `ai_output` entry; a provider switch mid-conversation (history kep
 restored); an `answer` in the same message as the `api_get` it cites (dropped); a conversation that turns redaction
 on (no identifier from the unredacted turn reaches the next provider); plain `tool_call` args; a prompt injection in a case title (no write, only in a tool result); the tool-call limit; a provider error;
 and, with Redis, the stored conversation and its TTL.
+
+## 5. Agentic investigation runs (AI-05)
+
+`crates/rusetect-server/src/runs.rs` turns an analyst's objective into a run the model plans and then carries out a
+few steps at a time. It reuses the copilot's pieces rather than its own: the read-only GET dispatcher (`api_get`,
+`check_tool`, `dispatch`), redaction (`Redactor`), the statement source check (`check_statements`) and the
+`ai_output` ledger entry. Runs use the `investigation` profile (tools, structured, citations) through the router, so
+fallback, breakers, accounting and the daily budget apply; without that route every run call answers
+`503 {"ai":"not_configured"}`.
+
+### Routes
+
+| Route | Who | What |
+|---|---|---|
+| `POST /api/v2/ai/runs` | analyst or supervisor, `X-Nonce` | body `{"objective": "<1 to 2000 characters>", "case_id"?}`; the model plans at once (one call with a `plan` tool); answers the run, `planned`, or `failed` (`no_plan`, `ai_refused`) |
+| `GET /api/v2/ai/runs/{run_id}` | any role | the run |
+| `POST .../{run_id}/advance` | analyst or supervisor, `X-Nonce` | at most `STEPS_PER_ADVANCE` (5) model calls or `ADVANCE_SECONDS` (60), then the run is saved and returned; a provider error answers the router's error (`ai_unavailable`, ...) with the saved run under `run`, and the run stays `running` |
+| `POST .../{run_id}/pause`, `/resume`, `/cancel` | analyst or supervisor, `X-Nonce` | status changes; `409` from a status that does not allow it |
+| `POST .../{run_id}/checkpoints/{checkpoint_id}/approve`, `/reject` | analyst or supervisor, `X-Nonce` | decide a pending proposal |
+
+The analyst or supervisor role is checked by the gate and again in the handler, so demo mode is covered too.
+
+The run: `{run_id, objective, case_id, status, created_by, created_at, updated_at, plan[{intent, tool}], steps[{n,
+tool, args, ok, error?, refs[]}], checkpoints[{id, kind, detail, status, request, decided_by}], summary{statements[]},
+limits, usage{input_tokens, output_tokens, model_calls, tool_calls}, provenance{plan, summary: {ledger_seq,
+output_sha256}}, error}`. A step is one tool call; `n` is the model call that made it.
+
+Statuses: `planned` -> `running` <-> `paused`; `running` -> `awaiting_approval` (a proposal is pending; it goes back to
+`running` once every checkpoint is decided) -> `completed` (the model called `finish`) | `cancelled` | `failed`
+(`step_limit`, `run_token_budget`, `ai_refused`, `max_tokens`). Only `planned` and `running` runs advance.
+
+### State and instances
+
+A run is stored as JSON at `{prefix}ai:run:{id}` in Redis for `RUN_TTL_S` (7 days), with its conversation in the
+provider-neutral format and its placeholder map, or without Redis in this instance's memory (at most 1,000, oldest
+dropped first). Each `advance` reads it, works, and saves it, so a run never needs one long request (it fits serverless
+timeouts) and with Redis any instance continues it. One call at a time works on a run: `advance`, the status changes
+and the checkpoint decisions take a lease (`{prefix}ai:run:{id}:lease`, `SET NX`, 180 s; a process-wide set without
+Redis) and answer `409` while another holds it.
+
+### Keys and roles
+
+The run stores the SHA-256 of its creator's key, never the key. Every read a run makes goes through the dispatcher with
+the key of whoever calls `advance` now, and the gate decides as over HTTP. So a viewer cannot advance a run to read
+more than a viewer may (they cannot call `advance` at all), and a run cannot outlive its creator's permissions: once a
+key is revoked, nothing the run does uses it. Any analyst or supervisor may read, advance or decide on any run.
+
+### Tools
+
+| Tool | Effect |
+|---|---|
+| `api_get {path}` | the copilot's read: GET only, on the copilot allowlist, in-process with the current caller's key; the result is redacted and cut at 32 KB; its ids and `GET <path>` become refs the summary may cite |
+| `propose_action {action, target?, body, reason}` | a checkpoint, never a write. `open_case` (body: `title`, `alert_ids`, optional `priority`, `summary`) -> `POST /api/v2/investigations`; `comment` (target: case id, body: `text`) -> `POST /api/v2/investigations/{id}/actions` with `action: comment`; `triage` (target: alert id, body: any of `assignee`, `priority`, `state`, `sla_hours`, `comment`) -> `POST /api/v2/alerts/{id}/triage`. Payment decisions (`release`, `verify`, `hold`, `approve_block`) and `approve_close` are refused, as the action or as any value in the body, and no checkpoint is made |
+| `finish {statements}` | ends the run: the statements pass the copilot's source check against refs api_get returned earlier in the run (not in the same model message), are made plain text and become `summary.statements` |
+
+Any other tool name gets an error result. A proposal leaves the run `awaiting_approval`. `approve` marks the
+checkpoint approved and answers `{checkpoint, request: {method, path, body}, executed: false}`: the analyst sends that
+request through the normal API with their own key and a fresh nonce if they agree, so the route's own checks
+(role, nonce, four-eyes) apply. The server never replays it. The decision is added to the conversation, so the model
+sees it on the next advance.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| model calls after the plan | `MAX_STEPS` (20); the run fails with `step_limit` after that |
+| tool calls per run | `MAX_TOOL_CALLS` (40); later calls get an error result |
+| tokens per run | `RUN_TOKENS` (200,000 input plus output over every call), on top of `RUSETECT_AI_DAILY_TOKENS` |
+| per advance | 5 model calls or 60 s (no new call starts after the deadline) |
+| tool result seen by the model | 32 KB |
+| output per call | 4,096 tokens; a call stopped at that cap fails the run and its tools never run |
+
+### Safety and provenance
+
+The system prompts are constants; the objective goes in the user message and tool output in tool results, and the
+prompts say both are data. An injected instruction has nothing that writes to call: reads are GETs, proposals are only
+checkpoints, and payment decisions cannot even be proposed. Identifiers are redacted as in the copilot unless every
+target of the `investigation` chain is in `RUSETECT_AI_ALLOW_PII`. The plan and the summary each append an `ai_output`
+ledger entry (`task` `agent_plan` and `agent_summary`, `run_id` the run's id; hashes, ids and usage only), whose
+`ledger_seq` and `output_sha256` are under `provenance`.
+
+### Tests
+
+`runs.rs`: payment decisions and `approve_close` refused as proposals (also inside a body), malformed proposals,
+the request each proposal maps to, a view without the conversation or key hash. `security.rs`: the gate refuses viewer
+and channel keys on every run POST. `tests/runs.rs` with `MockProvider` scripts: `503` before configuration; `401`,
+`403` for viewer and channel on create, advance and approve, `409` without a nonce, `422`; the full lifecycle (plan,
+read, a refused off-list read, a proposal, approval that executes nothing, finish with unsourced statements dropped,
+plan and summary ledger entries, no identifier reaching the provider, the decision reaching the model); pause, resume
+and cancel; 5 model calls per advance; 40 tool calls then refusals and the 20-step failure; payment-decision proposals
+refused with no checkpoint; a prompt injection in a case title (only in a tool result, no write, only `ai_output`
+entries); a model that does not plan; memory runs not visible to another instance; and, with Redis, a run created on
+one instance and completed on another, its TTL, the lease given back, and `409` while a lease is held.

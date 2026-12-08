@@ -15,7 +15,8 @@ Every `/api` request passes `require_key` (`crates/rusetect-server/src/lib.rs`),
 * otherwise a route in `PUBLIC_API` is open, anything else needs a known `X-Analyst-Key` (compared in constant time,
   `lookup`), and the role sets the reach: any role reads, a write needs `channel` or above, a review, triage, case or
   consortium publish needs `analyst` or `supervisor`, `/v2/demo/*` needs `supervisor`, and `POST /v2/ai/copilot`, a
-  read whose tools pass this gate again with the caller's key, is open to any role. A write route not named in
+  read whose tools pass this gate again with the caller's key, is open to any role, while every `POST /v2/ai/runs*`
+  (agentic runs: create, advance, pause, resume, cancel, checkpoint decisions) needs `analyst` or `supervisor`. A write route not named in
   the rule falls to the channel rule, so a new route is never open to a viewer.
 
 Handlers add their own checks on top (nonce, four-eyes, assignment rules, and `require_reader` on every read that names
@@ -87,6 +88,14 @@ static files, which need no key.
 | GET | `/api/v2/ai/config` | 401 | 403 | 403 | 403 | yes | supervisor, also in demo mode |
 | PUT | `/api/v2/ai/config` | 401 | 403 | 403 | 403 | yes | supervisor; `403 demo_route_refused` in demo mode (the demo publishes its keys); `X-Nonce`; `revision` compare-and-set; checked against the registry; `ai_config_changed` ledger entry |
 | POST | `/api/v2/ai/copilot` | 401 | yes | yes | yes | yes | any role (a read); `X-Nonce`; `503` without a reasoning route; its tools are allowlisted GETs run with the caller's own key, so the gate applies again |
+| POST | `/api/v2/ai/runs` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `503` without an investigation route; the model plans at once |
+| GET | `/api/v2/ai/runs/{run_id}` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; no conversation or key hash in the answer |
+| POST | `/api/v2/ai/runs/{run_id}/advance` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; at most 5 model calls or 60 s; its reads are allowlisted GETs with the caller's own key; it never writes; `409` when not runnable or leased |
+| POST | `/api/v2/ai/runs/{run_id}/pause` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `409` from a status that cannot pause |
+| POST | `/api/v2/ai/runs/{run_id}/resume` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `409` unless paused |
+| POST | `/api/v2/ai/runs/{run_id}/cancel` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `409` once ended |
+| POST | `/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; marks the proposal approved and returns its request; the server never sends it |
+| POST | `/api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce` |
 | GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | always `404` |
 | POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | always `404` |
 | GET | `/` | open | open | open | open | open | page or file, no key |

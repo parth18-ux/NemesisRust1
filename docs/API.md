@@ -15,6 +15,8 @@ review desk already hold, and each response says where it came from.
 | `GET /api/v2/dashboard`, `/alerts`, `/transactions`, `/transactions/{id}`, `/graph`, `/investigations`, `/investigations/{id}`, `/investigations/{id}/narrative`, `/messages`, `/whoami` | open (`/whoami` needs a key) | `X-Analyst-Key` of any role (viewer, channel, analyst, supervisor); else `401` |
 | `POST /api/v2/alerts/{id}/triage`, `/investigations`, `/investigations/{id}/actions` | a demo analyst or supervisor key | analyst or supervisor key; viewer and channel get `403`, no key `401` |
 | `POST /api/v2/ai/copilot` | open (needs AI configured) | `X-Analyst-Key` of any role and a fresh `X-Nonce`; its tools read with the same key |
+| `POST /api/v2/ai/runs`, `/ai/runs/{id}/advance`, `/pause`, `/resume`, `/cancel`, `/checkpoints/{cid}/approve`, `/reject` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key and a fresh `X-Nonce`; viewer and channel `403`; reads during `advance` use the caller's key |
+| `GET /api/v2/ai/runs/{id}` | open | `X-Analyst-Key` of any role |
 | `POST /api/v2/demo/reset`, `/demo/next` | open | refused to every role: `403` with `detail.code` `demo_route_refused` for a supervisor (the reset would clear the audit log), `403` for other roles, no key `401` |
 
 Writes also need a fresh `X-Nonce` (8 to 128 characters, not seen in the last 10 minutes; `409` otherwise), as a review
@@ -277,6 +279,18 @@ or `error`). The model reads only through the allowlisted GET routes of this pag
 with the caller's own key, writes nothing, and every statement it keeps cites an id or route a read returned in the
 same turn. `503 {"ai":"not_configured"}` without an AI route. Text is plain (no HTML). Full contract, limits and
 redaction: [AI.md](AI.md) section 4.
+
+## Agentic runs: /api/v2/ai/runs
+
+`POST /api/v2/ai/runs` with `{"objective", "case_id"?}` creates a run and the model plans it at once; the answer is
+the run. `POST .../{run_id}/advance` runs at most 5 model calls or 60 s and saves the run, so a run continues over
+several calls on any instance (state in Redis `ai:run:{id}`). `GET .../{run_id}` returns `{run_id, objective,
+status, plan[], steps[{n, tool, args, ok, error?, refs[]}], checkpoints[{id, kind, detail, status, request}],
+summary{statements[]}, limits, usage, provenance}`. `pause`, `resume`, `cancel` change the status. The model only
+reads (the copilot's GET allowlist, with the key of whoever calls `advance`) and proposes writes: a proposal is a
+checkpoint, and `.../checkpoints/{cid}/approve` only marks it approved and returns the exact request for the analyst
+to send with their own key and nonce; the server never sends it. Payment decisions and `approve_close` are refused
+even as proposals. Full contract: [AI.md](AI.md) section 5.
 
 ## Ledger
 
