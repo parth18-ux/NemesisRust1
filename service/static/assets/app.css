@@ -524,3 +524,38 @@ svg.dgraph{width:120px;height:84px;flex:none}
 .ai-grid input.mono{width:100%;min-width:220px}
 @media (max-width:1100px){.ai-grid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:620px){.cp-statements li{grid-template-columns:minmax(0,1fr);gap:4px}}
+/* agent investigation run (section H) */
+.ar{display:grid;gap:14px}
+.ar-note{margin:0}
+.ar-form{display:grid;gap:10px}
+.ar-head{display:flex;gap:16px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.ar-objective{flex:1;min-width:240px;overflow-wrap:anywhere;white-space:pre-wrap}
+.ar-status{display:flex;gap:10px;align-items:center}
+.ar-pill-running{background:var(--warn-soft);color:var(--warn-ink)}
+.ar-pill-awaiting_approval{background:var(--step-await-bg);color:var(--warn-ink)}
+.ar-pill-completed{background:var(--ok-soft);color:var(--ok-ink)}
+.ar-pill-failed{background:var(--bad-soft);color:var(--bad-ink)}
+.ar-controls{align-items:center}
+.ar-auto{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--ink-2)}
+.ar-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;align-items:start}
+.ar-main,.ar-side{display:grid;gap:10px;min-width:0;align-content:start}
+.ar-side{border:1px solid var(--rule);border-radius:var(--radius);padding:14px}
+.ar-steps,.ar-cps{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.ar-step{display:grid;grid-template-columns:20px minmax(0,1fr);gap:12px}
+.ar-dot{width:14px;height:14px;margin-top:4px;border-radius:50%;border:2px solid var(--step-pending)}
+.ar-done .ar-dot{background:var(--step-done);border-color:var(--step-done)}
+.ar-running .ar-dot{border-color:var(--step-running);background:var(--step-await-bg)}
+.ar-failed .ar-dot{background:var(--bad);border-color:var(--bad)}
+.ar-pending{color:var(--ink-3)}
+.ar-line{display:flex;gap:12px;justify-content:space-between;align-items:baseline}
+.ar-state{color:var(--ink-3);text-transform:uppercase;letter-spacing:.06em}
+.ar-running .ar-state{color:var(--warn-ink)}
+.ar-failed .ar-state{color:var(--bad-ink)}
+.ar-call{display:block;margin:4px 0;padding:4px 10px;border:1px solid var(--rule);border-radius:var(--radius-sm);font-size:13px;overflow-wrap:anywhere}
+.ar-refs{display:inline-flex;gap:8px;flex-wrap:wrap}
+.ar-cp{display:grid;gap:8px;border:1px solid var(--rule);border-radius:var(--radius);padding:14px;min-width:0}
+.ar-await{background:var(--step-await-bg);border-color:var(--step-await)}
+.ar-req{margin:0;padding:8px 10px;border:1px solid var(--rule);border-radius:var(--radius-sm);overflow-x:auto;font-size:12.5px}
+.ar-kv{grid-template-columns:110px minmax(0,1fr)}
+.ar-kv progress{width:100%;display:block;accent-color:var(--accent)}
+@media (max-width:1100px){.ar-grid{grid-template-columns:minmax(0,1fr)}}

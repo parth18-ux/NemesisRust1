@@ -989,6 +989,133 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     errors.length = 0; // the refused and intercepted answers above are logged by the browser as failed loads
   });
 
+  // UI-14: agent investigation runs. The demo server has no AI keys, so the run API is mocked with page.route; the not-configured
+  // state is checked against the real server.
+  const pickAnalyst = async () => {
+    const opt = await page.locator("#who-key option", {hasText: "(analyst)"}).first().getAttribute("value");
+    await page.selectOption("#who-key", opt);
+  };
+  await check("agent run: the case view offers it with the case pre-filled, and the read-only note is always shown", async () => {
+    await page.goto(BASE + "/app#/investigations/" + caseId);
+    await page.waitForSelector("#ws-agent");
+    await page.click("#ws-agent");
+    await page.waitForSelector("#ar-objective");
+    assert(page.url().includes("view=agent") && page.url().includes("case=" + encodeURIComponent(caseId)), "url " + page.url());
+    assert((await page.textContent("#ar-h")).includes("Agent investigation"), "heading");
+    assert((await page.textContent("label[for=ar-objective]")).includes(caseId), "case pre-filled");
+    assert((await page.textContent("#ar-note")).trim() === "The agent can only read. It cannot approve, block or release payments, or close cases. Approving a proposal gives you the exact request to perform yourself.", "note");
+    await page.goto(BASE + "/app#/assistant");
+    await page.waitForSelector("#as-agent");
+    await page.click("#as-agent");
+    await page.waitForSelector("#ar-objective");
+  });
+
+  await check("agent run: without AI keys the page says not configured, and starting a run shows the 503 message", async () => {
+    errors.length = 0;
+    await page.goto(BASE + "/app#/assistant?view=agent&case=" + encodeURIComponent(caseId));
+    await page.waitForSelector("#ar-off");
+    assert((await page.textContent("#ar-off")).includes("AI is not configured"), "banner");
+    await pickAnalyst();
+    await page.waitForSelector("#ar-objective");
+    await page.fill("#ar-objective", "Look into this case");
+    await page.click("#ar-start");
+    await page.waitForSelector('#ar-err[data-kind="not_configured"]');
+    assert((await page.textContent("#ar-err")).includes("An administrator must add provider keys"), "503 message");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes");
+    assert(benign(errors).length === 0, benign(errors).join(" | "));
+    errors.length = 0;
+  });
+
+  await check("agent run (mocked API): plan, steps, a checkpoint, same_analyst, approve returns the request, perform, cited summary", async () => {
+    errors.length = 0;
+    const base = {run_id: "run-1", objective: "Look into this case", case_id: caseId, created_by: "demo", created_at: "t", updated_at: "t",
+      plan: [{intent: "Load the alert", tool: "api_get"}, {intent: "Expand the network", tool: "api_get"}, {intent: "Propose a case", tool: "propose_action"}, {intent: "Summarise", tool: "finish"}],
+      limits: {max_steps: 20, max_tool_calls: 40, run_tokens: 200000, steps_per_advance: 5, advance_seconds: 60},
+      usage: {input_tokens: 1200, output_tokens: 300, model_calls: 2, tool_calls: 2}, provenance: {plan: {ledger_seq: 7, output_sha256: "x"}}, error: null, checkpoints: [], summary: {statements: []}};
+    const s1 = {n: 1, tool: "api_get", args: {path: "/v2/alerts/A00001"}, ok: true, refs: ["A00001"]};
+    const s2 = {n: 2, tool: "api_get", args: {path: "/v2/graph"}, ok: true, refs: ["GET /v2/graph"]};
+    const request = {method: "POST", path: "/api/v2/investigations", body: {title: "APP fraud <b>x</b>", alert_ids: ["A00001"]}};
+    const cp = (status) => ({id: "c1", kind: "open_case", detail: "Open a case for the ring", status, request, decided_by: status === "pending" ? null : "other"});
+    let phase = "planned", approveFails = true, advances = 0;
+    const log = [];
+    const view = () => ({
+      planned: {...base, status: "planned", steps: []},
+      running1: {...base, status: "running", steps: [s1]},
+      waiting: {...base, status: "awaiting_approval", steps: [s1, s2], checkpoints: [cp("pending")]},
+      approved: {...base, status: "running", steps: [s1, s2], checkpoints: [cp("approved")]},
+      done: {...base, status: "completed", steps: [s1, s2], checkpoints: [cp("approved")], summary: {statements: [
+        {id: "s1", type: "observed_fact", text: "The alert was held.", sources: ["A00001"]},
+        {id: "s2", type: "interpretation", text: "A ring <img src=x onerror=alert(1)> fits.", sources: ["GET /v2/graph", "A00001"]},
+        {id: "s3", type: "recommendation", text: "Open a case.", sources: ["GET /v2/graph"]}]}},
+    }[phase]);
+    const json = (rt, status, body) => rt.fulfill({status, contentType: "application/json", body: JSON.stringify(body)});
+    await page.route("**/api/v2/ai/status", (rt) => json(rt, 200, {configured: true, providers: ["anthropic"], routes: {investigation: ["anthropic:claude-opus-5-5"]}, errors: [], profiles: {}, registry: []}));
+    await page.route(/\/api\/v2\/ai\/runs(\/.*)?$/, (rt) => {
+      const req = rt.request(), p = new URL(req.url()).pathname.replace("/api/v2/ai/runs", "");
+      log.push(`${req.method()} ${p || "/"}`);
+      if (req.method() === "POST" && p === "") { log.push(JSON.stringify(req.postDataJSON())); return json(rt, 200, view()); }
+      if (req.method() === "GET") return json(rt, 200, view());
+      if (p.endsWith("/advance")) { advances++; phase = advances === 1 ? "running1" : advances === 2 ? "waiting" : "done"; return json(rt, 200, view()); }
+      if (p.endsWith("/approve")) {
+        if (approveFails) { approveFails = false; return json(rt, 409, {detail: {code: "same_analyst", message: "maker-checker"}}); }
+        phase = "approved"; return json(rt, 200, {run_id: "run-1", status: "running", checkpoint: cp("approved"), executed: false, request, note: "n"});
+      }
+      return json(rt, 404, {detail: "unmocked " + p});
+    });
+    let performed = null;
+    await page.route("**/api/v2/investigations", (rt) => { if (rt.request().method() !== "POST") return rt.fallback(); performed = {body: rt.request().postDataJSON(), nonce: rt.request().headers()["x-nonce"]}; json(rt, 200, {case_id: "INV-NEW"}); });
+    await page.goto(BASE + "/app#/assistant?view=agent&case=" + encodeURIComponent(caseId));
+    await pickAnalyst();
+    await page.waitForSelector("#ar-objective");
+    await page.fill("#ar-objective", "Look into this case");
+    await page.click("#ar-start");
+    // create: the plan shows, with the case id sent
+    await page.waitForSelector(".ar-step");
+    assert(log.includes(JSON.stringify({objective: "Look into this case", case_id: caseId})), "create body " + log.join(" | "));
+    assert(page.url().includes("run=run-1"), "run id in the url");
+    assert(await page.locator(".ar-step").count() === 4, "four plan lines");
+    // auto-advance: a step completes, then a checkpoint appears and the loop stops
+    await page.waitForSelector('[data-checkpoint="c1"][data-status="pending"]', {timeout: 15000});
+    assert(await page.locator('.ar-step[data-state="done"]').count() === 2, "two steps done");
+    assert((await page.textContent(".ar-step code")).trim() === "GET /api/v2/alerts/A00001", "tool shown");
+    assert((await page.locator(".ar-step .ar-refs a").first().getAttribute("href")) === "#/alerts/A00001", "ref links to the alert");
+    assert((await page.textContent("#ar-status")).includes("Awaiting approval"), "status pill");
+    assert((await page.textContent('[data-checkpoint="c1"]')).includes("POST /api/v2/investigations"), "proposed request shown");
+    assert(await page.locator('[data-checkpoint="c1"] pre b').count() === 0 && (await page.textContent('[data-checkpoint="c1"] pre')).includes("<b>x</b>"), "request text rendered as markup");
+    assert((await page.textContent("#ar-live")).includes("Waiting for a checkpoint decision"), "live region says why it stopped");
+    assert((await page.textContent("#ar-model")).includes("anthropic:claude-opus-5-5"), "model");
+    const before = advances;
+    await page.waitForTimeout(600);
+    assert(advances === before, "no advance while awaiting approval");
+    // same analyst
+    await page.click('button[aria-label="Approve checkpoint c1"]');
+    await page.waitForSelector('#ar-err[data-kind="same_analyst"]');
+    assert((await page.textContent("#ar-err")).includes("A different analyst must approve"), "same_analyst message");
+    // approve returns the request; nothing is sent until the analyst performs it
+    await page.click('button[aria-label="Approve checkpoint c1"]');
+    await page.waitForSelector('button[aria-label="Perform this action for checkpoint c1"]');
+    assert(performed === null, "approve did not send the request");
+    await page.click('button[aria-label="Perform this action for checkpoint c1"]');
+    await page.waitForSelector('[data-checkpoint="c1"] .msg.ok');
+    assert(performed && performed.nonce && performed.body.alert_ids[0] === "A00001", "performed with a nonce: " + JSON.stringify(performed));
+    // the loop resumes after the decision and the run completes with a cited summary
+    await page.waitForSelector(".cp-statements li", {timeout: 15000});
+    assert((await page.locator(".cp-statements .nb").allTextContents()).join("|") === "Fact|Interpretation|Recommendation", "statement types");
+    assert(await page.locator(".cp-statements img").count() === 0, "model text rendered as markup");
+    const cites = await page.locator(".cp-cites a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+    assert(cites.join(" ") === "#/alerts/A00001", "citations " + cites);
+    assert((await page.textContent("#ar-status")).includes("Completed"), "completed");
+    assert(await page.locator("#ar-advance").isDisabled() && await page.locator("#ar-cancel").isDisabled(), "controls off when finished");
+    assert(await page.locator("#main [style]").count() === 0, "style attributes");
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(over <= 0, `page scrolls sideways by ${over}px`);
+    await page.unroute(/\/api\/v2\/ai\/runs(\/.*)?$/);
+    await page.unroute("**/api/v2/ai/status");
+    await page.unroute("**/api/v2/investigations");
+    assert(benign(errors).length === 0, benign(errors).join(" | "));
+    errors.length = 0;
+  });
+
   await check("ai settings: section L shows not configured, no key field, and the revision conflict and demo refusal come through", async () => {
     errors.length = 0;
     await page.goto(BASE + "/app#/ai-settings");
