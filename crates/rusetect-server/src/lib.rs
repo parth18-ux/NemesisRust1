@@ -13,7 +13,7 @@
 //!   /api/v2/drift        drift monitor: score, input and band-rate drift of recent payments against validation
 //!   /api/v2/dashboard, /api/v2/transactions, /api/v2/graph   read endpoints for the website (intel.rs)
 //!   /api/v2/alerts/{id}/triage, /api/v2/investigations       alert triage and investigations (workflow.rs)
-//!   /api/v2/ai/status    AI gateway status (ai.rs); /api/v2/ai/copilot (copilot.rs); /api/v2/ai/intel/query (intel_query.rs); /api/v2/ai/runs/* agentic runs (runs.rs); other /api/v2/ai/* paths are 404
+//!   /api/v2/ai/status    AI gateway status (ai.rs); /api/v2/ai/copilot (copilot.rs); /api/v2/ai/intel/query (intel_query.rs); /api/v2/ai/runs/* agentic runs (runs.rs); /api/v2/ai/reports/* report drafts (reports.rs); other /api/v2/ai/* paths are 404
 //!   /api/v2/onboard      L0 onboarding gate for a new account application (Feedzai BAF schema)
 //!   /docs                OpenAPI docs (Swagger UI), /openapi.json
 //!
@@ -33,6 +33,7 @@ pub mod intel;
 pub mod intel_query;
 pub mod live;
 pub mod openapi;
+pub mod reports;
 pub mod runs;
 pub mod scale;
 pub mod validate;
@@ -122,6 +123,8 @@ pub struct AppState {
     pub ai_router: Option<Arc<rusetect_ai::Router>>,
     /// agentic runs (runs.rs) when there is no Redis store: run id -> JSON, this instance only
     pub ai_runs: IndexMap<String, String>,
+    /// AI report drafts kept in memory without Redis (reports.rs): id -> JSON.
+    pub ai_reports: IndexMap<String, String>,
     /// token budget of one agentic run (RUSETECT_AI_RUN_TOKENS, default runs::RUN_TOKENS); tests set it on the state
     pub run_tokens: u64,
     /// evidence uploads (evidence.rs, docs/EVIDENCE_UPLOADS.md); None when no storage is configured
@@ -220,6 +223,7 @@ impl AppState {
             ai: ai::from_env(),
             ai_router: None,
             ai_runs: IndexMap::new(),
+            ai_reports: IndexMap::new(),
             run_tokens: runs::run_tokens_from_env(),
             uploads: None,
         };
@@ -524,6 +528,12 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve", post(runs::approve))
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject", post(runs::reject))
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed", post(runs::performed))
+        .route("/v2/ai/reports", post(reports::create))
+        .route("/v2/ai/reports/{report_id}", get(reports::read).put(reports::edit))
+        .route("/v2/ai/reports/{report_id}/request_approval", post(reports::request_approval))
+        .route("/v2/ai/reports/{report_id}/approve", post(reports::approve))
+        .route("/v2/ai/reports/{report_id}/reject", post(reports::reject))
+        .route("/v2/ai/reports/{report_id}/export", get(reports::export))
         .route("/v2/evidence/uploads", post(evidence::upload).layer(DefaultBodyLimit::max(evidence::ROUTE_LIMIT)))
         .route("/v2/evidence/uploads/{sha256}", get(evidence::meta).delete(evidence::remove))
         .route("/v2/evidence/uploads/{sha256}/content", get(evidence::content))
