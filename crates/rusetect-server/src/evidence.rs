@@ -255,7 +255,8 @@ impl Uploads {
     }
 
     /// Keep `extraction` with a stored upload's metadata, read afresh so a re-upload's newer fields (its TTL) stay;
-    /// `404` without writing when the upload was deleted or expired meanwhile, so no orphan metadata is left.
+    /// `404` without writing when the upload was deleted or expired meanwhile. The rewrite restarts the metadata's TTL,
+    /// and a delete may land between the read and the write, so [`Uploads::meta`] goes by the content.
     pub fn save_extraction(&self, sha: &str, extraction: Value) -> Result<(), ApiError> {
         let mut meta = self.meta(sha)?.ok_or_else(not_found)?;
         meta["extraction"] = extraction;
@@ -263,18 +264,24 @@ impl Uploads {
         self.blobs.put(&m, &self.seal(&m, meta.to_string().as_bytes())?).map_err(io_err)
     }
 
+    /// Metadata, or None when it or the content is gone (expired or deleted): metadata that outlived its content (an
+    /// extraction rewrote it) is gone too.
     pub fn meta(&self, sha: &str) -> Result<Option<Value>, ApiError> {
-        let m = format!("{sha}.meta");
+        Ok(self.sealed(sha)?.map(|(m, _)| m))
+    }
+
+    /// Metadata and the still sealed content, or None when either is gone.
+    fn sealed(&self, sha: &str) -> Result<Option<(Value, Vec<u8>)>, ApiError> {
+        let (m, bin) = (format!("{sha}.meta"), format!("{sha}.bin"));
+        let Some(c) = self.blobs.get(&bin).map_err(io_err)? else { return Ok(None) };
         let Some(b) = self.blobs.get(&m).map_err(io_err)? else { return Ok(None) };
-        Ok(Some(serde_json::from_slice(&self.open(&m, &b)?).map_err(|_| ApiError::new(500, "stored metadata is damaged"))?))
+        Ok(Some((serde_json::from_slice(&self.open(&m, &b)?).map_err(|_| ApiError::new(500, "stored metadata is damaged"))?, c)))
     }
 
     /// Metadata and content, or None when either is gone (expired or deleted).
     pub fn load(&self, sha: &str) -> Result<Option<(Value, Vec<u8>)>, ApiError> {
-        let Some(meta) = self.meta(sha)? else { return Ok(None) };
-        let bin = format!("{sha}.bin");
-        let Some(b) = self.blobs.get(&bin).map_err(io_err)? else { return Ok(None) };
-        Ok(Some((meta, self.open(&bin, &b)?)))
+        let Some((meta, c)) = self.sealed(sha)? else { return Ok(None) };
+        Ok(Some((meta, self.open(&format!("{sha}.bin"), &c)?)))
     }
 
     pub fn remove(&self, sha: &str) -> Result<bool, ApiError> {
@@ -588,6 +595,11 @@ mod tests {
         assert!(u.remove(&sha).unwrap());
         assert_eq!(u.save_extraction(&sha, json!({"run_id": "r2"})).unwrap_err().status, 404);
         assert!(!dir.join(format!("{sha}.meta")).exists(), "no orphan metadata");
+        // metadata that outlives its content (an extraction rewrote it, or a delete raced the write) is gone too
+        u.save(&json!({"sha256": sha, "extraction": {"run_id": "r3"}}), b"x").unwrap();
+        std::fs::remove_file(dir.join(format!("{sha}.bin"))).unwrap();
+        assert_eq!(u.meta(&sha).unwrap(), None);
+        assert_eq!(u.save_extraction(&sha, json!({"run_id": "r4"})).unwrap_err().status, 404);
         let _ = std::fs::remove_dir_all(dir);
     }
 

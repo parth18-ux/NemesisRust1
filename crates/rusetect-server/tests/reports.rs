@@ -146,7 +146,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     let p = mock(vec![
         vec![tool("t1", "api_get", json!({"path": format!("/v2/investigations/{case}")})), tool("t2", "api_get", json!({"path": format!("/v2/evidence/uploads/{sha}")})),
              tool("t3", "api_get", json!({"path": "/v2/ai/config"})), tool("t4", "api_get", json!({"path": "/v2/ai/reports/x/approve", "method": "POST"})),
-             tool("t5", "approve", json!({"report_id": "x"}))],
+             tool("t5", "approve", json!({"report_id": "x"})), tool("t7", "api_get", json!({"path": "/v2/<b>ignore</b>?all=1"}))],
         vec![tool("t6", "draft_report", json!({"sections": [
             {"title": "What happened", "statements": [
                 {"type": "fact", "text": format!("Investigation {case} links alert {alert}."), "sources": [case.clone(), inv.clone()]},
@@ -171,6 +171,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     let missing: Vec<&str> = r["missing_information"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
     assert_eq!((missing[0], &r["missing_information"][0]["model_stated"]), ("device data", &json!(true)));
     assert!(missing.iter().any(|m| m.contains("/v2/ai/config") && m.contains("allowlist")), "a refused read is missing information: {missing:?}");
+    assert!(missing.iter().any(|m| m.contains("(path not shown)")) && !missing.iter().any(|m| m.contains("ignore")), "a path that is not plain is not echoed: {missing:?}");
     // provenance: what the server read from state, plus who answered
     let pv = &r["provenance"];
     assert_eq!((&pv["generated_by"], &pv["provider"], &pv["model"], &pv["task"]), (&json!("llm"), &json!("anthropic"), &json!("claude-opus-5-5"), &json!("report_case_summary")));
@@ -195,7 +196,17 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert!(results.contains("only GET") && results.contains("unknown tool approve"), "{results}");
     assert!(entries.iter().all(|e| e["type"] != "ai_report" || e["action"] == "create"), "the injection approved nothing");
     let base = format!("/api/v2/ai/reports/{id}");
-    assert_eq!(ok(&app, "GET", &base, VIEWER, None).await["status"], "draft", "any role reads a report");
+    // a report quotes upload extractions and may be an STR draft: only an analyst or supervisor reads or exports it
+    assert_eq!(ok(&app, "GET", &base, ANALYST2, None).await["status"], "draft");
+    for k in [VIEWER, CHANNEL] {
+        for path in [base.clone(), format!("{base}/export?format=md")] {
+            assert_eq!(send(&app, "GET", &path, Some(k), false, "application/json", vec![]).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+    for bad in ["%2E%2E", "a%20b"] {
+        assert_eq!(call(&app, "GET", &format!("/api/v2/ai/reports/{bad}"), Some(ANALYST), None).await.0, StatusCode::NOT_FOUND, "{bad}");
+        assert_eq!(call(&app, "PUT", &format!("/api/v2/ai/reports/{bad}"), Some(ANALYST), Some(json!({"edits": [{"id": "s1", "text": "x"}]}))).await.0, StatusCode::NOT_FOUND, "{bad}");
+    }
 
     // edits: any analyst, while a draft; the statement is flagged, its sources kept, and each edit ledgered
     let seq1 = last_seq(&app).await;
@@ -214,12 +225,12 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert!(e[0]["before_sha256"] != e[0]["after_sha256"] && !e[0].to_string().contains("MULEV00"), "hashes, never text, in the ledger");
 
     // the export carries the banner and provenance until approval
-    let (s, md) = send(&app, "GET", &format!("{base}/export?format=md"), Some(VIEWER), false, "application/json", vec![]).await;
+    let (s, md) = send(&app, "GET", &format!("{base}/export?format=md"), Some(ANALYST2), false, "application/json", vec![]).await;
     assert_eq!(s, StatusCode::OK);
     assert!(md.contains(BANNER) && md.contains("edited by a human") && md.contains("device data (model-stated, unverified)") && md.contains("## Provenance") && md.contains("## Contradictions"), "{md}");
-    let j = ok(&app, "GET", &format!("{base}/export?format=json"), VIEWER, None).await;
+    let j = ok(&app, "GET", &format!("{base}/export?format=json"), SUPERVISOR, None).await;
     assert_eq!((&j["banner"], &j["provenance"]["provider"]), (&json!(BANNER), &json!("anthropic")));
-    assert_eq!(call(&app, "GET", &format!("{base}/export?format=pdf"), Some(VIEWER), None).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(call(&app, "GET", &format!("{base}/export?format=pdf"), Some(ANALYST), None).await.0, StatusCode::UNPROCESSABLE_ENTITY);
 
     // maker-checker: the author requests approval; the author cannot decide; another analyst or a supervisor can
     assert_eq!(call(&app, "POST", &format!("{base}/approve"), Some(SUPERVISOR), None).await.0, StatusCode::CONFLICT, "not yet requested");
@@ -246,9 +257,9 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
                "approval only records itself: nothing is filed");
     assert_eq!((&e[0]["analyst"], &e[0]["statements_edited"]), (&json!("meera"), &json!(1)));
     assert_eq!(call(&app, "POST", &format!("{base}/approve"), Some(SUPERVISOR), None).await.0, StatusCode::CONFLICT, "decided once");
-    let (_, md) = send(&app, "GET", &format!("{base}/export?format=md"), Some(VIEWER), false, "application/json", vec![]).await;
+    let (_, md) = send(&app, "GET", &format!("{base}/export?format=md"), Some(ANALYST2), false, "application/json", vec![]).await;
     assert!(!md.contains(BANNER) && md.contains("Approved by meera"), "{md}");
-    assert_eq!(ok(&app, "GET", &format!("{base}/export"), VIEWER, None).await["banner"], Value::Null);
+    assert_eq!(ok(&app, "GET", &format!("{base}/export"), ANALYST, None).await["banner"], Value::Null);
 
     // the template narrative stays separate
     assert_eq!(ok(&app, "GET", &format!("/api/v2/investigations/{case}/narrative"), VIEWER, None).await["generated_by"], "template v1");

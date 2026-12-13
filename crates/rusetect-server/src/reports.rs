@@ -144,6 +144,9 @@ struct Report {
     approved_at: Option<String>,
     /// this report's `ai_report` ledger entries: `{seq, action, by, at}`
     ledger: Vec<Value>,
+    /// `ai_report` entries to append once the change is saved (see [`commit`])
+    #[serde(skip)]
+    pending: Vec<Value>,
 }
 
 impl Report {
@@ -154,7 +157,6 @@ impl Report {
     fn view(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or_default();
         v["banner"] = if self.approved() { Value::Null } else { json!(BANNER) };
-        v["files_nothing"] = json!("approval only changes the status; nothing is filed or sent anywhere");
         v["editors"] = json!(self.editors());
         v
     }
@@ -172,15 +174,14 @@ impl Report {
         self.sections.iter_mut().flat_map(|s| &mut s.statements).find(|s| s.id == id)
     }
 
-    /// Append an `ai_report` ledger entry (ids and hashes, never text) and note it on the report.
-    fn audit(&mut self, app: &AppRef, analyst: &str, action: &str, extra: Value) {
+    /// Queue an `ai_report` ledger entry (ids and hashes, never text); [`commit`] appends it once the change is saved.
+    fn audit(&mut self, analyst: &str, action: &str, extra: Value) {
         let mut e = json!({"type": "ai_report", "report_id": self.report_id, "case_id": self.case_id, "kind": self.kind, "analyst": analyst,
                            "action": action, "status": self.status});
         if let (Value::Object(m), Value::Object(x)) = (&mut e, extra) {
             m.extend(x);
         }
-        let entry = app.state.lock().unwrap_or_else(|p| p.into_inner()).desk.append(e);
-        self.ledger.push(json!({"seq": entry["seq"], "action": action, "by": analyst, "at": utc_now_z()}));
+        self.pending.push(e);
     }
 }
 
@@ -224,6 +225,9 @@ pub fn ttl_s() -> u64 {
 }
 
 fn load(app: &AppRef, redis: Option<&Durable>, id: &str) -> Result<Report, ApiError> {
+    if !id_segment(id) {
+        return Err(ApiError::new(404, "unknown report"));
+    }
     let raw: Option<String> = match redis {
         Some(d) => d.with_con(|c| redis::cmd("GET").arg(d.prefixed(&report_key(id))).query(c))
             .map_err(|e| ApiError::new(503, format!("report not read: Redis error ({e})")))?,
@@ -249,6 +253,23 @@ fn save(app: &AppRef, redis: Option<&Durable>, r: &mut Report) -> Result<(), Api
             Ok(())
         }
     }
+}
+
+/// Save the change, then append its queued ledger entries and save again with their seqs: a save that fails leaves no
+/// entry for a change that never happened. Once the entries are appended the change stands, so a failed second save
+/// only leaves the report's own `ledger` list short.
+fn commit(app: &AppRef, redis: Option<&Durable>, r: &mut Report) -> Result<(), ApiError> {
+    save(app, redis, r)?;
+    let at = utc_now_z();
+    for e in std::mem::take(&mut r.pending) {
+        let (action, by) = (e["action"].clone(), e["analyst"].clone());
+        let entry = app.state.lock().unwrap_or_else(|p| p.into_inner()).desk.append(e);
+        r.ledger.push(json!({"seq": entry["seq"], "action": action, "by": by, "at": at}));
+    }
+    if let Err(e) = save(app, redis, r) {
+        eprintln!("{} AI report {}: ledger seqs not saved on the report ({})", rusetect::branding::NAME, r.report_id, e.detail);
+    }
+    Ok(())
 }
 
 /// The server's own record of what the report rests on, read from state (never from the model): the case's ledger
@@ -371,7 +392,8 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
                     calls += 1;
                     let ((content, ok, summary, new_refs), _) = api_get_on(&allow, &app, &caller, &mut red, redact, &args).await;
                     if !ok {
-                        let path = args["path"].as_str().unwrap_or("");
+                        // the path is the model's: echoed only when it is plain id segments
+                        let path = args["path"].as_str().filter(|p| p.strip_prefix('/').is_some_and(|p| p.split('/').all(id_segment))).unwrap_or("(path not shown)");
                         failed_reads.push(plain(cut(&if summary.starts_with("GET ") { summary } else { format!("{path}: {summary}") }, 300)));
                     }
                     refs.extend(new_refs);
@@ -413,27 +435,33 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
                                                                output: &output, input_refs: &input_refs })
         };
         report.provenance["ai_output"] = json!({"ledger_seq": entry["seq"], "output_sha256": entry["output_sha256"]});
-        report.audit(&app, &who.analyst, "create", json!({"ai_output_seq": entry["seq"]}));
-        save(&app, redis.as_deref(), &mut report)?;
+        report.audit(&who.analyst, "create", json!({"ai_output_seq": entry["seq"]}));
+        commit(&app, redis.as_deref(), &mut report)?;
         ok(report.view())
     }).await
 }
 
-/// `GET /api/v2/ai/reports/{report_id}` (any role): the report, with the draft banner until it is approved.
+/// Reports quote upload extractions and hold STR drafts, which only an analyst or supervisor may read.
+const READERS: &str = "AI reports need an analyst or supervisor key";
+
+/// `GET /api/v2/ai/reports/{report_id}` (analyst or supervisor): the report, with the draft banner until it is approved.
 pub async fn read(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMap) -> ApiResult {
-    crate::require_reader(&h)?;
+    crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false)?;
     blocking(move || ok(load(&app, crate::copilot::handles(&app).1.as_deref(), &id)?.view())).await
 }
 
 /// Load a report under its lease, apply `f` (which may refuse), save it and answer with it.
-async fn change(app: AppRef, id: String, h: HeaderMap, f: impl FnOnce(&AppRef, &str, &mut Report) -> Result<(), ApiError> + Send + 'static) -> ApiResult {
+async fn change(app: AppRef, id: String, h: HeaderMap, f: impl FnOnce(&str, &mut Report) -> Result<(), ApiError> + Send + 'static) -> ApiResult {
     blocking(move || {
         let who = analyst_plus(&app, &h)?;
         let redis = crate::copilot::handles(&app).1;
+        if !id_segment(&id) {
+            return Err(ApiError::new(404, "unknown report"));
+        }
         let _lease = lease(redis.clone(), &report_key(&id))?;
         let mut r = load(&app, redis.as_deref(), &id)?;
-        f(&app, &who.analyst, &mut r)?;
-        save(&app, redis.as_deref(), &mut r)?;
+        f(&who.analyst, &mut r)?;
+        commit(&app, redis.as_deref(), &mut r)?;
         ok(r.view())
     }).await
 }
@@ -458,7 +486,7 @@ pub async fn edit(State(app): State<AppRef>, Path(id): Path<String>, req: Reques
     let (parts, body) = req.into_parts();
     let b = axum::body::to_bytes(body, crate::MAX_BODY_BYTES).await.map_err(|_| ApiError::new(413, "body too large"))?;
     let input = serde_json::from_slice::<EditIn>(&b).map_err(|e| ApiError::new(422, format!("body: {e}")));
-    change(app, id, parts.headers, move |app, who, r| {
+    change(app, id, parts.headers, move |who, r| {
         let input = input?;
         if input.edits.is_empty() || input.edits.len() > MAX_EDITS {
             return Err(ApiError::new(422, format!("edits: 1 to {MAX_EDITS}")));
@@ -480,7 +508,7 @@ pub async fn edit(State(app): State<AppRef>, Path(id): Path<String>, req: Reques
             s.text = text;
             s.edited_by_human = true;
             s.edits.push(json!({"by": who, "at": at, "before_sha256": before, "after_sha256": after}));
-            r.audit(app, who, "edit", json!({"statement_id": e.id, "before_sha256": before, "after_sha256": after}));
+            r.audit(who, "edit", json!({"statement_id": e.id, "before_sha256": before, "after_sha256": after}));
         }
         Ok(())
     }).await
@@ -488,7 +516,7 @@ pub async fn edit(State(app): State<AppRef>, Path(id): Path<String>, req: Reques
 
 /// `POST /api/v2/ai/reports/{report_id}/request_approval` (the author, `X-Nonce`): draft -> pending_approval.
 pub async fn request_approval(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMap) -> ApiResult {
-    change(app, id, h, |app, who, r| {
+    change(app, id, h, |who, r| {
         if r.status != "draft" {
             return Err(ApiError::new(409, format!("the report is {}: only a draft is sent for approval", r.status)));
         }
@@ -497,7 +525,7 @@ pub async fn request_approval(State(app): State<AppRef>, Path(id): Path<String>,
         }
         r.status = "pending_approval".into();
         r.review.push(json!({"action": "request_approval", "by": who, "at": utc_now_z()}));
-        r.audit(app, who, "request_approval", json!({}));
+        r.audit(who, "request_approval", json!({}));
         Ok(())
     }).await
 }
@@ -505,7 +533,7 @@ pub async fn request_approval(State(app): State<AppRef>, Path(id): Path<String>,
 /// Approve or reject a report pending approval: a different analyst or a supervisor, never its author or an editor (maker-checker,
 /// as for `approve_close`). Approving only sets the status; rejecting returns the report to draft.
 async fn decide(app: AppRef, id: String, h: HeaderMap, approve: bool) -> ApiResult {
-    change(app, id, h, move |app, who, r| {
+    change(app, id, h, move |who, r| {
         if r.status != "pending_approval" {
             return Err(ApiError::new(409, format!("the report is {}: only a report pending approval is decided", r.status)));
         }
@@ -521,7 +549,7 @@ async fn decide(app: AppRef, id: String, h: HeaderMap, approve: bool) -> ApiResu
         }
         r.review.push(json!({"action": action, "by": who, "at": at}));
         let edited = r.sections.iter().flat_map(|s| &s.statements).filter(|s| s.edited_by_human).count();
-        r.audit(app, who, action, json!({"output_sha256": r.provenance["ai_output"]["output_sha256"], "statements_edited": edited}));
+        r.audit(who, action, json!({"output_sha256": r.provenance["ai_output"]["output_sha256"], "statements_edited": edited}));
         Ok(())
     }).await
 }
@@ -586,11 +614,11 @@ fn markdown(r: &Report) -> String {
     o + &format!("## Provenance\n\n```json\n{prov}\n```\n")
 }
 
-/// `GET /api/v2/ai/reports/{report_id}/export?format=json|md` (any role): the report as a file, with its provenance
+/// `GET /api/v2/ai/reports/{report_id}/export?format=json|md` (analyst or supervisor): the report as a file, with its provenance
 /// and, until approved, the "AI-generated draft — not approved" banner. PDF stays the browser's print.
 pub async fn export(State(app): State<AppRef>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap) -> Response {
     let run = async {
-        crate::require_reader(&h)?;
+        crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false)?;
         let format = q.get("format").map(String::as_str).unwrap_or("json").to_string();
         if !["json", "md"].contains(&format.as_str()) {
             return Err(ApiError::new(422, "format: json or md"));
