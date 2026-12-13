@@ -175,6 +175,16 @@ export function ringElements(r: Ring, fmt: (v: number) => string) {
 
 // ---- loading
 
+/** The case report's snapshot: GET /v2/graph at depth 1 around each seed (at most 12), merged and drawn like the Network section. */
+export async function snapshot(seeds: Array<{bank: string; account: string}>, fmt: (v: number) => string) {
+  const got = await Promise.allSettled(seeds.slice(0, 12).map((x) => fetchGraph({account: x.account, bank: x.bank, depth: 1, from: "", to: ""})));
+  let L: Loaded | null = null, failed = 0;
+  for (const r of got) { if (r.status === "fulfilled") L = merge(L, r.value); else failed++; }
+  if (!L) return {els: [] as any[], accounts: 0, payments: 0, failed};
+  const v = visible(L, NO_FILTERS);
+  return {els: elements(L, v, fmt).els, accounts: v.accts.length, payments: v.pays.length, failed};
+}
+
 export const fetchGraph = (q: Query, account = q.account, bank = q.bank, depth = q.depth) => api(graphPath(q, account, bank, depth));
 export const fetchRings = (): Promise<Ring[]> => api("/v2/cases?limit=50");
 
