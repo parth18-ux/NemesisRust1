@@ -110,9 +110,9 @@ fn route_is(path: &str, pattern: &str) -> bool {
 }
 
 /// Access rule for one API request (`path` without the /api prefix). Demo mode is open, as the public demo needs.
-/// Otherwise a known key is required and the role sets the reach: any role reads (GET); a write needs channel or
-/// above, a review, publish or AI report (read too) needs an analyst or supervisor, and wiping state (demo reset, demo replay) or reading and
-/// changing the AI route configuration a supervisor.
+/// Otherwise a known key is required and the role sets the reach: any role reads (GET) except AI reports, which need
+/// an analyst or supervisor; a write needs channel or above, a review, publish or AI report an analyst or supervisor,
+/// and wiping state (demo reset, demo replay) or reading and changing the AI route configuration a supervisor.
 /// A write route not named here falls to the channel rule, so a new route is never open to a viewer (as for
 /// /v2/sanctions/screen and /v2/payee/check).
 pub fn gate(keys: &Keys, method: &str, path: &str, key: Option<&str>) -> Result<(), (u16, &'static str)> {
