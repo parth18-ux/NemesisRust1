@@ -40,6 +40,8 @@ pub trait BlobStore: Send + Sync {
     fn put(&self, name: &str, data: &[u8]) -> io::Result<()>;
     /// None when absent or expired
     fn get(&self, name: &str) -> io::Result<Option<Vec<u8>>>;
+    /// Whether `name` is present and unexpired, without reading it
+    fn exists(&self, name: &str) -> io::Result<bool>;
     /// whether something was deleted
     fn delete(&self, name: &str) -> io::Result<bool>;
     /// Delete what has expired (run on every upload); a backend that expires entries itself does nothing.
@@ -107,6 +109,15 @@ impl BlobStore for FsStore {
         }
     }
 
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        let p = self.dir.join(name);
+        if self.expired(&p) {
+            let _ = std::fs::remove_file(&p);
+            return Ok(false);
+        }
+        p.try_exists()
+    }
+
     fn delete(&self, name: &str) -> io::Result<bool> {
         match std::fs::remove_file(self.dir.join(name)) {
             Ok(()) => Ok(true),
@@ -146,6 +157,11 @@ impl BlobStore for RedisStore {
     fn get(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let k = self.key(name);
         self.d.with_con(|c| redis::cmd("GET").arg(&k).query(c)).map_err(io::Error::other)
+    }
+
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        let k = self.key(name);
+        self.d.with_con(|c| redis::cmd("EXISTS").arg(&k).query::<i64>(c)).map(|n| n > 0).map_err(io::Error::other)
     }
 
     fn delete(&self, name: &str) -> io::Result<bool> {
@@ -267,21 +283,25 @@ impl Uploads {
     /// Metadata, or None when it or the content is gone (expired or deleted): metadata that outlived its content (an
     /// extraction rewrote it) is gone too.
     pub fn meta(&self, sha: &str) -> Result<Option<Value>, ApiError> {
-        Ok(self.sealed(sha)?.map(|(m, _)| m))
+        if !self.blobs.exists(&format!("{sha}.bin")).map_err(io_err)? {
+            return Ok(None);
+        }
+        self.read_meta(sha)
     }
 
-    /// Metadata and the still sealed content, or None when either is gone.
-    fn sealed(&self, sha: &str) -> Result<Option<(Value, Vec<u8>)>, ApiError> {
-        let (m, bin) = (format!("{sha}.meta"), format!("{sha}.bin"));
-        let Some(c) = self.blobs.get(&bin).map_err(io_err)? else { return Ok(None) };
+    /// The decrypted metadata alone, or None when it is gone.
+    fn read_meta(&self, sha: &str) -> Result<Option<Value>, ApiError> {
+        let m = format!("{sha}.meta");
         let Some(b) = self.blobs.get(&m).map_err(io_err)? else { return Ok(None) };
-        Ok(Some((serde_json::from_slice(&self.open(&m, &b)?).map_err(|_| ApiError::new(500, "stored metadata is damaged"))?, c)))
+        Ok(Some(serde_json::from_slice(&self.open(&m, &b)?).map_err(|_| ApiError::new(500, "stored metadata is damaged"))?))
     }
 
     /// Metadata and content, or None when either is gone (expired or deleted).
     pub fn load(&self, sha: &str) -> Result<Option<(Value, Vec<u8>)>, ApiError> {
-        let Some((meta, c)) = self.sealed(sha)? else { return Ok(None) };
-        Ok(Some((meta, self.open(&format!("{sha}.bin"), &c)?)))
+        let bin = format!("{sha}.bin");
+        let Some(c) = self.blobs.get(&bin).map_err(io_err)? else { return Ok(None) };
+        let Some(meta) = self.read_meta(sha)? else { return Ok(None) };
+        Ok(Some((meta, self.open(&bin, &c)?)))
     }
 
     pub fn remove(&self, sha: &str) -> Result<bool, ApiError> {
@@ -625,6 +645,11 @@ mod tests {
         assert_eq!(s.sweep(), 2, "b and the stale temporary file are swept");
         assert!(dir.join("notes.txt").exists() && dir.join("x.bin").exists(), "old files the store did not write are kept");
         assert_eq!(s.get(&c).unwrap(), Some(b"x".to_vec()));
+        let d = format!("{}.bin", "d".repeat(64));
+        s.put(&d, b"x").unwrap();
+        assert!(s.exists(&d).unwrap());
+        std::fs::File::options().write(true).open(dir.join(&d)).unwrap().set_modified(old).unwrap();
+        assert!(!s.exists(&d).unwrap() && !dir.join(&d).exists(), "exists deletes an expired file as get does");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -659,6 +684,7 @@ mod tests {
         short.put("y.bin", b"z").unwrap();
         std::thread::sleep(Duration::from_millis(2100));
         assert_eq!(short.get("y.bin").unwrap(), None);
+        assert!(s.exists("x.bin").unwrap() && !short.exists("y.bin").unwrap());
         assert!(s.delete("x.bin").unwrap() && !s.delete("x.bin").unwrap());
     }
 }
