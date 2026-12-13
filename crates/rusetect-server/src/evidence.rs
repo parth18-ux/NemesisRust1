@@ -254,6 +254,13 @@ impl Uploads {
         self.blobs.put(&m, &sealed_meta).map_err(io_err)
     }
 
+    /// Rewrite the metadata of a stored upload (its content is left as it is).
+    pub fn save_meta(&self, meta: &Value) -> Result<(), ApiError> {
+        let sha = meta["sha256"].as_str().filter(|s| is_sha(s)).ok_or_else(|| ApiError::new(500, "bad upload id"))?;
+        let m = format!("{sha}.meta");
+        self.blobs.put(&m, &self.seal(&m, meta.to_string().as_bytes())?).map_err(io_err)
+    }
+
     pub fn meta(&self, sha: &str) -> Result<Option<Value>, ApiError> {
         let m = format!("{sha}.meta");
         let Some(b) = self.blobs.get(&m).map_err(io_err)? else { return Ok(None) };
@@ -416,12 +423,15 @@ async fn upload_inner(app: AppRef, req: Request) -> Result<Response, Response> {
                       "uploaded_at": now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true), "expires_at": expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                       "backend": st.backend, "label": LABEL});
     let (st2, sha2) = (st.clone(), sha.clone());
-    // identical content already stored: its first uploader, case and time stay; the TTL restarts from now
+    // identical content already stored: its first uploader, case, time and last extraction stay; the TTL restarts from now
     let meta = tokio::task::spawn_blocking(move || {
         let mut meta = meta;
         if let Some(old) = st2.meta(&sha2).ok().flatten() {
             for k in ["uploaded_by", "case_id", "uploaded_at"] {
                 meta[k] = old[k].clone();
+            }
+            if !old["extraction"].is_null() {
+                meta["extraction"] = old["extraction"].clone();
             }
         }
         st2.save(&meta, &content)?;

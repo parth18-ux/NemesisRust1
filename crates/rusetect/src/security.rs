@@ -131,6 +131,10 @@ pub fn gate(keys: &Keys, method: &str, path: &str, key: Option<&str>) -> Result<
         // creating, advancing or deciding on an agentic run; its reads pass this gate again with the caller's key
         return if allowed(role, "hold") { Ok(()) } else { Err((403, "AI runs need an analyst or supervisor key")) };
     }
+    if (path == "/v2/ai/reports" || path.starts_with("/v2/ai/reports/")) && !matches!(method, "GET" | "HEAD" | "OPTIONS") {
+        // drafting, editing, or requesting or deciding approval of an AI report; its reads pass this gate again with the caller's key
+        return if allowed(role, "hold") { Ok(()) } else { Err((403, "AI reports need an analyst or supervisor key")) };
+    }
     if path.starts_with("/v2/evidence/") || path.starts_with("/v2/ai/evidence/") {
         // uploaded evidence: metadata is a read for any role; uploads, content and extraction need an analyst or
         // supervisor; deleting needs a supervisor
@@ -321,6 +325,12 @@ mod tests {
             assert!(gate(&keys, "POST", p, Some("k-analyst")).is_ok() && gate(&keys, "POST", p, Some("k-supervisor")).is_ok(), "{p}");
         }
         assert!(gate(&keys, "GET", "/v2/ai/runs/r1", Some("k-viewer")).is_ok(), "reading a run is a read");
+        for (m, p) in [("POST", "/v2/ai/reports"), ("PUT", "/v2/ai/reports/r1"), ("POST", "/v2/ai/reports/r1/approve"), ("POST", "/v2/ai/reports/r1/request_approval")] {
+            assert_eq!(gate(&keys, m, p, Some("k-viewer")).unwrap_err().0, 403, "{p}");
+            assert_eq!(gate(&keys, m, p, Some("k-channel")).unwrap_err().0, 403, "{p}");
+            assert!(gate(&keys, m, p, Some("k-analyst")).is_ok() && gate(&keys, m, p, Some("k-supervisor")).is_ok(), "{p}");
+        }
+        assert!(gate(&keys, "GET", "/v2/ai/reports/r1/export", Some("k-viewer")).is_ok(), "reading a report is a read");
         assert_eq!(gate(&keys, "POST", "/v2/payment", Some("k-viewer")).unwrap_err().0, 403, "a viewer never writes");
         assert_eq!(gate(&keys, "POST", "/v2/alerts/A1/customer", Some("k-viewer")).unwrap_err().0, 403);
         assert!(gate(&keys, "POST", "/v2/payment", Some("k-channel")).is_ok());

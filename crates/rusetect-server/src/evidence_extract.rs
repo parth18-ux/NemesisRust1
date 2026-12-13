@@ -1,4 +1,4 @@
-//! Extraction from an uploaded file (docs/EVIDENCE_UPLOADS.md, docs/AI.md section 8):
+//! Extraction from an uploaded file (docs/EVIDENCE_UPLOADS.md, docs/AI.md section 7):
 //! `POST /api/v2/ai/evidence/{sha256}/extract` asks the multimodal route a question about one upload and returns typed
 //! statements, each citing `{kind: "upload", sha256, page, line, quote}`. The server checks every quote: on the cited
 //! PDF page (page text read with lopdf) or the cited text line; a quote it cannot find there is `location_unverified`.
@@ -152,7 +152,8 @@ async fn run(app: AppRef, sha: String, req: Request) -> Result<Response, Respons
         return Err(e(ApiError::new(404, "no such upload (never stored, deleted or expired)")));
     }
     let s2 = sha.clone();
-    let loaded = tokio::task::spawn_blocking(move || st.load(&s2)).await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
+    let st2 = st.clone();
+    let loaded = tokio::task::spawn_blocking(move || st2.load(&s2)).await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
     let (meta, content) = loaded.ok_or_else(|| e(ApiError::new(404, "no such upload (never stored, deleted or expired)")))?;
     let media_type = meta["media_type"].as_str().unwrap_or("").to_string();
     let binary = media_type == "application/pdf" || media_type.starts_with("image/");
@@ -230,9 +231,18 @@ async fn run(app: AppRef, sha: String, req: Request) -> Result<Response, Respons
     }
     let run_id = new_id();
     let entry = ledger(&app, &run_id, &meta_call, &chat, &resp.parts, &[format!("upload:{sha}")]).await;
-    Ok(crate::ok(json!({"run_id": run_id, "task": TASK, "sha256": sha, "media_type": media_type, "label": LABEL, "statements": statements,
-                        "statements_dropped": dropped, "limitations": limitations, "provider": meta_call.provider, "model": meta_call.model,
-                        "usage": meta_call.usage, "ledger_seq": entry["seq"], "output_sha256": entry["output_sha256"]})).map_err(e)?.into_response())
+    let out = json!({"run_id": run_id, "task": TASK, "sha256": sha, "media_type": media_type, "label": LABEL, "statements": statements,
+                     "statements_dropped": dropped, "limitations": limitations, "provider": meta_call.provider, "model": meta_call.model,
+                     "usage": meta_call.usage, "ledger_seq": entry["seq"], "output_sha256": entry["output_sha256"]});
+    // the last extraction is kept with the upload's metadata, where an AI report on its case can read it
+    let mut kept = meta;
+    kept["extraction"] = json!({"question": plain(&question), "extracted_at": rusetect::pyfmt::utc_now_z(), "run_id": out["run_id"], "label": LABEL,
+                                "statements": out["statements"], "limitations": out["limitations"], "provider": out["provider"], "model": out["model"],
+                                "ledger_seq": out["ledger_seq"]});
+    if let Err(x) = tokio::task::spawn_blocking(move || st.save_meta(&kept)).await.unwrap_or_else(|_| Err(ApiError::new(500, "internal error"))) {
+        eprintln!("{} evidence extract: result not kept with the upload ({:?})", rusetect::branding::NAME, x.detail);
+    }
+    Ok(crate::ok(out).map_err(e)?.into_response())
 }
 
 async fn ledger(app: &AppRef, run_id: &str, meta: &CallMeta, req: &ChatReq, output: &[Part], input_refs: &[String]) -> Value {
