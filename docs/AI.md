@@ -657,11 +657,13 @@ model call's entry). `ledger` lists the report's own `ai_report` entries (`{seq,
 | `POST .../request_approval` | the author only (`403 not_author`) | `draft` to `pending_approval` |
 | `POST .../approve` | another analyst or a supervisor; the author or an editor `409 same_analyst` | `approved`, with `approved_by` and `approved_at`; nothing is filed or sent |
 | `POST .../reject` | another analyst or a supervisor; the author or an editor `409 same_analyst` | back to `draft` |
-| `GET .../{id}`, `GET .../{id}/export?format=json\|md` | any role | the report; the export is an attachment with the provenance block |
+| `GET .../{id}`, `GET .../{id}/export?format=json\|md` | analyst or supervisor (a report quotes upload extractions and may be an STR draft); viewer and channel `403` | the report; the export is an attachment with the provenance block |
 
 Every step appends a hash-chained `ai_report` entry (report, case, kind, analyst, action, status; for edits the
 statement id and hashes; for decisions the output hash and how many statements were edited) under the report's lease
-(`ai:report:{id}:lease`, `409` while another call holds it). Until a report is approved, `banner` is
+(`ai:report:{id}:lease`, `409` while another call holds it), once the change is saved: a failed save leaves no entry.
+The report is then saved again with the entries' seqs; if that second save fails the change and its entry stand and
+only the report's `ledger` list is short. Report ids outside the plain id characters are `404`. Until a report is approved, `banner` is
 `"AI-generated draft — not approved"` and the Markdown export starts with it; both lose it once approved. In Markdown,
 model and analyst text is escaped so it cannot add links, images or headings. PDF stays the browser's print.
 
@@ -684,9 +686,10 @@ conversation is not kept.
 
 ### Tests
 
-`tests/reports.rs` (MockProvider, configured keys): `503` when not configured; viewer and channel `403`, no key `401`,
+`tests/reports.rs` (MockProvider, configured keys): `503` when not configured; viewer and channel `403` (also on read and
+export), no key `401`, a report id that is not plain `404`,
 no nonce `409`, bad bodies `422`, unknown case `404`, none reaching the model; a draft with an unsourced and a
-wrongly-typed statement dropped, a refused read listed as missing information, every provenance field and the
+wrongly-typed statement dropped, a refused read listed as missing information (its path only when plain), every provenance field and the
 `ai_output` and `ai_report` entries; the prompt injection; an edit flagged, sources kept and ledgered with hashes only;
 the export banner before approval and gone after; request by the author only, `409 same_analyst`, reject back to
 draft, approval by another analyst that adds only an `ai_report` entry; the template narrative unchanged; a model that

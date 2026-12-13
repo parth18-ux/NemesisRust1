@@ -67,7 +67,9 @@ leaves uploads off with one stderr line.
 line). Redis deletes expired keys itself. On the filesystem a file older than the retention (by modification time) is
 deleted on access, by a sweep at start-up and by a sweep on every upload. The sweep deletes only the store's own names
 (`{sha256}.bin`, `{sha256}.meta` and `.{sha256}.*` temporary files), never other files in the directory. A supervisor
-can delete an upload at any time (`DELETE`, ledgered as `evidence_delete`).
+can delete an upload at any time (`DELETE`, ledgered as `evidence_delete`). Saving an extraction rewrites the metadata,
+which restarts its own expiry, so the content decides: once the content has expired or been deleted the upload is gone
+(`404`, and AI reports no longer link it) even while its metadata is still stored, until that expires too.
 
 Uploading identical content again (same sha256) keeps the first upload's `uploaded_by`, `case_id` and `uploaded_at`;
 the new upload is still ledgered with its own uploader and case. The stored copy is rewritten, so its retention restarts
