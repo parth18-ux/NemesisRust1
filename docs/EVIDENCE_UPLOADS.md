@@ -13,7 +13,7 @@ until storage is configured, refused until an encryption key is set, and deleted
 | Route | Role | What it does |
 |---|---|---|
 | `POST /api/v2/evidence/uploads` | analyst or supervisor, `X-Nonce` | Stores a file sent as a multipart `file` field (optional `case_id` field) or as the raw body (`?case_id=`). `201` with the metadata |
-| `GET /api/v2/evidence/uploads/{sha256}` | any role | Metadata: `sha256, size, media_type, case_id, uploaded_by, uploaded_at, expires_at, backend, label`, and `extraction` (the last AI extraction, labelled `extracted_unverified`) once there is one |
+| `GET /api/v2/evidence/uploads/{sha256}` | any role | Metadata: `sha256, size, media_type, case_id, uploaded_by, uploaded_at, expires_at, backend, label`, and `extraction` (the last AI extraction, labelled `extracted_unverified`) once there is one, for an analyst or supervisor only (it quotes the content) |
 | `GET /api/v2/evidence/uploads/{sha256}/content` | analyst or supervisor | The file, as an attachment |
 | `DELETE /api/v2/evidence/uploads/{sha256}` | supervisor, `X-Nonce` | Deletes the file and its metadata |
 | `POST /api/v2/ai/evidence/{sha256}/extract` | analyst or supervisor, `X-Nonce` | Asks the multimodal route a question about the file ([AI.md](AI.md) section 7); the answer is also kept in the metadata as `extraction`, which AI reports on the case read (section 8) |

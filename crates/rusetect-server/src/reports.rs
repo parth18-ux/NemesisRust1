@@ -155,7 +155,13 @@ impl Report {
         let mut v = serde_json::to_value(self).unwrap_or_default();
         v["banner"] = if self.approved() { Value::Null } else { json!(BANNER) };
         v["files_nothing"] = json!("approval only changes the status; nothing is filed or sent anywhere");
+        v["editors"] = json!(self.editors());
         v
+    }
+
+    /// Everyone who changed a statement's text: like the author, none of them may approve or reject the report.
+    fn editors(&self) -> BTreeSet<&str> {
+        self.sections.iter().flat_map(|s| &s.statements).flat_map(|s| &s.edits).filter_map(|e| e["by"].as_str()).collect()
     }
 
     fn statements_ids(&self) -> impl Iterator<Item = &str> {
@@ -179,7 +185,8 @@ impl Report {
 }
 
 /// Keep what passes the source check: sections of typed, sourced statements (numbered s1, s2, ... across sections),
-/// contradictions with valid sources (c1, ...) and plain missing-information items (m1, ...); the number dropped.
+/// contradictions with valid sources (c1, ...) and plain missing-information items (m1, ...), marked `model_stated`
+/// since nothing checks them; the number dropped.
 fn checked(args: &Value, refs: &BTreeSet<String>) -> (Vec<Section>, Vec<Value>, Vec<Value>, usize) {
     let (mut sections, mut dropped, mut n) = (vec![], 0, 0);
     for s in args["sections"].as_array().into_iter().flatten() {
@@ -201,7 +208,7 @@ fn checked(args: &Value, refs: &BTreeSet<String>) -> (Vec<Section>, Vec<Value>, 
     dropped += gone;
     let contradictions = kept.into_iter().enumerate().map(|(i, (_, text, sources))| json!({"id": format!("c{}", i + 1), "text": plain(&text), "sources": sources})).collect();
     let missing = args["missing_information"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::trim)
-        .filter(|t| !t.is_empty()).take(50).enumerate().map(|(i, t)| json!({"id": format!("m{}", i + 1), "text": plain(cut(t, 500))})).collect();
+        .filter(|t| !t.is_empty()).take(50).enumerate().map(|(i, t)| json!({"id": format!("m{}", i + 1), "text": plain(cut(t, 500)), "model_stated": true})).collect();
     (sections, contradictions, missing, dropped)
 }
 
@@ -495,16 +502,16 @@ pub async fn request_approval(State(app): State<AppRef>, Path(id): Path<String>,
     }).await
 }
 
-/// Approve or reject a report pending approval: a different analyst or a supervisor, never its author (maker-checker,
+/// Approve or reject a report pending approval: a different analyst or a supervisor, never its author or an editor (maker-checker,
 /// as for `approve_close`). Approving only sets the status; rejecting returns the report to draft.
 async fn decide(app: AppRef, id: String, h: HeaderMap, approve: bool) -> ApiResult {
     change(app, id, h, move |app, who, r| {
         if r.status != "pending_approval" {
             return Err(ApiError::new(409, format!("the report is {}: only a report pending approval is decided", r.status)));
         }
-        if r.created_by == who {
+        if r.created_by == who || r.editors().contains(who) {
             return Err(ApiError { status: 409, detail: json!({"code": "same_analyst",
-                "message": "maker-checker: the analyst who generated the report cannot approve or reject it; another analyst or a supervisor must"}) });
+                "message": "maker-checker: the analyst who generated or edited the report cannot approve or reject it; another analyst or a supervisor must"}) });
         }
         let (action, at) = (if approve { "approve" } else { "reject" }, utc_now_z());
         r.status = if approve { "approved" } else { "draft" }.into();
@@ -527,7 +534,8 @@ pub async fn reject(State(app): State<AppRef>, Path(id): Path<String>, h: Header
     decide(app, id, h, false).await
 }
 
-/// Markdown text from model or analyst text: characters that would start markup are escaped.
+/// Markdown text from model or analyst text: characters that would start markup are escaped, and a zero-width joiner
+/// after `//` and `www.` stops GFM and linkify from turning URLs into links.
 fn md(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -535,6 +543,9 @@ fn md(s: &str) -> String {
             out.push('\\');
         }
         out.push(if c == '\n' { ' ' } else { c });
+        if out.ends_with("//") || out.get(out.len().saturating_sub(4)..).is_some_and(|t| t.eq_ignore_ascii_case("www.")) {
+            out.push('\u{200D}');
+        }
     }
     out
 }
@@ -564,8 +575,9 @@ fn markdown(r: &Report) -> String {
         }
         for i in items {
             let src = i["sources"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
-            o += &format!("- **{}** {}{}\n", i["id"].as_str().unwrap_or(""), md(i["text"].as_str().unwrap_or("")),
-                          src.map(|s| format!(" [sources: {}]", md(&s))).unwrap_or_default());
+            o += &format!("- **{}** {}{}{}\n", i["id"].as_str().unwrap_or(""), md(i["text"].as_str().unwrap_or("")),
+                          src.map(|s| format!(" [sources: {}]", md(&s))).unwrap_or_default(),
+                          if i["model_stated"] == true { " (model-stated, unverified)" } else { "" });
         }
         o += "\n";
     }
@@ -617,6 +629,7 @@ mod tests {
         assert_eq!(dropped, 4);
         assert_eq!(contradictions, [json!({"id": "c1", "text": "A1 and the case disagree.", "sources": ["A1"]})]);
         assert_eq!(missing.iter().map(|m| m["text"].as_str().unwrap()).collect::<Vec<_>>(), ["KYC record", "device"]);
+        assert!(missing.iter().all(|m| m["model_stated"] == true));
     }
 
     #[test]
@@ -630,5 +643,15 @@ mod tests {
         assert_eq!(m.matches("```").count(), 2, "the provenance cannot close its fence");
         r.status = "approved".into();
         assert!(!markdown(&r).contains(BANNER));
+        r.missing_information = vec![json!({"id": "m1", "text": "KYC", "model_stated": true}), json!({"id": "m2", "text": "not read: x"})];
+        let m = markdown(&r);
+        assert!(m.contains("KYC (model-stated, unverified)") && !m.contains("not read: x (model"), "{m}");
+    }
+
+    #[test]
+    fn urls_in_text_are_not_autolinks() {
+        let m = md("see http://x.y and WWW.x.y or www.a.b//c");
+        assert_eq!(m, "see http://\u{200D}x.y and WWW.\u{200D}x.y or www.\u{200D}a.b//\u{200D}c");
+        assert!(!m.contains("http://x") && !m.to_ascii_lowercase().contains("www.x"));
     }
 }

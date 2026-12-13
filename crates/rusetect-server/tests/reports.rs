@@ -119,7 +119,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
         "citations": [{"page": null, "line": 2, "quote": "MULEV00 paid 9500 to the mule"}]}]}).to_string() }]]);
     install(&shared, &p);
     ok(&app, "POST", &format!("/api/v2/ai/evidence/{sha}/extract"), ANALYST, Some(json!({"question": "Who paid?"}))).await;
-    let meta = ok(&app, "GET", &format!("/api/v2/evidence/uploads/{sha}"), VIEWER, None).await;
+    let meta = ok(&app, "GET", &format!("/api/v2/evidence/uploads/{sha}"), ANALYST, None).await;
     assert_eq!(meta["extraction"]["statements"][0]["text"], "MULEV00 paid 9500.", "{meta}");
 
     // access: viewer and channel 403, no key 401, a nonce is required, bad bodies 422, an unknown case 404; none reaches the model
@@ -169,7 +169,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert_eq!(r["sections"][0]["statements"][0]["sources"], json!([case, inv]));
     assert_eq!(r["contradictions"][0]["id"], "c1");
     let missing: Vec<&str> = r["missing_information"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
-    assert_eq!(missing[0], "device data");
+    assert_eq!((missing[0], &r["missing_information"][0]["model_stated"]), ("device data", &json!(true)));
     assert!(missing.iter().any(|m| m.contains("/v2/ai/config") && m.contains("allowlist")), "a refused read is missing information: {missing:?}");
     // provenance: what the server read from state, plus who answered
     let pv = &r["provenance"];
@@ -207,7 +207,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     let s3 = &r["sections"][1]["statements"][0];
     assert_eq!((&s3["edited_by_human"], &s3["sources"], &s3["edits"][0]["by"]), (&json!(true), &json!([inv]), &json!("ravi")));
     assert!(!s3["text"].as_str().unwrap().contains('<'));
-    assert_eq!(r["sections"][0]["statements"][0]["edited_by_human"], false);
+    assert_eq!((&r["sections"][0]["statements"][0]["edited_by_human"], &r["editors"]), (&json!(false), &json!(["ravi"])));
     let e = ledger_since(&app, seq1).await;
     assert_eq!(e.len(), 1);
     assert_eq!((&e[0]["type"], &e[0]["action"], &e[0]["statement_id"], &e[0]["analyst"]), (&json!("ai_report"), &json!("edit"), &json!("s3"), &json!("ravi")));
@@ -216,7 +216,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     // the export carries the banner and provenance until approval
     let (s, md) = send(&app, "GET", &format!("{base}/export?format=md"), Some(VIEWER), false, "application/json", vec![]).await;
     assert_eq!(s, StatusCode::OK);
-    assert!(md.contains(BANNER) && md.contains("edited by a human") && md.contains("## Provenance") && md.contains("## Contradictions"), "{md}");
+    assert!(md.contains(BANNER) && md.contains("edited by a human") && md.contains("device data (model-stated, unverified)") && md.contains("## Provenance") && md.contains("## Contradictions"), "{md}");
     let j = ok(&app, "GET", &format!("{base}/export?format=json"), VIEWER, None).await;
     assert_eq!((&j["banner"], &j["provenance"]["provider"]), (&json!(BANNER), &json!("anthropic")));
     assert_eq!(call(&app, "GET", &format!("{base}/export?format=pdf"), Some(VIEWER), None).await.0, StatusCode::UNPROCESSABLE_ENTITY);
@@ -232,17 +232,22 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert_eq!(ok(&app, "POST", &format!("{base}/reject"), SUPERVISOR, None).await["status"], "draft", "rejected back to draft");
     ok(&app, "POST", &format!("{base}/request_approval"), ANALYST, None).await;
     let seq2 = last_seq(&app).await;
-    let r = ok(&app, "POST", &format!("{base}/approve"), ANALYST2, None).await;
-    assert_eq!((&r["status"], &r["approved_by"], &r["banner"]), (&json!("approved"), &json!("ravi"), &Value::Null));
+    // an editor is a maker too: ravi edited s3, so he cannot decide it
+    for action in ["approve", "reject"] {
+        let (s, v) = call(&app, "POST", &format!("{base}/{action}"), Some(ANALYST2), None).await;
+        assert_eq!((s, &v["detail"]["code"]), (StatusCode::CONFLICT, &json!("same_analyst")), "{v}");
+    }
+    let r = ok(&app, "POST", &format!("{base}/approve"), SUPERVISOR, None).await;
+    assert_eq!((&r["status"], &r["approved_by"], &r["banner"]), (&json!("approved"), &json!("meera"), &Value::Null));
     assert_eq!(r["review"].as_array().unwrap().iter().map(|x| x["action"].as_str().unwrap()).collect::<Vec<_>>(),
                ["request_approval", "reject", "request_approval", "approve"]);
     let e = ledger_since(&app, seq2).await;
     assert_eq!(e.iter().map(|x| (x["type"].as_str().unwrap(), x["action"].as_str().unwrap())).collect::<Vec<_>>(), [("ai_report", "approve")],
                "approval only records itself: nothing is filed");
-    assert_eq!((&e[0]["analyst"], &e[0]["statements_edited"]), (&json!("ravi"), &json!(1)));
+    assert_eq!((&e[0]["analyst"], &e[0]["statements_edited"]), (&json!("meera"), &json!(1)));
     assert_eq!(call(&app, "POST", &format!("{base}/approve"), Some(SUPERVISOR), None).await.0, StatusCode::CONFLICT, "decided once");
     let (_, md) = send(&app, "GET", &format!("{base}/export?format=md"), Some(VIEWER), false, "application/json", vec![]).await;
-    assert!(!md.contains(BANNER) && md.contains("Approved by ravi"), "{md}");
+    assert!(!md.contains(BANNER) && md.contains("Approved by meera"), "{md}");
     assert_eq!(ok(&app, "GET", &format!("{base}/export"), VIEWER, None).await["banner"], Value::Null);
 
     // the template narrative stays separate

@@ -235,11 +235,11 @@ async fn run(app: AppRef, sha: String, req: Request) -> Result<Response, Respons
                      "statements_dropped": dropped, "limitations": limitations, "provider": meta_call.provider, "model": meta_call.model,
                      "usage": meta_call.usage, "ledger_seq": entry["seq"], "output_sha256": entry["output_sha256"]});
     // the last extraction is kept with the upload's metadata, where an AI report on its case can read it
-    let mut kept = meta;
-    kept["extraction"] = json!({"question": plain(&question), "extracted_at": rusetect::pyfmt::utc_now_z(), "run_id": out["run_id"], "label": LABEL,
+    let kept = json!({"question": plain(&question), "extracted_at": rusetect::pyfmt::utc_now_z(), "run_id": out["run_id"], "label": LABEL,
                                 "statements": out["statements"], "limitations": out["limitations"], "provider": out["provider"], "model": out["model"],
                                 "ledger_seq": out["ledger_seq"]});
-    if let Err(x) = tokio::task::spawn_blocking(move || st.save_meta(&kept)).await.unwrap_or_else(|_| Err(ApiError::new(500, "internal error"))) {
+    let s2 = sha.clone();
+    if let Err(x) = tokio::task::spawn_blocking(move || st.save_extraction(&s2, kept)).await.unwrap_or_else(|_| Err(ApiError::new(500, "internal error"))) {
         eprintln!("{} evidence extract: result not kept with the upload ({:?})", rusetect::branding::NAME, x.detail);
     }
     Ok(crate::ok(out).map_err(e)?.into_response())

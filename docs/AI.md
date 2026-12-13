@@ -655,8 +655,8 @@ model call's entry). `ledger` lists the report's own `ai_report` entries (`{seq,
 | --- | --- | --- |
 | `PUT /api/v2/ai/reports/{id}` `{"edits": [{"id", "text"}]}` | any analyst or supervisor, while `draft` | statement text replaced (1 to 50 edits, text 1 to 2000 bytes); sources kept; `edited_by_human: true` and `edits [{by, at, before_sha256, after_sha256}]` on the statement; one `ai_report` `edit` entry each |
 | `POST .../request_approval` | the author only (`403 not_author`) | `draft` to `pending_approval` |
-| `POST .../approve` | another analyst or a supervisor; the author `409 same_analyst` | `approved`, with `approved_by` and `approved_at`; nothing is filed or sent |
-| `POST .../reject` | another analyst or a supervisor; the author `409 same_analyst` | back to `draft` |
+| `POST .../approve` | another analyst or a supervisor; the author or an editor `409 same_analyst` | `approved`, with `approved_by` and `approved_at`; nothing is filed or sent |
+| `POST .../reject` | another analyst or a supervisor; the author or an editor `409 same_analyst` | back to `draft` |
 | `GET .../{id}`, `GET .../{id}/export?format=json\|md` | any role | the report; the export is an attachment with the provenance block |
 
 Every step appends a hash-chained `ai_report` entry (report, case, kind, analyst, action, status; for edits the
