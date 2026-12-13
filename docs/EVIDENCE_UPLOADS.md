@@ -13,10 +13,10 @@ until storage is configured, refused until an encryption key is set, and deleted
 | Route | Role | What it does |
 |---|---|---|
 | `POST /api/v2/evidence/uploads` | analyst or supervisor, `X-Nonce` | Stores a file sent as a multipart `file` field (optional `case_id` field) or as the raw body (`?case_id=`). `201` with the metadata |
-| `GET /api/v2/evidence/uploads/{sha256}` | any role | Metadata: `sha256, size, media_type, case_id, uploaded_by, uploaded_at, expires_at, backend, label` |
+| `GET /api/v2/evidence/uploads/{sha256}` | any role | Metadata: `sha256, size, media_type, case_id, uploaded_by, uploaded_at, expires_at, backend, label`, and `extraction` (the last AI extraction, labelled `extracted_unverified`) once there is one, for an analyst or supervisor only (it quotes the content) |
 | `GET /api/v2/evidence/uploads/{sha256}/content` | analyst or supervisor | The file, as an attachment |
 | `DELETE /api/v2/evidence/uploads/{sha256}` | supervisor, `X-Nonce` | Deletes the file and its metadata |
-| `POST /api/v2/ai/evidence/{sha256}/extract` | analyst or supervisor, `X-Nonce` | Asks the multimodal route a question about the file ([AI.md](AI.md) section 7) |
+| `POST /api/v2/ai/evidence/{sha256}/extract` | analyst or supervisor, `X-Nonce` | Asks the multimodal route a question about the file ([AI.md](AI.md) section 7); the answer is also kept in the metadata as `extraction`, which AI reports on the case read (section 8) |
 
 Roles are checked by the gate and again in each handler, so demo mode is covered too. Every route answers
 `503 {"evidence": "not_configured"}` while no storage is configured.
@@ -67,7 +67,9 @@ leaves uploads off with one stderr line.
 line). Redis deletes expired keys itself. On the filesystem a file older than the retention (by modification time) is
 deleted on access, by a sweep at start-up and by a sweep on every upload. The sweep deletes only the store's own names
 (`{sha256}.bin`, `{sha256}.meta` and `.{sha256}.*` temporary files), never other files in the directory. A supervisor
-can delete an upload at any time (`DELETE`, ledgered as `evidence_delete`).
+can delete an upload at any time (`DELETE`, ledgered as `evidence_delete`). Saving an extraction rewrites the metadata,
+which restarts its own expiry, so the content decides: once the content has expired or been deleted the upload is gone
+(`404`, and AI reports no longer link it) even while its metadata is still stored, until that expires too.
 
 Uploading identical content again (same sha256) keeps the first upload's `uploaded_by`, `case_id` and `uploaded_at`;
 the new upload is still ledgered with its own uploader and case. The stored copy is rewritten, so its retention restarts

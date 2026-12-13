@@ -305,25 +305,26 @@ static LEASES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
 /// One call at a time per run (`{prefix}ai:run:{id}:lease` in Redis for every instance, else this process); released on
 /// drop, which does Redis I/O, so a lease is dropped on a blocking thread. The Redis lease holds a random token and is
 /// released only while it still holds that token, so a holder whose lease expired never frees a later holder's.
-struct Lease(String, Option<(Arc<Durable>, String)>);
+pub(crate) struct Lease(String, Option<(Arc<Durable>, String)>);
 
 /// Delete KEYS[1] only if it still holds ARGV[1].
 const RELEASE: &str = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
 
-fn lease_key(id: &str) -> String {
-    format!("{}:lease", run_key(id))
+fn lease_key(key: &str) -> String {
+    format!("{key}:lease")
 }
 
-fn lease(redis: Option<Arc<Durable>>, id: &str) -> Result<Lease, ApiError> {
+/// The lease on the record stored at `key` (`ai:run:{id}`, `ai:report:{id}`): `{prefix}{key}:lease`.
+pub(crate) fn lease(redis: Option<Arc<Durable>>, key: &str) -> Result<Lease, ApiError> {
     let held = match redis {
         Some(d) => {
             let token = new_id();
-            d.with_con(|c| redis::cmd("SET").arg(d.prefixed(&lease_key(id))).arg(&token).arg("NX").arg("PX").arg(LEASE_S * 1000).query::<Option<String>>(c))
-                .map_err(|e| ApiError::new(503, format!("run not locked: Redis error ({e})")))?.map(|_| Some((d, token)))
+            d.with_con(|c| redis::cmd("SET").arg(d.prefixed(&lease_key(key))).arg(&token).arg("NX").arg("PX").arg(LEASE_S * 1000).query::<Option<String>>(c))
+                .map_err(|e| ApiError::new(503, format!("not locked: Redis error ({e})")))?.map(|_| Some((d, token)))
         }
-        None => LEASES.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string()).then_some(None),
+        None => LEASES.lock().unwrap_or_else(|p| p.into_inner()).insert(key.to_string()).then_some(None),
     };
-    held.map(|h| Lease(id.to_string(), h)).ok_or_else(|| ApiError::new(409, "another call is working on this run; try again when it has finished"))
+    held.map(|h| Lease(key.to_string(), h)).ok_or_else(|| ApiError::new(409, "another call is working on this record; try again when it has finished"))
 }
 
 impl Drop for Lease {
@@ -338,10 +339,10 @@ impl Drop for Lease {
 // ---------------------------------------------------------------- access
 
 /// An analyst or supervisor key (checked here too, so demo mode is covered) and a fresh `X-Nonce`.
-fn analyst_plus(app: &AppRef, h: &HeaderMap) -> Result<Analyst, ApiError> {
+pub(crate) fn analyst_plus(app: &AppRef, h: &HeaderMap) -> Result<Analyst, ApiError> {
     let who = analyst_for(header(h, "x-analyst-key").as_deref()).ok_or_else(|| ApiError::new(401, "missing or unknown X-Analyst-Key"))?;
     if !allowed(&who.role, "hold") {
-        return Err(ApiError::new(403, "AI runs need an analyst or supervisor key"));
+        return Err(ApiError::new(403, "AI runs and reports need an analyst or supervisor key"));
     }
     if !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(h, "x-nonce").as_deref()) {
         return Err(ApiError::new(409, "X-Nonce missing or already used"));
@@ -359,13 +360,13 @@ fn not_configured() -> ApiResult {
 }
 
 /// The router and Redis store, with the route configuration in force loaded; None when the run profile has no route.
-async fn router(app: &AppRef) -> Result<Option<(Arc<rusetect_ai::Router>, Option<Arc<Durable>>, Vec<rusetect_ai::Target>)>, ApiError> {
+pub(crate) async fn router(app: &AppRef, profile: Profile) -> Result<Option<(Arc<rusetect_ai::Router>, Option<Arc<Durable>>, Vec<rusetect_ai::Target>)>, ApiError> {
     let (Some(r), redis) = handles(app) else { return Ok(None) };
     if let Some(d) = redis.clone() {
         let r2 = r.clone();
         tokio::task::spawn_blocking(move || ai_ops::sync(&r2, &d)).await.map_err(|e| ApiError::new(500, format!("internal error: {e}")))??;
     }
-    Ok(r.config().routes.get(&PROFILE).cloned().map(|chain| (r, redis, chain)))
+    Ok(r.config().routes.get(&profile).cloned().map(|chain| (r, redis, chain)))
 }
 
 // ---------------------------------------------------------------- routes
@@ -391,7 +392,7 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
     if input.case_id.as_deref().is_some_and(|c| !id_segment(c)) {
         return Err(ApiError::new(422, "case_id: a plain id"));
     }
-    let Some((router, redis, chain)) = router(&app).await? else { return not_configured() };
+    let Some((router, redis, chain)) = router(&app, PROFILE).await? else { return not_configured() };
     let now = utc_now_z();
     let mut run = Run { run_id: new_id(), objective, case_id: input.case_id, created_by: who.analyst, created_at: now.clone(), updated_at: now,
                         status: "planned".into(), redacted: redact_for(&chain),
@@ -441,12 +442,12 @@ pub async fn read(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMa
 pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Request) -> ApiResult {
     let (parts, _) = req.into_parts();
     let who = analyst_plus(&app, &parts.headers)?;
-    let Some((router, redis, chain)) = router(&app).await? else { return not_configured() };
+    let Some((router, redis, chain)) = router(&app, PROFILE).await? else { return not_configured() };
     let caller = caller_of(&parts);
     let budget = app.state.lock().unwrap().run_tokens;
     let (a2, r2, id2) = (app.clone(), redis.clone(), id.clone());
     let (held, mut run) = tokio::task::spawn_blocking(move || {
-        let l = lease(r2.clone(), &id2)?;
+        let l = lease(r2.clone(), &run_key(&id2))?;
         let run = load(&a2, r2.as_deref(), &id2)?;
         if !matches!(run.status.as_str(), "planned" | "running") {
             return Err(ApiError::new(409, format!("the run is {}: only a planned or running run advances", run.status)));
@@ -588,7 +589,7 @@ async fn control(app: AppRef, id: String, h: HeaderMap, action: &'static str) ->
     blocking(move || {
         let who = analyst_plus(&app, &h)?;
         let redis = handles(&app).1;
-        let _lease = lease(redis.clone(), &id)?;
+        let _lease = lease(redis.clone(), &run_key(&id))?;
         let mut run = load(&app, redis.as_deref(), &id)?;
         let next = match (action, run.status.as_str()) {
             ("pause", "planned" | "running" | "awaiting_approval") => "paused",
@@ -623,7 +624,7 @@ async fn decide(app: AppRef, id: String, cid: String, h: HeaderMap, approve: boo
     blocking(move || {
         let who = analyst_plus(&app, &h)?;
         let redis = handles(&app).1;
-        let _lease = lease(redis.clone(), &id)?;
+        let _lease = lease(redis.clone(), &run_key(&id))?;
         let mut run = load(&app, redis.as_deref(), &id)?;
         if matches!(run.status.as_str(), "cancelled" | "failed") {
             return Err(ApiError::new(409, format!("the run is {}", run.status)));
@@ -662,7 +663,7 @@ pub async fn performed(State(app): State<AppRef>, Path((id, cid)): Path<(String,
     blocking(move || {
         let who = analyst_plus(&app, &h)?;
         let redis = handles(&app).1;
-        let _lease = lease(redis.clone(), &id)?;
+        let _lease = lease(redis.clone(), &run_key(&id))?;
         let mut run = load(&app, redis.as_deref(), &id)?;
         let c = run.checkpoints.iter_mut().find(|c| c.id == cid).ok_or_else(|| ApiError::new(404, "unknown checkpoint"))?;
         if c.status != "approved" {
