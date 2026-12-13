@@ -1300,9 +1300,11 @@ list (`SERVED_MODELS`), while the engine picks some files from config: `hardenin
 served a model that health did not report. The list now comes from the loaded models (`Models::payment_files`,
 `crates/rusetect/src/engine.rs`) plus `drift_reference.json` when the drift monitor loaded. With the served config the
 set equals the seven files `research/out/payment_baseline.json` pins (test `health_and_pages`); test
-`payment_files_follow_config` loads a copy whose `hardening.json` names another file and whose `l2_mode` is `mean3`, and
-checks both reach the list. Not changed: the hashes are still a second read of each file, not the bytes the engine
-parsed, and the server still does not refuse a mismatch. Noted for ML-01: the engine also loads `l0_config.json` and
+`payment_files_follow_config` starts the server state on a copy whose `hardening.json` names another file and whose
+`l2_mode` is `mean3`, then `l3_only`, and checks both reach `/api/health`. `hardening.json`'s `model` must be a bare file
+name (no `/`, `\` or `..`), since it is joined to the models folder and reported. The drift reference's hash is the one
+the drift monitor computed from the bytes it parsed. Not changed: the engine files' hashes are still a second read of
+each file, not the bytes the engine parsed, and the server still does not refuse a mismatch. Noted for ML-01: the engine also loads `l0_config.json` and
 `l0_onboarding_lgbm.json` (the onboarding gate), which the payment baseline does not pin.
 
 **9. What was not done, and why.**

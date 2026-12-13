@@ -402,6 +402,10 @@ impl Hardening {
             .collect::<Result<Vec<_>>>()?;
         let thr = |k: &str| v["thresholds"][k].as_f64().ok_or_else(|| anyhow::anyhow!("hardening.json: thresholds.{k}"));
         let model_file = v["model"].as_str().unwrap_or("hardening_xgb.json").to_string();
+        // a bare file name in the models folder: it is joined to `dir` and reported by /api/health
+        if model_file.contains(['/', '\\']) || model_file.contains("..") {
+            bail!("hardening.json: model must be a file name in the models folder, not a path: {model_file}");
+        }
         Ok(Some(Hardening { model: XgbBooster::load(&dir.join(&model_file))?, model_file, cols,
                             iso_served: iso("iso_served"), iso_free: iso("iso_free"), verify: thr("verify")?, hold: thr("hold")?, block: thr("block")?,
                             payer_window: v["window"].as_str() == Some("payer") }))
@@ -957,5 +961,24 @@ fn py_str(v: &Value) -> String {
     match v {
         Value::Number(n) if n.is_f64() => crate::pyfmt::py_repr(n.as_f64().unwrap()),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hardening_model_must_be_a_bare_file_name() {
+        let dir = std::env::temp_dir().join(format!("rusetect-hardening-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let errs: Vec<String> = ["../l2_xgb.json", "sub/x.json", "sub\\x.json", ".."].iter().map(|m| {
+            std::fs::write(dir.join("hardening.json"), json!({"features": [], "model": m}).to_string()).unwrap();
+            Hardening::load(&dir, &[]).err().map(|e| e.to_string()).unwrap_or_default()
+        }).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        for e in errs {
+            assert!(e.contains("not a path"), "{e}");
+        }
     }
 }

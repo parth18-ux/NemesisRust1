@@ -252,7 +252,8 @@ starts (`Models::payment_files` in `crates/rusetect/src/engine.rs`, plus `drift_
 config: `hardening.json`'s `model` field names the hardening model, and `l2_mode` `mean3` or `l3_only` adds
 `l3_xgb.json`. With the served config it is the set `research/out/payment_baseline.json` pins (checked by the
 `health_and_pages` test). The onboarding gate's `l0_*` files are loaded too but are not payment models and are not
-reported. The server does not check the hashes against a manifest on load; the operator does, as below.
+reported. If the engine fails to load, `models_sha256` lists only `drift_reference.json` and `engine_loaded: false`
+flags it. The server does not check the hashes against a manifest on load; the operator does, as below.
 
 Self-hosted (release binary, `RUSETECT_ROOT`):
 1. Keep each model as its own release folder; `<root>/service/models` is a symlink to the active one.

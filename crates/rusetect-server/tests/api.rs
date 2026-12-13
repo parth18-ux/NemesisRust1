@@ -1063,17 +1063,31 @@ async fn untested_routes_answer_over_http() {
     assert!(s == StatusCode::OK && v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|c| c["case_id"].is_string())), "cases {s} {v}");
 }
 
-/// ML-05: the files health hashes follow config (hardening.json's "model", l2_mode mean3's l3_xgb.json), not a fixed list.
-#[test]
-fn payment_files_follow_config() {
-    let src = paths::models_dir();
-    let dir = std::env::temp_dir().join(format!("rusetect-payment-files-{}", std::process::id()));
+/// ML-05: the files health hashes follow config (hardening.json's "model", l2_mode mean3 or l3_only adding l3_xgb.json),
+/// checked end to end: AppState::load_from on a copy of the models, then /api/health's models_sha256 keys.
+#[tokio::test]
+async fn payment_files_follow_config() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = TempDir(std::env::temp_dir().join(format!("rusetect-payment-files-{}", std::process::id())));
+    let (src, dir) = (paths::models_dir(), root.0.join("service/models"));
     std::fs::create_dir_all(&dir).unwrap();
-    for f in ["cascade_config.json", "l0_config.json", "l0_onboarding_lgbm.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json", "hardening.json"] {
+    for f in ["cascade_config.json", "l0_config.json", "l0_onboarding_lgbm.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json", "hardening.json", "drift_reference.json"] {
         std::fs::copy(src.join(f), dir.join(f)).unwrap();
     }
-    // hardening.json names hardening_xgb.json, absent here: loading fails rather than serve without it
-    assert!(rusetect::Engine::new(&dir, true).is_err());
+    let health = || async {
+        let state = rusetect_server::AppState::load_from(root.0.clone());
+        let shared = rusetect_server::Shared { state: std::sync::Mutex::new(state), rate: std::sync::Mutex::new(rusetect::security::RateLimiter::new(1_000_000, 10.0)), root: root.0.clone() };
+        T { app: rusetect_server::build_app(std::sync::Arc::new(shared)) }.get("/api/health").await
+    };
+    let keys = |h: &Value| h["models_sha256"].as_object().unwrap().keys().map(|k| k.trim_start_matches("service/models/").to_string()).collect::<Vec<_>>();
+    // hardening.json names hardening_xgb.json, absent here: the engine does not load, and health lists only the drift reference
+    let h = health().await;
+    assert_eq!((&h["engine_loaded"], keys(&h)), (&json!(false), vec!["drift_reference.json".to_string()]), "{h}");
     std::fs::copy(src.join("hardening_xgb.json"), dir.join("hardening_alt.json")).unwrap();
     std::fs::copy(src.join("l2_xgb.json"), dir.join("l3_xgb.json")).unwrap();
     let edit = |f: &str, k: &str, v: Value| {
@@ -1082,8 +1096,12 @@ fn payment_files_follow_config() {
         std::fs::write(dir.join(f), j.to_string()).unwrap();
     };
     edit("hardening.json", "model", json!("hardening_alt.json"));
-    edit("cascade_config.json", "l2_mode", json!("mean3"));
-    let files = rusetect::Engine::new(&dir, true).unwrap().models.unwrap().payment_files();
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(files, ["cascade_config.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json", "hardening.json", "hardening_alt.json", "l3_xgb.json"]);
+    for mode in ["mean3", "l3_only"] {
+        edit("cascade_config.json", "l2_mode", json!(mode));
+        let h = health().await;
+        assert_eq!(h["engine_loaded"], true, "{mode} {h}");
+        assert_eq!(keys(&h), ["cascade_config.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json", "hardening.json", "hardening_alt.json", "l3_xgb.json", "drift_reference.json"], "{mode}");
+        let alt = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(std::fs::read(dir.join("hardening_alt.json")).unwrap()));
+        assert_eq!(h["models_sha256"]["service/models/hardening_alt.json"], alt, "{mode}");
+    }
 }
