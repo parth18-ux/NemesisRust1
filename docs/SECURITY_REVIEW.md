@@ -105,11 +105,11 @@ static files, which need no key.
 | GET | `/api/v2/ai/reports/{report_id}` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; the draft banner until approved |
 | PUT | `/api/v2/ai/reports/{report_id}` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; statement text only, while a draft; each edit flagged and ledgered |
 | POST | `/api/v2/ai/reports/{report_id}/request_approval` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; the author only (`403 not_author`) |
-| POST | `/api/v2/ai/reports/{report_id}/approve` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; not the author (`409 same_analyst`); changes the status only, files nothing |
-| POST | `/api/v2/ai/reports/{report_id}/reject` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; not the author (`409 same_analyst`); back to draft |
+| POST | `/api/v2/ai/reports/{report_id}/approve` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; not the author or an editor (`409 same_analyst`); changes the status only, files nothing |
+| POST | `/api/v2/ai/reports/{report_id}/reject` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; not the author or an editor (`409 same_analyst`); back to draft |
 | GET | `/api/v2/ai/reports/{report_id}/export` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; `json` or `md` attachment with provenance and, until approved, the draft banner |
 | POST | `/api/v2/evidence/uploads` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `503` until storage is configured and while `RUSETECT_UPLOAD_KEY` is missing; type from magic bytes only (`415`); 8 MB filesystem, 4 MB Redis (`413`); `evidence_upload` ledger entry |
-| GET | `/api/v2/evidence/uploads/{sha256}` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; metadata and its last extraction, never the content |
+| GET | `/api/v2/evidence/uploads/{sha256}` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; metadata, never the content; its last extraction for analyst or supervisor only |
 | DELETE | `/api/v2/evidence/uploads/{sha256}` | 401 | 403 | 403 | 403 | yes | supervisor, also in demo mode; `X-Nonce`; `evidence_delete` ledger entry |
 | GET | `/api/v2/evidence/uploads/{sha256}/content` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; an attachment with the detected type, `nosniff` and a sandbox policy |
 | POST | `/api/v2/ai/evidence/{sha256}/extract` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `503` without storage or a multimodal route; `422` when the routed model lacks pdf or image, or a PDF or image would reach a provider not in `RUSETECT_AI_ALLOW_PII`; output labelled `extracted_unverified` |

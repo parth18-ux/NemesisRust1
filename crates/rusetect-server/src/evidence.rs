@@ -254,9 +254,11 @@ impl Uploads {
         self.blobs.put(&m, &sealed_meta).map_err(io_err)
     }
 
-    /// Rewrite the metadata of a stored upload (its content is left as it is).
-    pub fn save_meta(&self, meta: &Value) -> Result<(), ApiError> {
-        let sha = meta["sha256"].as_str().filter(|s| is_sha(s)).ok_or_else(|| ApiError::new(500, "bad upload id"))?;
+    /// Keep `extraction` with a stored upload's metadata, read afresh so a re-upload's newer fields (its TTL) stay;
+    /// `404` without writing when the upload was deleted or expired meanwhile, so no orphan metadata is left.
+    pub fn save_extraction(&self, sha: &str, extraction: Value) -> Result<(), ApiError> {
+        let mut meta = self.meta(sha)?.ok_or_else(not_found)?;
+        meta["extraction"] = extraction;
         let m = format!("{sha}.meta");
         self.blobs.put(&m, &self.seal(&m, meta.to_string().as_bytes())?).map_err(io_err)
     }
@@ -456,14 +458,23 @@ async fn checked(app: &AppRef, sha: &str) -> Result<Arc<Uploads>, Response> {
     Ok(st)
 }
 
-/// `GET /api/v2/evidence/uploads/{sha256}` (any known key): the metadata; `404` once deleted or expired.
+/// `GET /api/v2/evidence/uploads/{sha256}` (any known key): the metadata, with the last extraction for an analyst or
+/// supervisor only; `404` once deleted or expired.
 pub async fn meta(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderMap) -> Response {
     let run = async {
         let st = checked(&app, &sha).await?;
-        caller(&app, &h, any_role, "", false).map_err(IntoResponse::into_response)?;
+        let who = caller(&app, &h, any_role, "", false).map_err(IntoResponse::into_response)?;
         let m = tokio::task::spawn_blocking(move || st.meta(&sha)).await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
         match m {
-            Ok(Some(m)) => Ok(PyJson(StatusCode::OK, m).into_response()),
+            Ok(Some(mut m)) => {
+                // the extraction quotes the content, which only an analyst or supervisor may read
+                if !analyst_plus(&who.role) {
+                    if let Value::Object(o) = &mut m {
+                        o.remove("extraction");
+                    }
+                }
+                Ok(PyJson(StatusCode::OK, m).into_response())
+            }
             Ok(None) => Err(not_found().into_response()),
             Err(e) => Err(e.into_response()),
         }
@@ -561,6 +572,22 @@ mod tests {
         std::fs::copy(dir.join(format!("{sha}.meta")), dir.join(format!("{}.meta", "b".repeat(64)))).unwrap();
         assert!(u.load(&"b".repeat(64)).is_err());
         assert!(u.remove(&sha).unwrap() && !u.remove(&sha).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_extraction_merges_into_fresh_metadata_and_never_revives_a_deleted_upload() {
+        let dir = tmp();
+        let u = uploads(&dir, Some([5u8; 32]));
+        let sha = hex::encode(Sha256::digest(b"x"));
+        u.save(&json!({"sha256": sha, "expires_at": "old"}), b"x").unwrap();
+        // a re-upload refreshed the TTL after the extraction started
+        u.save(&json!({"sha256": sha, "expires_at": "new"}), b"x").unwrap();
+        u.save_extraction(&sha, json!({"run_id": "r1"})).unwrap();
+        assert_eq!(u.meta(&sha).unwrap(), Some(json!({"sha256": sha, "expires_at": "new", "extraction": {"run_id": "r1"}})));
+        assert!(u.remove(&sha).unwrap());
+        assert_eq!(u.save_extraction(&sha, json!({"run_id": "r2"})).unwrap_err().status, 404);
+        assert!(!dir.join(format!("{sha}.meta")).exists(), "no orphan metadata");
         let _ = std::fs::remove_dir_all(dir);
     }
 
