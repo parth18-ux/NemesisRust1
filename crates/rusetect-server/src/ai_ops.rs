@@ -239,7 +239,7 @@ if rev ~= tonumber(ARGV[1]) then return rev end
 redis.call('SET', KEYS[1], ARGV[2])
 return -1"#;
 
-fn sha256(v: &Value) -> String {
+pub(crate) fn sha256(v: &Value) -> String {
     hex::encode(Sha256::digest(canon(v)))
 }
 
