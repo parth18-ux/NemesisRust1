@@ -1298,10 +1298,11 @@ none of its code is imported. Compared with main at `4185a17` (merge base `015bd
 (8ap-result) never reached `main`, so they are recorded here from the pull request's head, `becea64`
 (`refs/pull/49/head`, commit "8ap-result: single-node webhook benchmark, no material change (-3.03%)"). Its primary
 metric, read from `git show becea64:results/scale_compare.json`: main 5211.27 events/s, candidate 5053.35 events/s at
-concurrency 32, primary change -3.03%, verdict "no material change", candidate gates green: True. Per-stage runs are in
-`results/scale_main.json` and `results/scale_candidate.json` at the same commit, the profile in
-`results/scale_profile.json`. Reading, as #49 wrote it: the shared CPUs and single-threaded Redis, not lock waits, set
-the ceiling on that box. Nothing from #49 is adopted by this entry: its one-round-trip claim and 1024 stripes stay off
+concurrency 32, primary change -3.03%, verdict "no material change", and the candidate passed every gate
+(`candidate_gates_green: true`). Per-stage runs are in `results/scale_main.json` and `results/scale_candidate.json` at
+the same commit, the profile in `results/scale_profile.json`. Reading, as #49 wrote it: the spread between repetitions
+of one variant is larger than any difference between the variants, so the -3.03% is noise, not a regression; the
+shared CPUs and single-threaded Redis, not lock waits, set the ceiling on that box. Nothing from #49 is adopted by this entry: its one-round-trip claim and 1024 stripes stay off
 `main` (a lower round-trip count over a real network was argued, not measured), and whether to land them is Parth's call.
 
 **8av. Health hashes the model files the engine loaded (ML-05, 2026-12-06).** `/api/health` `models_sha256` hashed a fixed
