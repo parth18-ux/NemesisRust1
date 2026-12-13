@@ -147,7 +147,11 @@ fn truth0() -> IndexMap<&'static str, i64> {
 
 impl AppState {
     pub fn load() -> Self {
-        let root = paths::repo_root();
+        Self::load_from(paths::repo_root())
+    }
+
+    /// load() with the repository root given (tests point it at a copy of the models)
+    pub fn load_from(root: PathBuf) -> Self {
         let models = root.join("service").join("models");
         let engine = match Engine::new(&models, true) {
             Ok(e) => Some(e),
@@ -157,15 +161,16 @@ impl AppState {
             }
         };
         let drift = rusetect::drift::DriftMonitor::load(&models.join("drift_reference.json"));
-        let mut served = engine.as_ref().and_then(|e| e.models.as_ref()).map(|m| m.payment_files()).unwrap_or_default();
-        if drift.is_some() {
-            served.push("drift_reference.json".into());
-        }
+        let served = engine.as_ref().and_then(|e| e.models.as_ref()).map(|m| m.payment_files()).unwrap_or_default();
         use sha2::{Digest, Sha256};
         // shortcut: hashed in a second read, not from the bytes the engine parsed; a swap mid-start-up could mismatch
-        let models_sha256 = served.iter()
+        let mut models_sha256: Map<String, Value> = served.iter()
             .map(|f| (format!("service/models/{f}"), std::fs::read(models.join(f)).ok().map(|b| hex::encode(Sha256::digest(b))).into()))
-            .collect::<Map<String, Value>>().into();
+            .collect();
+        // the drift monitor hashed the bytes it parsed
+        if let Some(d) = &drift {
+            models_sha256.insert("service/models/drift_reference.json".into(), d.reference_sha256.clone().into());
+        }
         let messages = match MessageModel::load(&models.join("message_model.json")) {
             Ok(m) => Some(m),
             Err(e) => {
@@ -219,7 +224,7 @@ impl AppState {
             case_seq: 0,
             msg_log: Default::default(),
             msg_seq: 0,
-            models_sha256,
+            models_sha256: models_sha256.into(),
             // a bad AI route is dropped and listed by /api/v2/ai/status; it never stops fraud scoring
             ai: ai::from_env(),
             ai_router: None,
