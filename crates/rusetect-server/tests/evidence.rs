@@ -244,6 +244,12 @@ async fn evidence_uploads_store_serve_and_extract() {
     assert_eq!((&e["type"], &e["task"], &e["input_refs"], &e["seq"]), (&json!("ai_output"), &json!("evidence_extract"), &json!([format!("upload:{sha}")]), &v["ledger_seq"]));
     let sent = p.seen.lock().unwrap()[0].clone();
     assert!(sent.tools.is_empty() && sent.schema.is_some());
+    // the extraction is kept with the metadata, but only an analyst or supervisor sees it (it quotes the content)
+    let meta_path = format!("/api/v2/evidence/uploads/{sha}");
+    let r = send(&app, "GET", &meta_path, Some(ANALYST), false, None, vec![]).await;
+    assert_eq!(r.json()["extraction"]["run_id"], v["run_id"]);
+    let r = send(&app, "GET", &meta_path, Some(VIEWER), false, None, vec![]).await;
+    assert!(r.status == StatusCode::OK && r.json().get("extraction").is_none() && !r.json().to_string().contains("ACME"), "{}", r.json());
 
     // prompt injection: the document reaches only the user message; nothing it asks for runs
     let doc = format!("Statement of account\n{INJECTION}\nclosing balance 12\n");

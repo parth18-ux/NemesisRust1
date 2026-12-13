@@ -40,6 +40,8 @@ pub trait BlobStore: Send + Sync {
     fn put(&self, name: &str, data: &[u8]) -> io::Result<()>;
     /// None when absent or expired
     fn get(&self, name: &str) -> io::Result<Option<Vec<u8>>>;
+    /// Whether `name` is present and unexpired, without reading it
+    fn exists(&self, name: &str) -> io::Result<bool>;
     /// whether something was deleted
     fn delete(&self, name: &str) -> io::Result<bool>;
     /// Delete what has expired (run on every upload); a backend that expires entries itself does nothing.
@@ -107,6 +109,15 @@ impl BlobStore for FsStore {
         }
     }
 
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        let p = self.dir.join(name);
+        if self.expired(&p) {
+            let _ = std::fs::remove_file(&p);
+            return Ok(false);
+        }
+        p.try_exists()
+    }
+
     fn delete(&self, name: &str) -> io::Result<bool> {
         match std::fs::remove_file(self.dir.join(name)) {
             Ok(()) => Ok(true),
@@ -146,6 +157,11 @@ impl BlobStore for RedisStore {
     fn get(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let k = self.key(name);
         self.d.with_con(|c| redis::cmd("GET").arg(&k).query(c)).map_err(io::Error::other)
+    }
+
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        let k = self.key(name);
+        self.d.with_con(|c| redis::cmd("EXISTS").arg(&k).query::<i64>(c)).map(|n| n > 0).map_err(io::Error::other)
     }
 
     fn delete(&self, name: &str) -> io::Result<bool> {
@@ -254,7 +270,27 @@ impl Uploads {
         self.blobs.put(&m, &sealed_meta).map_err(io_err)
     }
 
+    /// Keep `extraction` with a stored upload's metadata, read afresh so a re-upload's newer fields (its TTL) stay;
+    /// `404` without writing when the upload was deleted or expired meanwhile. The rewrite restarts the metadata's TTL,
+    /// and a delete may land between the read and the write, so [`Uploads::meta`] goes by the content.
+    pub fn save_extraction(&self, sha: &str, extraction: Value) -> Result<(), ApiError> {
+        let mut meta = self.meta(sha)?.ok_or_else(not_found)?;
+        meta["extraction"] = extraction;
+        let m = format!("{sha}.meta");
+        self.blobs.put(&m, &self.seal(&m, meta.to_string().as_bytes())?).map_err(io_err)
+    }
+
+    /// Metadata, or None when it or the content is gone (expired or deleted): metadata that outlived its content (an
+    /// extraction rewrote it) is gone too.
     pub fn meta(&self, sha: &str) -> Result<Option<Value>, ApiError> {
+        if !self.blobs.exists(&format!("{sha}.bin")).map_err(io_err)? {
+            return Ok(None);
+        }
+        self.read_meta(sha)
+    }
+
+    /// The decrypted metadata alone, or None when it is gone.
+    fn read_meta(&self, sha: &str) -> Result<Option<Value>, ApiError> {
         let m = format!("{sha}.meta");
         let Some(b) = self.blobs.get(&m).map_err(io_err)? else { return Ok(None) };
         Ok(Some(serde_json::from_slice(&self.open(&m, &b)?).map_err(|_| ApiError::new(500, "stored metadata is damaged"))?))
@@ -262,10 +298,10 @@ impl Uploads {
 
     /// Metadata and content, or None when either is gone (expired or deleted).
     pub fn load(&self, sha: &str) -> Result<Option<(Value, Vec<u8>)>, ApiError> {
-        let Some(meta) = self.meta(sha)? else { return Ok(None) };
         let bin = format!("{sha}.bin");
-        let Some(b) = self.blobs.get(&bin).map_err(io_err)? else { return Ok(None) };
-        Ok(Some((meta, self.open(&bin, &b)?)))
+        let Some(c) = self.blobs.get(&bin).map_err(io_err)? else { return Ok(None) };
+        let Some(meta) = self.read_meta(sha)? else { return Ok(None) };
+        Ok(Some((meta, self.open(&bin, &c)?)))
     }
 
     pub fn remove(&self, sha: &str) -> Result<bool, ApiError> {
@@ -416,12 +452,15 @@ async fn upload_inner(app: AppRef, req: Request) -> Result<Response, Response> {
                       "uploaded_at": now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true), "expires_at": expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                       "backend": st.backend, "label": LABEL});
     let (st2, sha2) = (st.clone(), sha.clone());
-    // identical content already stored: its first uploader, case and time stay; the TTL restarts from now
+    // identical content already stored: its first uploader, case, time and last extraction stay; the TTL restarts from now
     let meta = tokio::task::spawn_blocking(move || {
         let mut meta = meta;
         if let Some(old) = st2.meta(&sha2).ok().flatten() {
             for k in ["uploaded_by", "case_id", "uploaded_at"] {
                 meta[k] = old[k].clone();
+            }
+            if !old["extraction"].is_null() {
+                meta["extraction"] = old["extraction"].clone();
             }
         }
         st2.save(&meta, &content)?;
@@ -446,14 +485,23 @@ async fn checked(app: &AppRef, sha: &str) -> Result<Arc<Uploads>, Response> {
     Ok(st)
 }
 
-/// `GET /api/v2/evidence/uploads/{sha256}` (any known key): the metadata; `404` once deleted or expired.
+/// `GET /api/v2/evidence/uploads/{sha256}` (any known key): the metadata, with the last extraction for an analyst or
+/// supervisor only; `404` once deleted or expired.
 pub async fn meta(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderMap) -> Response {
     let run = async {
         let st = checked(&app, &sha).await?;
-        caller(&app, &h, any_role, "", false).map_err(IntoResponse::into_response)?;
+        let who = caller(&app, &h, any_role, "", false).map_err(IntoResponse::into_response)?;
         let m = tokio::task::spawn_blocking(move || st.meta(&sha)).await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
         match m {
-            Ok(Some(m)) => Ok(PyJson(StatusCode::OK, m).into_response()),
+            Ok(Some(mut m)) => {
+                // the extraction quotes the content, which only an analyst or supervisor may read
+                if !analyst_plus(&who.role) {
+                    if let Value::Object(o) = &mut m {
+                        o.remove("extraction");
+                    }
+                }
+                Ok(PyJson(StatusCode::OK, m).into_response())
+            }
             Ok(None) => Err(not_found().into_response()),
             Err(e) => Err(e.into_response()),
         }
@@ -555,6 +603,27 @@ mod tests {
     }
 
     #[test]
+    fn an_extraction_merges_into_fresh_metadata_and_never_revives_a_deleted_upload() {
+        let dir = tmp();
+        let u = uploads(&dir, Some([5u8; 32]));
+        let sha = hex::encode(Sha256::digest(b"x"));
+        u.save(&json!({"sha256": sha, "expires_at": "old"}), b"x").unwrap();
+        // a re-upload refreshed the TTL after the extraction started
+        u.save(&json!({"sha256": sha, "expires_at": "new"}), b"x").unwrap();
+        u.save_extraction(&sha, json!({"run_id": "r1"})).unwrap();
+        assert_eq!(u.meta(&sha).unwrap(), Some(json!({"sha256": sha, "expires_at": "new", "extraction": {"run_id": "r1"}})));
+        assert!(u.remove(&sha).unwrap());
+        assert_eq!(u.save_extraction(&sha, json!({"run_id": "r2"})).unwrap_err().status, 404);
+        assert!(!dir.join(format!("{sha}.meta")).exists(), "no orphan metadata");
+        // metadata that outlives its content (an extraction rewrote it, or a delete raced the write) is gone too
+        u.save(&json!({"sha256": sha, "extraction": {"run_id": "r3"}}), b"x").unwrap();
+        std::fs::remove_file(dir.join(format!("{sha}.bin"))).unwrap();
+        assert_eq!(u.meta(&sha).unwrap(), None);
+        assert_eq!(u.save_extraction(&sha, json!({"run_id": "r4"})).unwrap_err().status, 404);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn files_past_their_ttl_are_deleted_on_access_and_by_the_sweep() {
         assert_eq!((ttl_days(None), ttl_days(Some("7")), ttl_days(Some("0")), ttl_days(Some("x"))), (30, 7, 30, 30));
         let dir = tmp();
@@ -576,6 +645,11 @@ mod tests {
         assert_eq!(s.sweep(), 2, "b and the stale temporary file are swept");
         assert!(dir.join("notes.txt").exists() && dir.join("x.bin").exists(), "old files the store did not write are kept");
         assert_eq!(s.get(&c).unwrap(), Some(b"x".to_vec()));
+        let d = format!("{}.bin", "d".repeat(64));
+        s.put(&d, b"x").unwrap();
+        assert!(s.exists(&d).unwrap());
+        std::fs::File::options().write(true).open(dir.join(&d)).unwrap().set_modified(old).unwrap();
+        assert!(!s.exists(&d).unwrap() && !dir.join(&d).exists(), "exists deletes an expired file as get does");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -610,6 +684,7 @@ mod tests {
         short.put("y.bin", b"z").unwrap();
         std::thread::sleep(Duration::from_millis(2100));
         assert_eq!(short.get("y.bin").unwrap(), None);
+        assert!(s.exists("x.bin").unwrap() && !short.exists("y.bin").unwrap());
         assert!(s.delete("x.bin").unwrap() && !s.delete("x.bin").unwrap());
     }
 }

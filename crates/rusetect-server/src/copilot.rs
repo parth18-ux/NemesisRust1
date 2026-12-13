@@ -872,6 +872,11 @@ impl Turn {
 /// The source check ("never invent evidence"): keep a statement whose type is a model type, with 1 to 2000 bytes of
 /// text, and whose every source is in `refs`; ((type, text, sources) kept, number dropped).
 pub(crate) fn check_statements(args: &Value, refs: &BTreeSet<String>) -> (Vec<(String, String, Vec<String>)>, usize) {
+    check_statements_with(args, refs, statement_type)
+}
+
+/// [`check_statements`] with another set of statement types (the report drafts').
+pub(crate) fn check_statements_with(args: &Value, refs: &BTreeSet<String>, statement_type: fn(&str) -> bool) -> (Vec<(String, String, Vec<String>)>, usize) {
     let (mut kept, mut dropped) = (vec![], 0);
     for s in args["statements"].as_array().into_iter().flatten() {
         let (ty, text) = (s["type"].as_str().unwrap_or(""), s["text"].as_str().unwrap_or("").trim());
