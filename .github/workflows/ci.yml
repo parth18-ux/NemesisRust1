@@ -48,6 +48,11 @@ jobs:
           ignores=$(python3 -I tools/audit_exceptions.py)
           cargo audit -D warnings $ignores
 
+      - name: Generated research pages match their sources
+        run: |
+          python3 -I research/build_report.py
+          git diff --exit-code -- docs/MODEL_CARD.md docs/research/research_review.html
+
       # cargo fmt --check is not run: the code base is not rustfmt-clean yet.
       - name: Verify frozen payment baseline (ML-01)
         run: python3 -I research/verify_payment_baseline.py

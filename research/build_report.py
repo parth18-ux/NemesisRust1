@@ -1,4 +1,4 @@
-"""Build service/static/research.html (served at /research) from the experiment outputs.
+"""Build docs/research/research_review.html and docs/MODEL_CARD.md from the experiment outputs.
 
 Every number on the page is read from a JSON file: research/out/slice_results.json, research/out/amlgentex_transfer.json
 and the repository's own results/*.json. Prose that is not a measurement says where it comes from.
@@ -1309,8 +1309,9 @@ def main():
 </html>
 """
     card = model_card()
-    if card:
-        open(os.path.join(ROOT, "docs", "MODEL_CARD.md"), "w").write(card)
+    if not card:
+        sys.exit("build_report: model card inputs missing in research/out; docs/MODEL_CARD.md not written")
+    open(os.path.join(ROOT, "docs", "MODEL_CARD.md"), "w").write(card)
     out = os.path.join(ROOT, "docs", "research", "research_review.html")  # kept out of the public site
     open(out, "w").write(page)
     print("wrote", out, len(page), "bytes")
