@@ -105,7 +105,7 @@ Test-only and benchmark-only names (`UPDATE_ROUTE_TABLE`, `RUSETECT_BENCH_*`) ar
 | Evidence uploads (`evidence.rs`) | Uploaded PDF, PNG, JPEG and text/CSV files and their metadata (uploader, case, times), `{sha256}.bin` and `{sha256}.meta` | 8 MB a file on the filesystem, 4 MB on Redis; `RUSETECT_UPLOAD_TTL_DAYS` | AES-256-GCM with `RUSETECT_UPLOAD_KEY`, the blob name as associated data; directory mode 0700 or Redis `EX` TTL; deleted on expiry or by a supervisor (`evidence_delete` ledger entry) |
 | Embedded assets | Models, pages, fixtures (`ASSETS`, `lib.rs:500`) | Fixed at build | Unpacked to a temporary folder when no repository root exists (`ensure_root`) |
 | Logs (stderr) | `auth_failure_line` (key fingerprint only), `live store:` start-up line, `drift_status` | Platform retention | Not shipped to a SIEM |
-| Browser `sessionStorage` | Analyst key typed into the website (`assets/js/api.js`) | Tab lifetime | Readable by script on the origin; protected by CSP |
+| Browser `sessionStorage` | Analyst key typed into the website (`web/src/lib/api.ts`) | Tab lifetime | Readable by script on the origin; protected by CSP |
 
 ## 5. HTTP routes
 
