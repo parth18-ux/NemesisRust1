@@ -54,5 +54,29 @@ class PilotEvaluationInputs(unittest.TestCase):
                     read_csv(self.path, columns, lambda row: int(row["served"]))
 
 
+    def test_csv_reports_malformed_header_and_preserves_valid_quoting(self):
+        columns = ("event_id", "served")
+        self.path.write_text('event_id,"served', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"line 1: invalid CSV syntax"):
+            read_csv(self.path, columns, lambda row: float(row["served"]))
+
+        self.path.write_text('event_id,served\n\n"event,one","0.75"\n', encoding="utf-8-sig")
+        self.assertEqual(read_csv(self.path, columns, lambda row: float(row["served"])), {"event,one": 0.75})
+
+    def test_freeze_policy_rejects_unterminated_quoted_score(self):
+        self.path.write_text(
+            "event_id,timestamp,review_group,served,cascade,amount_usd,velocity\n"
+            'a,2026-01-01T10:00:00Z,first,0.75,0.75,0.75,"0.75',
+            encoding="utf-8",
+        )
+        result = subprocess.run([
+            sys.executable, "-I", "-B", str(Path(__file__).with_name("pilot_freeze_policy.py")),
+            str(self.path), "--start", "2026-01-01", "--end", "2026-01-04",
+            "--reviews-per-day", "1", "--random-seed", "41",
+        ], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(f"{self.path}, line 2: invalid CSV syntax", result.stderr)
+
 if __name__ == "__main__":
     unittest.main()
