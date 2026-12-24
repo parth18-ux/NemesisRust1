@@ -1295,6 +1295,19 @@ none of its code is imported. Compared with main at `4185a17` (merge base `015bd
 - PR #49 ("Single-node throughput: claim and account read in one Redis round trip, 1024 account stripes", closed
   unmerged 25 Nov): outcome unrecorded. Recording it is Parth's or GPT's call.
 
+**8av. Health hashes the model files the engine loaded (ML-05, 2026-12-06).** `/api/health` `models_sha256` hashed a fixed
+list (`SERVED_MODELS`), while the engine picks some files from config: `hardening.json`'s `model` field, and
+`l3_xgb.json` when `cascade_config.json`'s `l2_mode` is `mean3` or `l3_only`. A config pointing elsewhere would have
+served a model that health did not report. The list now comes from the loaded models (`Models::payment_files`,
+`crates/rusetect/src/engine.rs`) plus `drift_reference.json` when the drift monitor loaded. With the served config the
+set equals the seven files `research/out/payment_baseline.json` pins (test `health_and_pages`); test
+`payment_files_follow_config` starts the server state on a copy whose `hardening.json` names another file and whose
+`l2_mode` is `mean3`, then `l3_only`, and checks both reach `/api/health`. `hardening.json`'s `model` must be a bare file
+name (no `/`, `\` or `..`), since it is joined to the models folder and reported. The drift reference's hash is the one
+the drift monitor computed from the bytes it parsed. Not changed: the engine files' hashes are still a second read of
+each file, not the bytes the engine parsed, and the server still does not refuse a mismatch. Noted for ML-01: the engine also loads `l0_config.json` and
+`l0_onboarding_lgbm.json` (the onboarding gate), which the payment baseline does not pin.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).

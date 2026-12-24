@@ -283,6 +283,19 @@ pub struct Models {
 }
 
 impl Models {
+    /// The payment model files these models were read from, relative to the models folder: the set /api/health
+    /// hashes, including the files config chose. The onboarding gate's l0_* files are not payment models.
+    pub fn payment_files(&self) -> Vec<String> {
+        let mut f: Vec<String> = ["cascade_config.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json"].map(String::from).into();
+        if let Some(h) = &self.hardening {
+            f.extend(["hardening.json".to_string(), h.model_file.clone()]);
+        }
+        if self.l3.is_some() {
+            f.push("l3_xgb.json".into());
+        }
+        f
+    }
+
     /// the L2 score of an escalated payment, as research/l3_eval.py computes it
     pub fn l2(&self, x: &[f32]) -> f64 {
         self.l2_from(x, self.l2x.predict(x) as f64, self.l2l.predict_f32(x))
@@ -304,6 +317,8 @@ impl Models {
 /// validation and the band thresholds keep the cascade's validation alert rates.
 pub struct Hardening {
     pub model: XgbBooster,
+    /// the file `model` was read from (hardening.json's "model"), relative to the models folder
+    pub model_file: String,
     /// positions of the model's features in the engine's feature vector
     pub cols: Vec<usize>,
     pub iso_served: (Vec<f64>, Vec<f64>),
@@ -386,7 +401,12 @@ impl Hardening {
             .map(|n| n.as_str().and_then(|n| features.iter().position(|f| f == n)).ok_or_else(|| anyhow::anyhow!("hardening.json: unknown feature {n}")))
             .collect::<Result<Vec<_>>>()?;
         let thr = |k: &str| v["thresholds"][k].as_f64().ok_or_else(|| anyhow::anyhow!("hardening.json: thresholds.{k}"));
-        Ok(Some(Hardening { model: XgbBooster::load(&dir.join(v["model"].as_str().unwrap_or("hardening_xgb.json")))?, cols,
+        let model_file = v["model"].as_str().unwrap_or("hardening_xgb.json").to_string();
+        // a bare file name in the models folder: it is joined to `dir` and reported by /api/health
+        if model_file.contains(['/', '\\']) || model_file.contains("..") {
+            bail!("hardening.json: model must be a file name in the models folder, not a path: {model_file}");
+        }
+        Ok(Some(Hardening { model: XgbBooster::load(&dir.join(&model_file))?, model_file, cols,
                             iso_served: iso("iso_served"), iso_free: iso("iso_free"), verify: thr("verify")?, hold: thr("hold")?, block: thr("block")?,
                             payer_window: v["window"].as_str() == Some("payer") }))
     }
@@ -941,5 +961,24 @@ fn py_str(v: &Value) -> String {
     match v {
         Value::Number(n) if n.is_f64() => crate::pyfmt::py_repr(n.as_f64().unwrap()),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hardening_model_must_be_a_bare_file_name() {
+        let dir = std::env::temp_dir().join(format!("rusetect-hardening-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let errs: Vec<String> = ["../l2_xgb.json", "sub/x.json", "sub\\x.json", ".."].iter().map(|m| {
+            std::fs::write(dir.join("hardening.json"), json!({"features": [], "model": m}).to_string()).unwrap();
+            Hardening::load(&dir, &[]).err().map(|e| e.to_string()).unwrap_or_default()
+        }).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        for e in errs {
+            assert!(e.contains("not a path"), "{e}");
+        }
     }
 }

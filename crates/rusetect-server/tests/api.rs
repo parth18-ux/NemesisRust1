@@ -73,10 +73,12 @@ async fn health_and_pages() {
     let h = t.get("/api/health").await;
     assert_eq!(h["engine_loaded"], true);
     assert_eq!(h["commit"], rusetect_server::build_commit(|k| std::env::var(k).ok()));
-    // the served model hashes are the ones the ML-01 baseline pins
+    // the served model hashes are exactly the files the ML-01 baseline pins, with its hashes
     let base: Value = serde_json::from_str(&std::fs::read_to_string(paths::repo_root().join("research/out/payment_baseline.json")).unwrap()).unwrap();
-    for f in rusetect_server::SERVED_MODELS {
-        assert_eq!(h["models_sha256"][f], base["artifacts"][f]["sha256"], "{f}");
+    let served = h["models_sha256"].as_object().unwrap();
+    assert_eq!(served.len(), base["artifacts"].as_object().unwrap().len());
+    for (f, pin) in base["artifacts"].as_object().unwrap() {
+        assert_eq!(served[f], pin["sha256"], "{f}");
     }
     for p in ["/", "/app", "/report", "/docs"] {
         assert_eq!(t.req("GET", p, None, &[]).await.0, StatusCode::OK, "{p}");
@@ -1059,4 +1061,47 @@ async fn untested_routes_answer_over_http() {
     assert!(s == StatusCode::OK && v.as_array().unwrap().iter().any(|c| c["payees"] == json!(["0300:COLL"])), "campaigns {s} {v}");
     let (s, v, _) = t.req("GET", "/api/v2/cases?limit=5", None, &[]).await;
     assert!(s == StatusCode::OK && v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|c| c["case_id"].is_string())), "cases {s} {v}");
+}
+
+/// ML-05: the files health hashes follow config (hardening.json's "model", l2_mode mean3 or l3_only adding l3_xgb.json),
+/// checked end to end: AppState::load_from on a copy of the models, then /api/health's models_sha256 keys.
+#[tokio::test]
+async fn payment_files_follow_config() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = TempDir(std::env::temp_dir().join(format!("rusetect-payment-files-{}", std::process::id())));
+    let (src, dir) = (paths::models_dir(), root.0.join("service/models"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["cascade_config.json", "l0_config.json", "l0_onboarding_lgbm.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json", "hardening.json", "drift_reference.json"] {
+        std::fs::copy(src.join(f), dir.join(f)).unwrap();
+    }
+    let health = || async {
+        let state = rusetect_server::AppState::load_from(root.0.clone());
+        let shared = rusetect_server::Shared { state: std::sync::Mutex::new(state), rate: std::sync::Mutex::new(rusetect::security::RateLimiter::new(1_000_000, 10.0)), root: root.0.clone() };
+        T { app: rusetect_server::build_app(std::sync::Arc::new(shared)) }.get("/api/health").await
+    };
+    let keys = |h: &Value| h["models_sha256"].as_object().unwrap().keys().map(|k| k.trim_start_matches("service/models/").to_string()).collect::<Vec<_>>();
+    // hardening.json names hardening_xgb.json, absent here: the engine does not load, and health lists only the drift reference
+    let h = health().await;
+    assert_eq!((&h["engine_loaded"], keys(&h)), (&json!(false), vec!["drift_reference.json".to_string()]), "{h}");
+    std::fs::copy(src.join("hardening_xgb.json"), dir.join("hardening_alt.json")).unwrap();
+    std::fs::copy(src.join("l2_xgb.json"), dir.join("l3_xgb.json")).unwrap();
+    let edit = |f: &str, k: &str, v: Value| {
+        let mut j: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(f)).unwrap()).unwrap();
+        j[k] = v;
+        std::fs::write(dir.join(f), j.to_string()).unwrap();
+    };
+    edit("hardening.json", "model", json!("hardening_alt.json"));
+    for mode in ["mean3", "l3_only"] {
+        edit("cascade_config.json", "l2_mode", json!(mode));
+        let h = health().await;
+        assert_eq!(h["engine_loaded"], true, "{mode} {h}");
+        assert_eq!(keys(&h), ["cascade_config.json", "l1_gatekeeper.json", "l2_xgb.json", "l2_lgbm.json", "hardening.json", "hardening_alt.json", "l3_xgb.json", "drift_reference.json"], "{mode}");
+        let alt = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(std::fs::read(dir.join("hardening_alt.json")).unwrap()));
+        assert_eq!(h["models_sha256"]["service/models/hardening_alt.json"], alt, "{mode}");
+    }
 }
