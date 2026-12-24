@@ -307,7 +307,8 @@ disagrees. The id is the SHA-256 of the content. `201` returns `{sha256, size, m
 uploaded_at, expires_at, backend, label, ledger_seq}` and the ledger gets an `evidence_upload` entry (uploader, sha256,
 size, type, case; never the content). Limits: 8 MB on the filesystem store, 4 MB on Redis (`413 upload_too_large`).
 `GET /api/v2/evidence/uploads?case_id=` lists a case's stored files, newest first and at most 200, as `{configured,
-limit_bytes, files, more, unreadable}`; it reads the store, so it survives a restart.
+limit_bytes, ai_extraction, files, more, unreadable}`; it reads the store, so it survives a restart. `ai_extraction` says
+whether files may be sent to an AI provider.
 `GET .../{sha256}` returns the metadata, `GET .../{sha256}/content` the file as an attachment (detected type,
 `nosniff`, a sandbox policy), and `DELETE .../{sha256}` deletes it and appends `evidence_delete`. Without storage the
 list answers `200 {"configured": false, "files": []}` and every other route `503 {"evidence":"not_configured"}`; with storage but no `RUSETECT_UPLOAD_KEY` uploads and reads answer
@@ -315,7 +316,9 @@ list answers `200 {"configured": false, "files": []}` and every other route `503
 
 `POST /api/v2/ai/evidence/{sha256}/extract` with `{"question"}` asks the multimodal AI route about one upload and returns
 typed statements (`fact`, `model_output`, `interpretation`, `recommendation`), each with citations `{kind: "upload",
-sha256, page, line, quote, verification}`. Every statement is labelled `extracted_unverified`. Storage, retention,
+sha256, page, line, quote, verification}`. Every statement is labelled `extracted_unverified`. Off by
+default: until `RUSETECT_AI_EVIDENCE_UPLOADS=1` is set, it answers `422` with `detail.code` `ai_uploads_off` for every
+file and sends nothing. Storage, retention,
 encryption and privacy: [EVIDENCE_UPLOADS.md](EVIDENCE_UPLOADS.md); the AI contract: [AI.md](AI.md) section 7.
 
 ## Agentic runs: /api/v2/ai/runs
@@ -334,7 +337,7 @@ even as proposals. Full contract: [AI.md](AI.md) section 5.
 
 `POST /api/v2/ai/reports` with `{"case_id", "kind"}` (`case_summary`, `str_draft`, `executive_summary` or
 `timeline`) asks the model to read the case through the copilot's GET allowlist (plus upload metadata with its last
-extraction), with the caller's key, and to draft sections of typed statements (`fact`, `model_output`,
+extraction, only when `RUSETECT_AI_EVIDENCE_UPLOADS=1`), with the caller's key, and to draft sections of typed statements (`fact`, `model_output`,
 `interpretation`, `recommendation`) with sources; statements without a source read in that report are dropped, and
 contradictions and missing information are separate lists. The answer is the stored report, `status: "draft"`,
 `generated_by: "llm"`, with a `provenance` block (evidence pack hashes, case ledger seqs, ruleset, model hashes,

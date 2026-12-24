@@ -7,8 +7,8 @@ export type Extraction = {question?: string; extracted_at?: string; provider?: s
   statements: {id: string; type: string; text: string; citations: Citation[]}[]};
 export type Meta = {sha256: string; size: number; media_type: string; case_id: string | null; uploaded_by: string; uploaded_at: string; expires_at: string; extraction?: Extraction};
 
-/** GET /v2/evidence/uploads?case_id=: `more` when the server cut the list, `unreadable` counts stored files that failed to decrypt. */
-export type FileList = {configured: boolean; limit_bytes?: number; files: Meta[]; more?: boolean; unreadable?: number};
+/** GET /v2/evidence/uploads?case_id=: `ai_extraction` when files may be sent to AI providers, `more` when the server cut the list, `unreadable` counts stored files that failed to decrypt. */
+export type FileList = {configured: boolean; limit_bytes?: number; ai_extraction?: boolean; files: Meta[]; more?: boolean; unreadable?: number};
 
 export const QUESTION_MAX = 2000;
 
@@ -22,6 +22,8 @@ export const declaredType = (f: {name: string; type: string}) => (/\.csv$/i.test
 
 export const NOT_CONFIGURED = "Evidence uploads are not configured on this server. An administrator turns them on with RUSETECT_UPLOAD_DIR (or RUSETECT_UPLOAD_STORE=redis) and RUSETECT_UPLOAD_KEY; see docs/EVIDENCE_UPLOADS.md.";
 
+export const AI_OFF = "Files are not sent to AI providers here: this awaits the bank's legal and privacy approval. After that approval, an administrator enables it with RUSETECT_AI_EVIDENCE_UPLOADS=1; see docs/EVIDENCE_UPLOADS.md.";
+
 /** What a refusal means. `off`: uploads are not set up here; `policy`: working as the bank configured it; else an error. */
 export function evidenceError(e: unknown): {kind: "off" | "policy" | "gone" | "error"; text: string} {
   const err = (text: string) => ({kind: "error" as const, text});
@@ -32,6 +34,7 @@ export function evidenceError(e: unknown): {kind: "off" | "policy" | "gone" | "e
     case "unsupported_type": return err("This file was refused: only PDF, PNG, JPEG and UTF-8 text or CSV files are accepted, judged by their content. Save a spreadsheet as \"CSV UTF-8\".");
     case "type_mismatch": return err("This file was refused: its content is not the type its name says.");
     case "not_configured": return {kind: "policy", text: "AI is not configured on this server, so nothing was extracted. An administrator must add a provider for the multimodal route."};
+    case "ai_uploads_off": return {kind: "policy", text: `Nothing was sent. ${AI_OFF}`};
     case "pii_unredactable": return {kind: "policy", text: "PDFs and images are not sent to AI providers here: personal details in them cannot be redacted, and the bank has not allowed it. Nothing was sent. Text and CSV files are redacted first and can be used."};
     case "ai_route_capability": return {kind: "policy", text: "The AI model configured for this task cannot read PDFs and images. An administrator must choose a multimodal model that can."};
   }

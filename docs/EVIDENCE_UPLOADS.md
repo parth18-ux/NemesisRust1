@@ -6,18 +6,19 @@ the AI gateway questions about it. Code: `crates/rusetect-server/src/evidence.rs
 unit tests in both files.
 
 Storage and retention policy are Parth's decision. The code ships safe, configurable defaults: uploads are **off**
-until storage is configured, refused until an encryption key is set, and deleted after 90 days.
+until storage is configured, refused until an encryption key is set, deleted after 90 days, and never sent to an AI
+provider until `RUSETECT_AI_EVIDENCE_UPLOADS=1` is set after the bank's legal and privacy sign-off (decision 3).
 
 ## Routes
 
 | Route | Role | What it does |
 |---|---|---|
 | `POST /api/v2/evidence/uploads` | analyst or supervisor, `X-Nonce` | Stores a file sent as a multipart `file` field (optional `case_id` field) or as the raw body (`?case_id=`). `201` with the metadata |
-| `GET /api/v2/evidence/uploads?case_id=` | any role | A case's stored files, newest first, at most 200: `{configured, limit_bytes, files, more, unreadable}`, `files` holding the metadata below (`extraction` for an analyst or supervisor only), `more` true when the list was cut, `unreadable` counting files that failed to decrypt. Without storage: `200 {"configured": false, "files": []}` |
+| `GET /api/v2/evidence/uploads?case_id=` | any role | A case's stored files, newest first, at most 200: `{configured, limit_bytes, ai_extraction, files, more, unreadable}`, `ai_extraction` true when files may be sent to an AI provider (Privacy, below), `files` holding the metadata below (`extraction` for an analyst or supervisor only), `more` true when the list was cut, `unreadable` counting files that failed to decrypt. Without storage: `200 {"configured": false, "files": []}` |
 | `GET /api/v2/evidence/uploads/{sha256}` | any role | Metadata: `sha256, size, media_type, case_id, uploaded_by, uploaded_at, expires_at, backend, label`, and `extraction` (the last AI extraction, labelled `extracted_unverified`) once there is one, for an analyst or supervisor only (it quotes the content) |
 | `GET /api/v2/evidence/uploads/{sha256}/content` | analyst or supervisor | The file, as an attachment |
 | `DELETE /api/v2/evidence/uploads/{sha256}` | supervisor, `X-Nonce` | Deletes the file, its metadata and its case links |
-| `POST /api/v2/ai/evidence/{sha256}/extract` | analyst or supervisor, `X-Nonce` | Asks the multimodal route a question about the file ([AI.md](AI.md) section 7); the answer is also kept in the metadata as `extraction`, which AI reports on the case read (section 8) |
+| `POST /api/v2/ai/evidence/{sha256}/extract` | analyst or supervisor, `X-Nonce` | Asks the multimodal route a question about the file ([AI.md](AI.md) section 7); the answer is also kept in the metadata as `extraction`, which AI reports on the case read (section 8). `422 ai_uploads_off`, nothing sent, unless `RUSETECT_AI_EVIDENCE_UPLOADS=1` |
 
 Roles are checked by the gate and again in each handler, so demo mode is covered too. While no storage is
 configured the list answers `configured: false` and every other route `503 {"evidence": "not_configured"}`.
@@ -34,6 +35,8 @@ The case page (`#/investigations/{id}`, card "Evidence and attachments"; `web/sr
   because Windows browsers call it `application/vnd.ms-excel`; the server still decides from the content.
 - Files are never previewed. Extracted statements are shown as text under a permanent "AI-extracted, unverified" label,
   each quote marked as found at its cited page or line, or not verified.
+- While files may not be sent to AI providers (the default), the page says so once above the list and "Extract with AI"
+  is disabled; an extraction saved earlier is still shown to analysts and supervisors.
 - Without storage, or without the encryption key, the page says so when it opens and the upload is disabled. Viewers see
   the list with the controls disabled; only a supervisor can delete.
 
@@ -116,9 +119,17 @@ extracted text enters the ledger.
 
 ## Privacy and AI providers
 
-- Text and CSV files are redacted before they reach a provider, as the copilot redacts (identifiers become
+- **Off by default.** No uploaded content reaches an AI provider unless `RUSETECT_AI_EVIDENCE_UPLOADS` is exactly `1`;
+  any other value is off. While off, extraction answers `422 ai_uploads_off` for every file type before the file is read
+  or a provider is called, whatever `RUSETECT_AI_ALLOW_PII` says. The report writer cannot read upload metadata, so not
+  an extraction saved earlier either, and its request names no upload; a report's `provenance.uploads` still lists the
+  sha256 ids for the analyst. The copilot, agentic runs and the intel query have no upload route in either case. All of
+  them can read a case's audit entries, and all but the intel query the audit ledger: an `evidence_upload` entry there
+  holds the uploader, sha256, size, type and case id, never content. Text an analyst copies from a file into a case
+  title, summary or comment is case data, which these AI features can read whatever the flag says.
+- With it on, text and CSV files are redacted before they reach a provider, as the copilot redacts (identifiers become
   placeholders), unless every provider on the multimodal route is listed in `RUSETECT_AI_ALLOW_PII`.
-- **PDFs and images cannot be redacted.** They are sent only when every provider on the route is listed in
+- **PDFs and images cannot be redacted.** With the flag on they are sent only when every provider on the route is listed in
   `RUSETECT_AI_ALLOW_PII`; otherwise extraction answers `422 pii_unredactable` and sends nothing. Listing a provider
   means the bank accepts that customer data in uploads leaves for that provider.
 - Uploaded content goes only into the user message, never the system prompt, and the extraction call has no tools.
@@ -136,8 +147,10 @@ extracted text enters the ledger.
    `BlobStore` trait, or the standalone deployment.
 2. **Retention period.** Decided by Parth: 90 days by default, and an administrator sets `RUSETECT_UPLOAD_TTL_DAYS` to
    what the bank's record-keeping and data-minimisation rules require.
-3. **Legal and privacy sign-off before uploads reach an external provider.** Pending. Until the bank's privacy officer
-   approves it, leave `RUSETECT_AI_ALLOW_PII` empty: text is redacted, and PDFs and images are refused rather than sent.
+3. **Legal and privacy sign-off before uploads reach an external provider.** Pending, so nothing is sent: not text, CSV,
+   PDFs or images, nor an earlier extraction. After the bank approves it, an administrator sets
+   `RUSETECT_AI_EVIDENCE_UPLOADS=1`; text is then sent redacted, and PDFs and images stay refused until the privacy
+   officer also approves listing the providers in `RUSETECT_AI_ALLOW_PII`.
 4. **Key management.** One static key from the environment; a KMS or rotation with re-encryption is not built.
 
 ## Known limits
