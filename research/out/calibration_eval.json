@@ -8,7 +8,7 @@
   "revision": "95aa8c419e7c43eb1f3299901aab601889c6dd1b",
   "raw_sha256": "b19d39f515523373f991b689c07e11e7b0b95c17a2c27a87d91584ae16c5b040",
   "licence": "CDLA-Sharing-1.0",
-  "rows_used": "[0, 4062676) of the time-sorted file; the test part was cut off and not read",
+  "rows_used": "[0, 4062676) of the time-sorted file; the test part was cut off before any row was parsed or scored",
   "warm_up_rows": [
    2565302,
    3047007

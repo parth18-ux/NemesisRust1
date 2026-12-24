@@ -34,7 +34,8 @@ Uncertainty: 95% percentile intervals over 500 resamples of whole days (numpy de
 ECE, overall and for rails with 50 positives or more. Each part spans few days (days is reported), so these intervals are
 rough and probably too narrow. A part on a single day gets no interval.
 Results: research/out/calibration_eval.json
-Mechanical fixes after the first run: none.
+Mechanical fixes after the first run: none. Text-only edit after review: input.rows_used (here and in the JSON) now says the
+test part was cut off before any row was parsed or scored, since the whole file was hashed and sorted first; no recomputation.
 """
 import hashlib, json, os, sys
 import numpy as np, pandas as pd, xgboost as xgb
@@ -148,7 +149,7 @@ def main():
              "served_maps_half2": (h2, served, H["thresholds"], [MID, TEST0], "IN-SAMPLE: the served maps and thresholds were fitted on all of validation")}
     R = {"script": "research/calibration_eval.py", "task": "ML-03",
          "status": "Evaluation only. Half 2 of validation was used by earlier studies (docs/decision.md 8al): no view is an untouched confirmation, which stays blocked under ML-04.",
-         "input": PROVENANCE | {"rows_used": f"[0, {TEST0}) of the time-sorted file; the test part was cut off and not read",
+         "input": PROVENANCE | {"rows_used": f"[0, {TEST0}) of the time-sorted file; the test part was cut off before any row was parsed or scored",
                                 "warm_up_rows": [first, VAL0], "validation_rows": [VAL0, TEST0], "half_2_start": MID,
                                 "sorted_truncated_sha256": sha256(sys.argv[1]), "dump_sha256": sha256(sys.argv[2])},
          "settings": {"log_loss_epsilon": EPS, "ece_bins": BINS, "min_positives": MIN_POS, "bootstrap_seed": SEED},
