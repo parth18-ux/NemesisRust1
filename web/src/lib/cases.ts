@@ -82,11 +82,17 @@ export async function fetchAudit(): Promise<Audit> {
 }
 export const CHAIN_NOTE = "Chain check: the entries appended since the last check verified (the server re-hashes only the new entries plus the checked prefix's last hash).";
 
-/** The case's own ledger entries and those of its alerts. */
+/** The case's own ledger entries, those of its alerts, and the deletes (which name no case) of files uploaded to it. Entries oldest first. */
 export function caseLedger(entries: any[], caseId: string, alertIds: Iterable<string>) {
   const mine = new Set(alertIds);
-  return entries.filter((e) => e.case_id === caseId || mine.has(e.alert_id));
+  const files = new Set<string>();
+  return entries.filter((e) => {
+    if (e.type === "evidence_upload" && e.case_id === caseId) files.add(e.sha256);
+    return e.case_id === caseId || mine.has(e.alert_id) || (e.type === "evidence_delete" && files.has(e.sha256));
+  });
 }
+/** Who made a ledger entry; evidence uploads and deletes name them under their own fields. */
+export const actorOf = (e: any): string | undefined => e.analyst || (e.type === "evidence_upload" ? e.uploader : e.type === "evidence_delete" ? e.by : undefined);
 export const voidLabel = (voided: Map<number, string | undefined>, seq: number) => (voided.has(seq) ? `voided (${voided.get(seq)})` : null);
 export {voidedSeqs};
 

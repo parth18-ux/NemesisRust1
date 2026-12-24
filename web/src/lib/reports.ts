@@ -2,7 +2,7 @@
 // Ported from service/static/assets/js/reports.js. Every number shown comes from the API; a failed call is kept as a reason,
 // never replaced by a guess, and "Verified" / "Chain valid" appear only when the server says so.
 import {api} from "./api";
-import {fetchAudit, words, enc, type Audit} from "./cases";
+import {caseLedger, fetchAudit, words, enc, type Audit} from "./cases";
 import {money} from "./alerts";
 
 export type Settled<T = any> = {ok: T} | {err: string};
@@ -83,8 +83,8 @@ export function notesOf(inv: any, alerts: any[], packs: Settled[]): Note[] {
 
 /** The ledger rows of this case and its alerts (the case's own entries when the audit call failed). */
 export function reportLedger(audit: Settled<Audit>, inv: any, alerts: any[], own: any[]) {
-  const a = okOf(audit), mine = new Set(alerts.map((x) => x.alert_id));
-  return a ? a.entries.filter((e) => e.case_id === inv.case_id || mine.has(e.alert_id)) : own;
+  const a = okOf(audit);
+  return a ? caseLedger(a.entries, inv.case_id, alerts.map((x) => x.alert_id)) : own;
 }
 
 /** "Download JSON" saves exactly the data the report shows. */

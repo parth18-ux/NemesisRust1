@@ -264,11 +264,24 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     // the template narrative stays separate
     assert_eq!(ok(&app, "GET", &format!("/api/v2/investigations/{case}/narrative"), VIEWER, None).await["generated_by"], "template v1");
 
-    // a model that never drafts: 502 round_limit, nothing stored
+    // a link older than the case belongs to an earlier case with its number (they restart without Redis): not this one's
+    let path = format!("/api/v2/evidence/uploads?case_id={case}");
+    let files = || ok(&app, "GET", &path, VIEWER, None);
+    assert_eq!(files().await["files"].as_array().unwrap().len(), 1);
+    let link = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "link")).unwrap();
+    let at = std::fs::read(&link).unwrap();
+    std::fs::write(&link, "1000").unwrap();
+    assert_eq!(files().await["files"], json!([]));
+    std::fs::write(&link, at).unwrap();
+
+    // a model that never drafts: 502 round_limit, nothing stored. The case's upload is found without its ledger entry,
+    // which a restart loses
+    shared.state.lock().unwrap().desk.log.retain(|e| e["type"] != "evidence_upload");
     let p = mock((0..20).map(|_| vec![Part::Text { text: "thinking".into() }]).collect());
     install(&shared, &p);
     let (s, v) = call(&app, "POST", "/api/v2/ai/reports", Some(ANALYST), Some(json!({"case_id": case, "kind": "timeline"}))).await;
     assert_eq!((s, &v["detail"]["code"]), (StatusCode::BAD_GATEWAY, &json!("round_limit")));
+    assert!(format!("{:?}", p.seen.lock().unwrap()[0].messages).contains(&sha), "the linked upload is named without the ledger");
 
     // with Redis: stored at ai:report:{id} with the configured TTL; another instance reads and decides it
     if let Some(redis) = RedisServer::start() {
