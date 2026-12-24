@@ -1,0 +1,4398 @@
+{
+ "script": "research/calibration_eval.py",
+ "task": "ML-03",
+ "status": "Evaluation only. Half 2 of validation was used by earlier studies (docs/decision.md 8al): no view is an untouched confirmation, which stays blocked under ML-04.",
+ "input": {
+  "source": "https://huggingface.co/datasets/OsamaMIT/IBM-AML-HI-Small",
+  "file": "HI-Small_Trans.csv",
+  "revision": "95aa8c419e7c43eb1f3299901aab601889c6dd1b",
+  "raw_sha256": "b19d39f515523373f991b689c07e11e7b0b95c17a2c27a87d91584ae16c5b040",
+  "licence": "CDLA-Sharing-1.0",
+  "rows_used": "[0, 4062676) of the time-sorted file; the test part was cut off before any row was parsed or scored",
+  "warm_up_rows": [
+   2565302,
+   3047007
+  ],
+  "validation_rows": [
+   3047007,
+   4062676
+  ],
+  "half_2_start": 3554841,
+  "sorted_truncated_sha256": "99cfb3cdf1acfe9a5c3923556df4afbe215ea429083103d80e2a6eea72e3cfef",
+  "dump_sha256": "671d429c61fa5f062d92cead9e61f4a3d6d0ec51bd5a179ee9bd906c82daf086"
+ },
+ "settings": {
+  "log_loss_epsilon": 1e-06,
+  "ece_bins": 20,
+  "min_positives": 50,
+  "bootstrap_seed": 41
+ },
+ "crossfit_fit": {
+  "rows": [
+   3047007,
+   3554841
+  ],
+  "positives": 558,
+  "alert_rates": {
+   "verify": 0.010135201660385087,
+   "hold": 0.004708231429955458,
+   "block": 0.001488675433310885
+  }
+ },
+ "views": {
+  "served_maps_in_sample": {
+   "note": "IN-SAMPLE: maps and thresholds were fitted on these rows",
+   "rows": [
+    3047007,
+    4062676
+   ],
+   "thresholds": {
+    "verify": 0.010297347791492939,
+    "hold": 0.042735349386930466,
+    "block": 0.13074204946996468
+   },
+   "days": [
+    "2022/09/06",
+    "2022/09/07",
+    "2022/09/08"
+   ],
+   "overall": {
+    "rows": 1015669,
+    "positives": 1082,
+    "brier": 0.000536835,
+    "log_loss": 0.00349912,
+    "ece": 0.000854,
+    "constant_base_rate": {
+     "brier": 0.00106417,
+     "log_loss": 0.00835623
+    },
+    "mean_risk": 0.001919,
+    "observed_rate": 0.00106531,
+    "bands": {
+     "verify": {
+      "flags": 15376,
+      "rate": 0.015139,
+      "precision": 0.059,
+      "recall": 0.8383,
+      "mean_risk": 0.0787
+     },
+     "hold": {
+      "flags": 5163,
+      "rate": 0.005083,
+      "precision": 0.1666,
+      "recall": 0.7948,
+      "mean_risk": 0.2012
+     },
+     "block": {
+      "flags": 1517,
+      "rate": 0.001494,
+      "precision": 0.4641,
+      "recall": 0.6506,
+      "mean_risk": 0.5443
+     }
+    },
+    "reliability": [
+     {
+      "n": 50784,
+      "risk_min": 0.0,
+      "risk_max": 9.71348e-06,
+      "mean_risk": 9.64896e-06,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50784,
+      "risk_min": 9.71348e-06,
+      "risk_max": 1.44935e-05,
+      "mean_risk": 1.28139e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50784,
+      "risk_min": 1.44935e-05,
+      "risk_max": 3.80194e-05,
+      "mean_risk": 2.45655e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50784,
+      "risk_min": 3.80194e-05,
+      "risk_max": 4.69621e-05,
+      "mean_risk": 4.26077e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50784,
+      "risk_min": 4.69621e-05,
+      "risk_max": 7.27661e-05,
+      "mean_risk": 4.79108e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50784,
+      "risk_min": 7.27661e-05,
+      "risk_max": 0.000176702,
+      "mean_risk": 0.000122771,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50784,
+      "risk_min": 0.000176702,
+      "risk_max": 0.000186643,
+      "mean_risk": 0.000180615,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50784,
+      "risk_min": 0.000186643,
+      "risk_max": 0.000395101,
+      "mean_risk": 0.000220579,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50784,
+      "risk_min": 0.000395101,
+      "risk_max": 0.000545202,
+      "mean_risk": 0.000509464,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.000545202,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000564131,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 5.90749e-05,
+      "positives": 3
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 1.96916e-05,
+      "positives": 1
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.000628935,
+      "risk_max": 0.00136356,
+      "mean_risk": 0.00122728,
+      "observed_rate": 0.000551366,
+      "positives": 28
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.00136356,
+      "risk_max": 0.00176399,
+      "mean_risk": 0.00146209,
+      "observed_rate": 0.00139811,
+      "positives": 71
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.00176399,
+      "risk_max": 0.00341432,
+      "mean_risk": 0.00210014,
+      "observed_rate": 0.000531674,
+      "positives": 27
+     },
+     {
+      "n": 50783,
+      "risk_min": 0.00341432,
+      "risk_max": 1.0,
+      "mean_risk": 0.0280821,
+      "observed_rate": 0.0187464,
+      "positives": 952
+     }
+    ],
+    "ci95_day_bootstrap": {
+     "brier": [
+      0.000494485,
+      0.000676004
+     ],
+     "log_loss": [
+      0.00331187,
+      0.0039141
+     ],
+     "ece": [
+      0.000719,
+      0.000926
+     ],
+     "resamples": 500,
+     "days": 3
+    }
+   },
+   "by_rail": {
+    "ACH": {
+     "rows": 122900,
+     "positives": 924,
+     "brier": 0.00309684,
+     "log_loss": 0.0153978,
+     "ece": 0.002583,
+     "constant_base_rate": {
+      "brier": 0.00746178,
+      "log_loss": 0.0442576
+     },
+     "mean_risk": 0.0101015,
+     "observed_rate": 0.00751831,
+     "bands": {
+      "verify": {
+       "flags": 9638,
+       "rate": 0.078421,
+       "precision": 0.0924,
+       "recall": 0.9643,
+       "mean_risk": 0.1135
+      },
+      "hold": {
+       "flags": 4779,
+       "rate": 0.038885,
+       "precision": 0.1781,
+       "recall": 0.921,
+       "mean_risk": 0.211
+      },
+      "block": {
+       "flags": 1474,
+       "rate": 0.011993,
+       "precision": 0.4763,
+       "recall": 0.7597,
+       "mean_risk": 0.5525
+      }
+     },
+     "reliability": [
+      {
+       "n": 6145,
+       "risk_min": 0.0,
+       "risk_max": 0.000293597,
+       "mean_risk": 0.000115965,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000293597,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.00053938,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.000325468,
+       "positives": 2
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.000162734,
+       "positives": 1
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.000162734,
+       "positives": 1
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00114181,
+       "mean_risk": 0.000991268,
+       "observed_rate": 0.000162734,
+       "positives": 1
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.00114181,
+       "risk_max": 0.00136356,
+       "mean_risk": 0.00120146,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.00136356,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00169226,
+       "observed_rate": 0.00081367,
+       "positives": 5
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00181269,
+       "observed_rate": 0.000325468,
+       "positives": 2
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00341432,
+       "mean_risk": 0.00288892,
+       "observed_rate": 0.000162734,
+       "positives": 1
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.00341432,
+       "risk_max": 0.00598229,
+       "mean_risk": 0.00554792,
+       "observed_rate": 0.00195281,
+       "positives": 12
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.00598229,
+       "risk_max": 0.0250784,
+       "mean_risk": 0.0109618,
+       "observed_rate": 0.00504475,
+       "positives": 31
+      },
+      {
+       "n": 6145,
+       "risk_min": 0.0250784,
+       "risk_max": 1.0,
+       "mean_risk": 0.169988,
+       "observed_rate": 0.141253,
+       "positives": 868
+      }
+     ],
+     "ci95_day_bootstrap": {
+      "brier": [
+       0.00280906,
+       0.00397626
+      ],
+      "log_loss": [
+       0.0145287,
+       0.0178508
+      ],
+      "ece": [
+       0.002032,
+       0.002996
+      ],
+      "resamples": 500,
+      "days": 3
+     }
+    },
+    "Bitcoin": {
+     "rows": 30114,
+     "positives": 15,
+     "too_small_to_judge": true,
+     "brier": 0.000490839,
+     "log_loss": 0.00435573,
+     "ece": 0.00162,
+     "constant_base_rate": {
+      "brier": 0.000497859,
+      "log_loss": 0.00428594
+     },
+     "mean_risk": 0.0020654,
+     "observed_rate": 0.000498107,
+     "bands": {
+      "verify": {
+       "flags": 352,
+       "rate": 0.011689,
+       "precision": 0.0199,
+       "recall": 0.4667,
+       "mean_risk": 0.0334
+      },
+      "hold": {
+       "flags": 113,
+       "rate": 0.003752,
+       "precision": 0.0531,
+       "recall": 0.4,
+       "mean_risk": 0.0718
+      },
+      "block": {
+       "flags": 14,
+       "rate": 0.000465,
+       "precision": 0.1429,
+       "recall": 0.1333,
+       "mean_risk": 0.1749
+      }
+     },
+     "reliability": [
+      {
+       "n": 1506,
+       "risk_min": 9.71348e-06,
+       "risk_max": 0.000571265,
+       "mean_risk": 0.00031164,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000571265,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000622387,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00114181,
+       "mean_risk": 0.000758244,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.00114181,
+       "risk_max": 0.00114181,
+       "mean_risk": 0.00114181,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.00114181,
+       "risk_max": 0.00136356,
+       "mean_risk": 0.00129877,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1506,
+       "risk_min": 0.00136356,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00146209,
+       "observed_rate": 0.00199203,
+       "positives": 3
+      },
+      {
+       "n": 1505,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00181269,
+       "observed_rate": 0.000664452,
+       "positives": 1
+      },
+      {
+       "n": 1505,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00181269,
+       "observed_rate": 0.0013289,
+       "positives": 2
+      },
+      {
+       "n": 1505,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00341432,
+       "mean_risk": 0.00269959,
+       "observed_rate": 0.0013289,
+       "positives": 2
+      },
+      {
+       "n": 1505,
+       "risk_min": 0.00341432,
+       "risk_max": 0.00598229,
+       "mean_risk": 0.00561079,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1505,
+       "risk_min": 0.00598229,
+       "risk_max": 0.00598229,
+       "mean_risk": 0.00598229,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1505,
+       "risk_min": 0.00598229,
+       "risk_max": 0.272727,
+       "mean_risk": 0.0127756,
+       "observed_rate": 0.00465116,
+       "positives": 7
+      }
+     ]
+    },
+    "Cash": {
+     "rows": 108821,
+     "positives": 27,
+     "too_small_to_judge": true,
+     "brier": 0.000257674,
+     "log_loss": 0.00251226,
+     "ece": 0.000702,
+     "constant_base_rate": {
+      "brier": 0.000248052,
+      "log_loss": 0.00230783
+     },
+     "mean_risk": 0.000940194,
+     "observed_rate": 0.000248114,
+     "bands": {
+      "verify": {
+       "flags": 891,
+       "rate": 0.008188,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0183
+      },
+      "hold": {
+       "flags": 32,
+       "rate": 0.000294,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0854
+      },
+      "block": {
+       "flags": 5,
+       "rate": 4.6e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.2731
+      }
+     },
+     "reliability": [
+      {
+       "n": 5442,
+       "risk_min": 0.0,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.66351e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 9.71348e-06,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.3436e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 1.44935e-05,
+       "risk_max": 3.80194e-05,
+       "mean_risk": 3.19492e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 3.80194e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.64412e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 4.69621e-05,
+       "risk_max": 0.000176702,
+       "mean_risk": 8.45826e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000176702,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000178617,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000293597,
+       "mean_risk": 0.000187763,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000293597,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000485944,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000571265,
+       "mean_risk": 0.000554236,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000571265,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000623476,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00136356,
+       "mean_risk": 0.000984976,
+       "observed_rate": 0.000735159,
+       "positives": 4
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.00136356,
+       "risk_max": 0.001396,
+       "mean_risk": 0.00137274,
+       "observed_rate": 0.00147032,
+       "positives": 8
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.001396,
+       "risk_max": 0.00172355,
+       "mean_risk": 0.00143113,
+       "observed_rate": 0.00128653,
+       "positives": 7
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.00172355,
+       "risk_max": 0.00287356,
+       "mean_risk": 0.00187861,
+       "observed_rate": 0.000551369,
+       "positives": 3
+      },
+      {
+       "n": 5441,
+       "risk_min": 0.00287356,
+       "risk_max": 0.722222,
+       "mean_risk": 0.00777582,
+       "observed_rate": 0.000918949,
+       "positives": 5
+      }
+     ]
+    },
+    "Cheque": {
+     "rows": 418676,
+     "positives": 59,
+     "brier": 0.000150965,
+     "log_loss": 0.00160946,
+     "ece": 0.000603,
+     "constant_base_rate": {
+      "brier": 0.000140901,
+      "log_loss": 0.0013905
+     },
+     "mean_risk": 0.000744406,
+     "observed_rate": 0.00014092,
+     "bands": {
+      "verify": {
+       "flags": 2639,
+       "rate": 0.006303,
+       "precision": 0.0023,
+       "recall": 0.1017,
+       "mean_risk": 0.0203
+      },
+      "hold": {
+       "flags": 162,
+       "rate": 0.000387,
+       "precision": 0.0185,
+       "recall": 0.0508,
+       "mean_risk": 0.0845
+      },
+      "block": {
+       "flags": 17,
+       "rate": 4.1e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.338
+      }
+     },
+     "reliability": [
+      {
+       "n": 20934,
+       "risk_min": 0.0,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.64899e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 9.71348e-06,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.23349e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 1.44935e-05,
+       "risk_max": 2.80049e-05,
+       "mean_risk": 1.76458e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 2.80049e-05,
+       "risk_max": 4.49007e-05,
+       "mean_risk": 3.6345e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 4.49007e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.62203e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 4.69621e-05,
+       "risk_max": 7.27661e-05,
+       "mean_risk": 4.91191e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 7.27661e-05,
+       "risk_max": 0.000176702,
+       "mean_risk": 0.000107742,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000176702,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000176832,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000186643,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000473149,
+       "mean_risk": 0.000317431,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000473149,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000541251,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.00057708,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20934,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20933,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00114181,
+       "mean_risk": 0.000760168,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 20933,
+       "risk_min": 0.00114181,
+       "risk_max": 0.00140277,
+       "mean_risk": 0.00136137,
+       "observed_rate": 0.000812115,
+       "positives": 17
+      },
+      {
+       "n": 20933,
+       "risk_min": 0.00140277,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00160535,
+       "observed_rate": 0.0010032,
+       "positives": 21
+      },
+      {
+       "n": 20933,
+       "risk_min": 0.00181269,
+       "risk_max": 1.0,
+       "mean_risk": 0.00656755,
+       "observed_rate": 0.0010032,
+       "positives": 21
+      }
+     ],
+     "ci95_day_bootstrap": {
+      "brier": [
+       0.00014462,
+       0.000154078
+      ],
+      "log_loss": [
+       0.00149739,
+       0.00170224
+      ],
+      "ece": [
+       0.000532,
+       0.000677
+      ],
+      "resamples": 500,
+      "days": 3
+     }
+    },
+    "Credit Card": {
+     "rows": 296509,
+     "positives": 57,
+     "brier": 0.000197514,
+     "log_loss": 0.00188928,
+     "ece": 0.000517,
+     "constant_base_rate": {
+      "brier": 0.0001922,
+      "log_loss": 0.00183715
+     },
+     "mean_risk": 0.000703099,
+     "observed_rate": 0.000192237,
+     "bands": {
+      "verify": {
+       "flags": 1813,
+       "rate": 0.006114,
+       "precision": 0.0017,
+       "recall": 0.0526,
+       "mean_risk": 0.0182
+      },
+      "hold": {
+       "flags": 76,
+       "rate": 0.000256,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0714
+      },
+      "block": {
+       "flags": 7,
+       "rate": 2.4e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.2523
+      }
+     },
+     "reliability": [
+      {
+       "n": 14826,
+       "risk_min": 0.0,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.66435e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14826,
+       "risk_min": 9.71348e-06,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.01791e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14826,
+       "risk_min": 1.44935e-05,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.44935e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14826,
+       "risk_min": 1.44935e-05,
+       "risk_max": 3.80194e-05,
+       "mean_risk": 2.7827e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14826,
+       "risk_min": 3.80194e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.22051e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14826,
+       "risk_min": 4.69621e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.69621e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14826,
+       "risk_min": 4.69621e-05,
+       "risk_max": 0.000176702,
+       "mean_risk": 7.492e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14826,
+       "risk_min": 0.000176702,
+       "risk_max": 0.000176702,
+       "mean_risk": 0.000176702,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14826,
+       "risk_min": 0.000176702,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000184832,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000473149,
+       "mean_risk": 0.000280208,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000473149,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000532342,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000560111,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.000628935,
+       "risk_max": 0.001396,
+       "mean_risk": 0.00125144,
+       "observed_rate": 0.0010118,
+       "positives": 15
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.001396,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00156135,
+       "observed_rate": 0.00161889,
+       "positives": 24
+      },
+      {
+       "n": 14825,
+       "risk_min": 0.00181269,
+       "risk_max": 0.793103,
+       "mean_risk": 0.00614444,
+       "observed_rate": 0.00121417,
+       "positives": 18
+      }
+     ],
+     "ci95_day_bootstrap": {
+      "brier": [
+       0.000187131,
+       0.000235468
+      ],
+      "log_loss": [
+       0.00181362,
+       0.00208381
+      ],
+      "ece": [
+       0.000444,
+       0.000611
+      ],
+      "resamples": 500,
+      "days": 3
+     }
+    },
+    "Wire": {
+     "rows": 38649,
+     "positives": 0,
+     "too_small_to_judge": true,
+     "brier": 1.38647e-06,
+     "log_loss": 0.000594564,
+     "ece": 0.000594,
+     "constant_base_rate": {
+      "brier": 0.0,
+      "log_loss": 1e-06
+     },
+     "mean_risk": 0.000593865,
+     "observed_rate": 0.0,
+     "bands": {
+      "verify": {
+       "flags": 43,
+       "rate": 0.001113,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.02
+      },
+      "hold": {
+       "flags": 1,
+       "rate": 2.6e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0427
+      },
+      "block": {
+       "flags": 0,
+       "rate": 0.0,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": null
+      }
+     },
+     "reliability": [
+      {
+       "n": 1933,
+       "risk_min": 0.0,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.64313e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1933,
+       "risk_min": 9.71348e-06,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.2243e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1933,
+       "risk_min": 1.44935e-05,
+       "risk_max": 3.80194e-05,
+       "mean_risk": 2.63246e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1933,
+       "risk_min": 3.80194e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.47707e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1933,
+       "risk_min": 4.69621e-05,
+       "risk_max": 0.000176702,
+       "mean_risk": 9.1056e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1933,
+       "risk_min": 0.000176702,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000180528,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1933,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000473149,
+       "mean_risk": 0.000246586,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1933,
+       "risk_min": 0.000473149,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000532827,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1933,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000577576,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00113489,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 1932,
+       "risk_min": 0.00181269,
+       "risk_max": 0.0427353,
+       "mean_risk": 0.00336231,
+       "observed_rate": 0.0,
+       "positives": 0
+      }
+     ]
+    }
+   }
+  },
+  "crossfit": {
+   "note": "maps and thresholds fitted on half 1 only; half 2 was used by earlier studies, so not an untouched confirmation",
+   "rows": [
+    3554841,
+    4062676
+   ],
+   "thresholds": {
+    "verify": 0.006666666666666667,
+    "hold": 0.04833836858006042,
+    "block": 0.10674157303370786
+   },
+   "days": [
+    "2022/09/07",
+    "2022/09/08"
+   ],
+   "overall": {
+    "rows": 507835,
+    "positives": 524,
+    "brier": 0.000497478,
+    "log_loss": 0.00311973,
+    "ece": 0.000681,
+    "constant_base_rate": {
+     "brier": 0.00103077,
+     "log_loss": 0.0081266
+    },
+    "mean_risk": 0.00171241,
+    "observed_rate": 0.00103183,
+    "bands": {
+     "verify": {
+      "flags": 6351,
+      "rate": 0.012506,
+      "precision": 0.0688,
+      "recall": 0.834,
+      "mean_risk": 0.084
+     },
+     "hold": {
+      "flags": 2280,
+      "rate": 0.00449,
+      "precision": 0.1772,
+      "recall": 0.771,
+      "mean_risk": 0.2097
+     },
+     "block": {
+      "flags": 703,
+      "rate": 0.001384,
+      "precision": 0.4822,
+      "recall": 0.6469,
+      "mean_risk": 0.537
+     }
+    },
+    "reliability": [
+     {
+      "n": 25392,
+      "risk_min": 0.0,
+      "risk_max": 7.82883e-06,
+      "mean_risk": 7.77395e-06,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 7.82883e-06,
+      "risk_max": 7.82883e-06,
+      "mean_risk": 7.82883e-06,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 7.82883e-06,
+      "risk_max": 3.18431e-05,
+      "mean_risk": 1.431e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 3.18431e-05,
+      "risk_max": 3.23988e-05,
+      "mean_risk": 3.23546e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 3.23988e-05,
+      "risk_max": 3.23988e-05,
+      "mean_risk": 3.23988e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 3.23988e-05,
+      "risk_max": 0.000119971,
+      "mean_risk": 9.27063e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000119971,
+      "risk_max": 0.000169758,
+      "mean_risk": 0.000129399,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000169758,
+      "risk_max": 0.000169758,
+      "mean_risk": 0.000169758,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000169758,
+      "risk_max": 0.000552262,
+      "mean_risk": 0.000286176,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000552262,
+      "risk_max": 0.000552262,
+      "mean_risk": 0.000552262,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000552262,
+      "risk_max": 0.000552262,
+      "mean_risk": 0.000552262,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000552262,
+      "risk_max": 0.0006638,
+      "mean_risk": 0.000581353,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.0006638,
+      "risk_max": 0.0006638,
+      "mean_risk": 0.0006638,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.0006638,
+      "risk_max": 0.0006638,
+      "mean_risk": 0.0006638,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.0006638,
+      "risk_max": 0.0006638,
+      "mean_risk": 0.0006638,
+      "observed_rate": 7.8765e-05,
+      "positives": 2
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.0006638,
+      "risk_max": 0.0006638,
+      "mean_risk": 0.0006638,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.0006638,
+      "risk_max": 0.00132435,
+      "mean_risk": 0.00121428,
+      "observed_rate": 0.00122091,
+      "positives": 31
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.00132435,
+      "risk_max": 0.0014756,
+      "mean_risk": 0.0014092,
+      "observed_rate": 0.000590761,
+      "positives": 15
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.0014756,
+      "risk_max": 0.0039801,
+      "mean_risk": 0.00173997,
+      "observed_rate": 0.000630145,
+      "positives": 16
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.0039801,
+      "risk_max": 1.0,
+      "mean_risk": 0.0247717,
+      "observed_rate": 0.0181167,
+      "positives": 460
+     }
+    ],
+    "ci95_day_bootstrap": {
+     "brier": [
+      0.000460267,
+      0.000517357
+     ],
+     "log_loss": [
+      0.00286009,
+      0.00325844
+     ],
+     "ece": [
+      0.000678,
+      0.000709
+     ],
+     "resamples": 500,
+     "days": 2
+    }
+   },
+   "by_rail": {
+    "ACH": {
+     "rows": 61544,
+     "positives": 449,
+     "brier": 0.00285432,
+     "log_loss": 0.0135233,
+     "ece": 0.00215,
+     "constant_base_rate": {
+      "brier": 0.00724237,
+      "log_loss": 0.0431668
+     },
+     "mean_risk": 0.00944598,
+     "observed_rate": 0.00729559,
+     "bands": {
+      "verify": {
+       "flags": 5538,
+       "rate": 0.089984,
+       "precision": 0.078,
+       "recall": 0.9621,
+       "mean_risk": 0.0927
+      },
+      "hold": {
+       "flags": 2164,
+       "rate": 0.035162,
+       "precision": 0.1848,
+       "recall": 0.8909,
+       "mean_risk": 0.2162
+      },
+      "block": {
+       "flags": 688,
+       "rate": 0.011179,
+       "precision": 0.4927,
+       "recall": 0.755,
+       "mean_risk": 0.5426
+      }
+     },
+     "reliability": [
+      {
+       "n": 3078,
+       "risk_min": 0.0,
+       "risk_max": 0.000169758,
+       "mean_risk": 8.79051e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3078,
+       "risk_min": 0.000169758,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000441047,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3078,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3078,
+       "risk_min": 0.000552262,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.000656951,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.000324992,
+       "positives": 1
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0006638,
+       "risk_max": 0.00132435,
+       "mean_risk": 0.000938196,
+       "observed_rate": 0.000649984,
+       "positives": 2
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00132435,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.0014633,
+       "observed_rate": 0.000324992,
+       "positives": 1
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0014756,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.0014756,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0014756,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.0014756,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0014756,
+       "risk_max": 0.00474684,
+       "mean_risk": 0.00348568,
+       "observed_rate": 0.000324992,
+       "positives": 1
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00474684,
+       "risk_max": 0.00518135,
+       "mean_risk": 0.00506795,
+       "observed_rate": 0.00194995,
+       "positives": 6
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00518135,
+       "risk_max": 0.0198894,
+       "mean_risk": 0.00846654,
+       "observed_rate": 0.0081248,
+       "positives": 25
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0212091,
+       "risk_max": 1.0,
+       "mean_risk": 0.15951,
+       "observed_rate": 0.134222,
+       "positives": 413
+      }
+     ],
+     "ci95_day_bootstrap": {
+      "brier": [
+       0.00260099,
+       0.0029955
+      ],
+      "log_loss": [
+       0.0122463,
+       0.014235
+      ],
+      "ece": [
+       0.001959,
+       0.002552
+      ],
+      "resamples": 500,
+      "days": 2
+     }
+    },
+    "Bitcoin": {
+     "rows": 15188,
+     "positives": 7,
+     "too_small_to_judge": true,
+     "brier": 0.000482943,
+     "log_loss": 0.00437649,
+     "ece": 0.001489,
+     "constant_base_rate": {
+      "brier": 0.000460678,
+      "log_loss": 0.0040015
+     },
+     "mean_risk": 0.0019469,
+     "observed_rate": 0.00046089,
+     "bands": {
+      "verify": {
+       "flags": 193,
+       "rate": 0.012707,
+       "precision": 0.0155,
+       "recall": 0.4286,
+       "mean_risk": 0.0317
+      },
+      "hold": {
+       "flags": 58,
+       "rate": 0.003819,
+       "precision": 0.0345,
+       "recall": 0.2857,
+       "mean_risk": 0.0785
+      },
+      "block": {
+       "flags": 7,
+       "rate": 0.000461,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.2141
+      }
+     },
+     "reliability": [
+      {
+       "n": 760,
+       "risk_min": 7.82883e-06,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000204314,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000552262,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.000646629,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.0006638,
+       "risk_max": 0.00128767,
+       "mean_risk": 0.000664622,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00128767,
+       "risk_max": 0.00128767,
+       "mean_risk": 0.00128767,
+       "observed_rate": 0.00131752,
+       "positives": 1
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00128767,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.00137872,
+       "observed_rate": 0.00131752,
+       "positives": 1
+      },
+      {
+       "n": 759,
+       "risk_min": 0.0014756,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.0014756,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.0014756,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.0014756,
+       "observed_rate": 0.00131752,
+       "positives": 1
+      },
+      {
+       "n": 759,
+       "risk_min": 0.0014756,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.0014756,
+       "observed_rate": 0.00131752,
+       "positives": 1
+      },
+      {
+       "n": 759,
+       "risk_min": 0.0014756,
+       "risk_max": 0.00474684,
+       "mean_risk": 0.0030257,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00474684,
+       "risk_max": 0.00518135,
+       "mean_risk": 0.00496821,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00518135,
+       "risk_max": 0.00518135,
+       "mean_risk": 0.00518135,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00518135,
+       "risk_max": 0.253333,
+       "mean_risk": 0.0119695,
+       "observed_rate": 0.00395257,
+       "positives": 3
+      }
+     ]
+    },
+    "Cash": {
+     "rows": 54350,
+     "positives": 12,
+     "too_small_to_judge": true,
+     "brier": 0.000221961,
+     "log_loss": 0.00219088,
+     "ece": 0.000518,
+     "constant_base_rate": {
+      "brier": 0.000220742,
+      "log_loss": 0.00207945
+     },
+     "mean_risk": 0.000738497,
+     "observed_rate": 0.000220791,
+     "bands": {
+      "verify": {
+       "flags": 53,
+       "rate": 0.000975,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0167
+      },
+      "hold": {
+       "flags": 0,
+       "rate": 0.0,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": null
+      },
+      "block": {
+       "flags": 0,
+       "rate": 0.0,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": null
+      }
+     },
+     "reliability": [
+      {
+       "n": 2718,
+       "risk_min": 0.0,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.77986e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 7.82883e-06,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.82883e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 7.82883e-06,
+       "risk_max": 3.23988e-05,
+       "mean_risk": 2.14606e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 3.23988e-05,
+       "risk_max": 3.23988e-05,
+       "mean_risk": 3.23988e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 3.23988e-05,
+       "risk_max": 0.000119971,
+       "mean_risk": 5.37952e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000119971,
+       "risk_max": 0.000136544,
+       "mean_risk": 0.000121771,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000136544,
+       "risk_max": 0.000169758,
+       "mean_risk": 0.00016509,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000169758,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000222401,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.000552262,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.000654974,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.000368053,
+       "positives": 1
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.0006638,
+       "risk_max": 0.00128767,
+       "mean_risk": 0.00102476,
+       "observed_rate": 0.000736106,
+       "positives": 2
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.00128767,
+       "risk_max": 0.00132435,
+       "mean_risk": 0.00130399,
+       "observed_rate": 0.000736106,
+       "positives": 2
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.00132435,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.00137961,
+       "observed_rate": 0.00110416,
+       "positives": 3
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.0014756,
+       "risk_max": 0.0021254,
+       "mean_risk": 0.00157192,
+       "observed_rate": 0.00110416,
+       "positives": 3
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.0021254,
+       "risk_max": 0.0242494,
+       "mean_risk": 0.00455604,
+       "observed_rate": 0.000368053,
+       "positives": 1
+      }
+     ]
+    },
+    "Cheque": {
+     "rows": 209124,
+     "positives": 27,
+     "too_small_to_judge": true,
+     "brier": 0.000135524,
+     "log_loss": 0.00136791,
+     "ece": 0.000469,
+     "constant_base_rate": {
+      "brier": 0.000129093,
+      "log_loss": 0.00128526
+     },
+     "mean_risk": 0.000597986,
+     "observed_rate": 0.00012911,
+     "bands": {
+      "verify": {
+       "flags": 300,
+       "rate": 0.001435,
+       "precision": 0.0067,
+       "recall": 0.0741,
+       "mean_risk": 0.0304
+      },
+      "hold": {
+       "flags": 47,
+       "rate": 0.000225,
+       "precision": 0.0426,
+       "recall": 0.0741,
+       "mean_risk": 0.1014
+      },
+      "block": {
+       "flags": 7,
+       "rate": 3.3e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.3488
+      }
+     },
+     "reliability": [
+      {
+       "n": 10457,
+       "risk_min": 0.0,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.77193e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10457,
+       "risk_min": 7.82883e-06,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.82883e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10457,
+       "risk_min": 7.82883e-06,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.82883e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10457,
+       "risk_min": 7.82883e-06,
+       "risk_max": 3.23988e-05,
+       "mean_risk": 3.00358e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 3.23988e-05,
+       "risk_max": 3.23988e-05,
+       "mean_risk": 3.23988e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 3.23988e-05,
+       "risk_max": 6.48214e-05,
+       "mean_risk": 3.2712e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 6.48214e-05,
+       "risk_max": 0.000119971,
+       "mean_risk": 8.99268e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000119971,
+       "risk_max": 0.000136544,
+       "mean_risk": 0.000122526,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000136544,
+       "risk_max": 0.000169758,
+       "mean_risk": 0.000156905,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000169758,
+       "risk_max": 0.000169758,
+       "mean_risk": 0.000169758,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000169758,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000390353,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000552262,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.000592161,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.0006638,
+       "risk_max": 0.00128767,
+       "mean_risk": 0.000778718,
+       "observed_rate": 9.56389e-05,
+       "positives": 1
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.00128767,
+       "risk_max": 0.00132435,
+       "mean_risk": 0.0013064,
+       "observed_rate": 0.00114767,
+       "positives": 12
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.00132435,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.0014382,
+       "observed_rate": 0.000191278,
+       "positives": 2
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.0014756,
+       "risk_max": 0.888889,
+       "mean_risk": 0.0043643,
+       "observed_rate": 0.00114767,
+       "positives": 12
+      }
+     ]
+    },
+    "Credit Card": {
+     "rows": 148343,
+     "positives": 29,
+     "too_small_to_judge": true,
+     "brier": 0.000196882,
+     "log_loss": 0.00181745,
+     "ece": 0.00043,
+     "constant_base_rate": {
+      "brier": 0.000195455,
+      "log_loss": 0.00186498
+     },
+     "mean_risk": 0.000557575,
+     "observed_rate": 0.000195493,
+     "bands": {
+      "verify": {
+       "flags": 248,
+       "rate": 0.001672,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0165
+      },
+      "hold": {
+       "flags": 10,
+       "rate": 6.7e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0807
+      },
+      "block": {
+       "flags": 1,
+       "rate": 7e-06,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.2533
+      }
+     },
+     "reliability": [
+      {
+       "n": 7418,
+       "risk_min": 0.0,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.78556e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7418,
+       "risk_min": 7.82883e-06,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.82883e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7418,
+       "risk_min": 7.82883e-06,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.82883e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 7.82883e-06,
+       "risk_max": 3.18431e-05,
+       "mean_risk": 1.57775e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 3.18431e-05,
+       "risk_max": 3.23988e-05,
+       "mean_risk": 3.23534e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 3.23988e-05,
+       "risk_max": 3.23988e-05,
+       "mean_risk": 3.23988e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 3.23988e-05,
+       "risk_max": 0.000119971,
+       "mean_risk": 6.13452e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000119971,
+       "risk_max": 0.000119971,
+       "mean_risk": 0.000119971,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000119971,
+       "risk_max": 0.000169758,
+       "mean_risk": 0.000148813,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000169758,
+       "risk_max": 0.000169758,
+       "mean_risk": 0.000169758,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000169758,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000327664,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000552262,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.000556357,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.0006638,
+       "risk_max": 0.00132435,
+       "mean_risk": 0.00121069,
+       "observed_rate": 0.00188756,
+       "positives": 14
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.00132435,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.00141399,
+       "observed_rate": 0.00134825,
+       "positives": 10
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.0014756,
+       "risk_max": 0.253333,
+       "mean_risk": 0.00394324,
+       "observed_rate": 0.000674127,
+       "positives": 5
+      }
+     ]
+    },
+    "Wire": {
+     "rows": 19286,
+     "positives": 0,
+     "too_small_to_judge": true,
+     "brier": 1.27205e-06,
+     "log_loss": 0.000560856,
+     "ece": 0.00056,
+     "constant_base_rate": {
+      "brier": 0.0,
+      "log_loss": 1e-06
+     },
+     "mean_risk": 0.000560213,
+     "observed_rate": 0.0,
+     "bands": {
+      "verify": {
+       "flags": 19,
+       "rate": 0.000985,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0201
+      },
+      "hold": {
+       "flags": 1,
+       "rate": 5.2e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0493
+      },
+      "block": {
+       "flags": 0,
+       "rate": 0.0,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": null
+      }
+     },
+     "reliability": [
+      {
+       "n": 965,
+       "risk_min": 0.0,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.78827e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 7.82883e-06,
+       "risk_max": 7.82883e-06,
+       "mean_risk": 7.82883e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 7.82883e-06,
+       "risk_max": 3.23988e-05,
+       "mean_risk": 1.51148e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 3.23988e-05,
+       "risk_max": 3.23988e-05,
+       "mean_risk": 3.23988e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 3.23988e-05,
+       "risk_max": 0.000119971,
+       "mean_risk": 5.30924e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 0.000119971,
+       "risk_max": 0.000169758,
+       "mean_risk": 0.000126227,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000169758,
+       "risk_max": 0.000169758,
+       "mean_risk": 0.000169758,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000169758,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000327642,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000552262,
+       "risk_max": 0.000552262,
+       "mean_risk": 0.000552262,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000552262,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.000654197,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0006638,
+       "mean_risk": 0.0006638,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.0006638,
+       "risk_max": 0.0014756,
+       "mean_risk": 0.00118296,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.0014756,
+       "risk_max": 0.0493151,
+       "mean_risk": 0.0029909,
+       "observed_rate": 0.0,
+       "positives": 0
+      }
+     ]
+    }
+   }
+  },
+  "served_maps_half2": {
+   "note": "IN-SAMPLE: the served maps and thresholds were fitted on all of validation",
+   "rows": [
+    3554841,
+    4062676
+   ],
+   "thresholds": {
+    "verify": 0.010297347791492939,
+    "hold": 0.042735349386930466,
+    "block": 0.13074204946996468
+   },
+   "days": [
+    "2022/09/07",
+    "2022/09/08"
+   ],
+   "overall": {
+    "rows": 507835,
+    "positives": 524,
+    "brier": 0.000492566,
+    "log_loss": 0.00316844,
+    "ece": 0.000718,
+    "constant_base_rate": {
+     "brier": 0.00103077,
+     "log_loss": 0.0081266
+    },
+    "mean_risk": 0.00175029,
+    "observed_rate": 0.00103183,
+    "bands": {
+     "verify": {
+      "flags": 5988,
+      "rate": 0.011791,
+      "precision": 0.0733,
+      "recall": 0.8378,
+      "mean_risk": 0.0909
+     },
+     "hold": {
+      "flags": 2394,
+      "rate": 0.004714,
+      "precision": 0.1725,
+      "recall": 0.7882,
+      "mean_risk": 0.2018
+     },
+     "block": {
+      "flags": 689,
+      "rate": 0.001357,
+      "precision": 0.492,
+      "recall": 0.6469,
+      "mean_risk": 0.5562
+     }
+    },
+    "reliability": [
+     {
+      "n": 25392,
+      "risk_min": 0.0,
+      "risk_max": 9.71348e-06,
+      "mean_risk": 9.64539e-06,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 9.71348e-06,
+      "risk_max": 1.44935e-05,
+      "mean_risk": 1.18206e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 1.44935e-05,
+      "risk_max": 3.80194e-05,
+      "mean_risk": 1.91799e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 3.80194e-05,
+      "risk_max": 4.69621e-05,
+      "mean_risk": 4.00835e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 4.69621e-05,
+      "risk_max": 4.69621e-05,
+      "mean_risk": 4.69621e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 4.69621e-05,
+      "risk_max": 0.000176702,
+      "mean_risk": 8.16527e-05,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000176702,
+      "risk_max": 0.000186643,
+      "mean_risk": 0.000177293,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000186643,
+      "risk_max": 0.000186643,
+      "mean_risk": 0.000186643,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000186643,
+      "risk_max": 0.000545202,
+      "mean_risk": 0.000419478,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000545202,
+      "risk_max": 0.000571265,
+      "mean_risk": 0.000549572,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000571265,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000616214,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 3.93825e-05,
+      "positives": 1
+     },
+     {
+      "n": 25392,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.000628935,
+      "risk_max": 0.000628935,
+      "mean_risk": 0.000628935,
+      "observed_rate": 0.0,
+      "positives": 0
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.000628935,
+      "risk_max": 0.00136356,
+      "mean_risk": 0.00118341,
+      "observed_rate": 0.000511992,
+      "positives": 13
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.00136356,
+      "risk_max": 0.00140277,
+      "mean_risk": 0.00139201,
+      "observed_rate": 0.00133906,
+      "positives": 34
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.00140277,
+      "risk_max": 0.00287356,
+      "mean_risk": 0.00178414,
+      "observed_rate": 0.000630145,
+      "positives": 16
+     },
+     {
+      "n": 25391,
+      "risk_min": 0.00287356,
+      "risk_max": 1.0,
+      "mean_risk": 0.0253438,
+      "observed_rate": 0.0181167,
+      "positives": 460
+     }
+    ],
+    "ci95_day_bootstrap": {
+     "brier": [
+      0.000452995,
+      0.000513706
+     ],
+     "log_loss": [
+      0.00289997,
+      0.00331187
+     ],
+     "ece": [
+      0.000718,
+      0.000721
+     ],
+     "resamples": 500,
+     "days": 2
+    }
+   },
+   "by_rail": {
+    "ACH": {
+     "rows": 61544,
+     "positives": 449,
+     "brier": 0.0028127,
+     "log_loss": 0.0135881,
+     "ece": 0.002247,
+     "constant_base_rate": {
+      "brier": 0.00724237,
+      "log_loss": 0.0431668
+     },
+     "mean_risk": 0.00954225,
+     "observed_rate": 0.00729559,
+     "bands": {
+      "verify": {
+       "flags": 4717,
+       "rate": 0.076644,
+       "precision": 0.0916,
+       "recall": 0.9621,
+       "mean_risk": 0.1093
+      },
+      "hold": {
+       "flags": 2263,
+       "rate": 0.03677,
+       "precision": 0.1807,
+       "recall": 0.9109,
+       "mean_risk": 0.2089
+      },
+      "block": {
+       "flags": 674,
+       "rate": 0.010952,
+       "precision": 0.503,
+       "recall": 0.755,
+       "mean_risk": 0.5628
+      }
+     },
+     "reliability": [
+      {
+       "n": 3078,
+       "risk_min": 0.0,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000103326,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3078,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000482977,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3078,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3078,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.000324992,
+       "positives": 1
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00114181,
+       "mean_risk": 0.000870131,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00114181,
+       "risk_max": 0.00129341,
+       "mean_risk": 0.00115919,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00129341,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00159599,
+       "observed_rate": 0.00129997,
+       "positives": 4
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00181269,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00341432,
+       "mean_risk": 0.00266254,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00341432,
+       "risk_max": 0.00598229,
+       "mean_risk": 0.00520633,
+       "observed_rate": 0.00162496,
+       "positives": 5
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.00598229,
+       "risk_max": 0.0197414,
+       "mean_risk": 0.0103582,
+       "observed_rate": 0.00682483,
+       "positives": 21
+      },
+      {
+       "n": 3077,
+       "risk_min": 0.0197414,
+       "risk_max": 1.0,
+       "mean_risk": 0.160316,
+       "observed_rate": 0.135847,
+       "positives": 418
+      }
+     ],
+     "ci95_day_bootstrap": {
+      "brier": [
+       0.00253344,
+       0.00296833
+      ],
+      "log_loss": [
+       0.0119002,
+       0.0145287
+      ],
+      "ece": [
+       0.002032,
+       0.002633
+      ],
+      "resamples": 500,
+      "days": 2
+     }
+    },
+    "Bitcoin": {
+     "rows": 15188,
+     "positives": 7,
+     "too_small_to_judge": true,
+     "brier": 0.000474223,
+     "log_loss": 0.00431734,
+     "ece": 0.001728,
+     "constant_base_rate": {
+      "brier": 0.000460678,
+      "log_loss": 0.0040015
+     },
+     "mean_risk": 0.00198037,
+     "observed_rate": 0.00046089,
+     "bands": {
+      "verify": {
+       "flags": 167,
+       "rate": 0.010996,
+       "precision": 0.018,
+       "recall": 0.4286,
+       "mean_risk": 0.0363
+      },
+      "hold": {
+       "flags": 62,
+       "rate": 0.004082,
+       "precision": 0.0323,
+       "recall": 0.2857,
+       "mean_risk": 0.0723
+      },
+      "block": {
+       "flags": 7,
+       "rate": 0.000461,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.1766
+      }
+     },
+     "reliability": [
+      {
+       "n": 760,
+       "risk_min": 9.71348e-06,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000270193,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000608425,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 760,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00114181,
+       "mean_risk": 0.000648096,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00114181,
+       "risk_max": 0.00114181,
+       "mean_risk": 0.00114181,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00114181,
+       "risk_max": 0.00136356,
+       "mean_risk": 0.00125759,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00136356,
+       "risk_max": 0.00140277,
+       "mean_risk": 0.00137312,
+       "observed_rate": 0.00263505,
+       "positives": 2
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00140277,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00173123,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00181269,
+       "observed_rate": 0.00263505,
+       "positives": 2
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00181269,
+       "risk_max": 0.00287356,
+       "mean_risk": 0.0022963,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00287356,
+       "risk_max": 0.00598229,
+       "mean_risk": 0.0045514,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00598229,
+       "risk_max": 0.00598229,
+       "mean_risk": 0.00598229,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 759,
+       "risk_min": 0.00598229,
+       "risk_max": 0.199189,
+       "mean_risk": 0.0129174,
+       "observed_rate": 0.00395257,
+       "positives": 3
+      }
+     ]
+    },
+    "Cash": {
+     "rows": 54350,
+     "positives": 12,
+     "too_small_to_judge": true,
+     "brier": 0.000222449,
+     "log_loss": 0.00221976,
+     "ece": 0.000572,
+     "constant_base_rate": {
+      "brier": 0.000220742,
+      "log_loss": 0.00207945
+     },
+     "mean_risk": 0.000771122,
+     "observed_rate": 0.000220791,
+     "bands": {
+      "verify": {
+       "flags": 148,
+       "rate": 0.002723,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0156
+      },
+      "hold": {
+       "flags": 0,
+       "rate": 0.0,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": null
+      },
+      "block": {
+       "flags": 0,
+       "rate": 0.0,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": null
+      }
+     },
+     "reliability": [
+      {
+       "n": 2718,
+       "risk_min": 0.0,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.65273e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 9.71348e-06,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.26733e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 1.44935e-05,
+       "risk_max": 3.80194e-05,
+       "mean_risk": 2.71253e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 3.80194e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.39857e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 4.69621e-05,
+       "risk_max": 7.27661e-05,
+       "mean_risk": 5.39134e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 7.27661e-05,
+       "risk_max": 0.000176702,
+       "mean_risk": 0.000166109,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000176702,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000185264,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000372986,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000571265,
+       "mean_risk": 0.00054595,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2718,
+       "risk_min": 0.000571265,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000606317,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00136356,
+       "mean_risk": 0.000988868,
+       "observed_rate": 0.00110416,
+       "positives": 3
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.00136356,
+       "risk_max": 0.001396,
+       "mean_risk": 0.00136846,
+       "observed_rate": 0.00147221,
+       "positives": 4
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.001396,
+       "risk_max": 0.00140277,
+       "mean_risk": 0.00139975,
+       "observed_rate": 0.000736106,
+       "positives": 2
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.00140277,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00169288,
+       "observed_rate": 0.00110416,
+       "positives": 3
+      },
+      {
+       "n": 2717,
+       "risk_min": 0.00181269,
+       "risk_max": 0.0259819,
+       "mean_risk": 0.00480593,
+       "observed_rate": 0.0,
+       "positives": 0
+      }
+     ]
+    },
+    "Cheque": {
+     "rows": 209124,
+     "positives": 27,
+     "too_small_to_judge": true,
+     "brier": 0.000136241,
+     "log_loss": 0.00144645,
+     "ece": 0.0005,
+     "constant_base_rate": {
+      "brier": 0.000129093,
+      "log_loss": 0.00128526
+     },
+     "mean_risk": 0.000629141,
+     "observed_rate": 0.00012911,
+     "bands": {
+      "verify": {
+       "flags": 575,
+       "rate": 0.00275,
+       "precision": 0.0052,
+       "recall": 0.1111,
+       "mean_risk": 0.023
+      },
+      "hold": {
+       "flags": 53,
+       "rate": 0.000253,
+       "precision": 0.0377,
+       "recall": 0.0741,
+       "mean_risk": 0.092
+      },
+      "block": {
+       "flags": 7,
+       "rate": 3.3e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.3448
+      }
+     },
+     "reliability": [
+      {
+       "n": 10457,
+       "risk_min": 0.0,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.64289e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10457,
+       "risk_min": 9.71348e-06,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.13811e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10457,
+       "risk_min": 1.44935e-05,
+       "risk_max": 2.0583e-05,
+       "mean_risk": 1.54861e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10457,
+       "risk_min": 2.0583e-05,
+       "risk_max": 3.80194e-05,
+       "mean_risk": 3.24955e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 3.80194e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.32156e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 4.69621e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.69621e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 4.69621e-05,
+       "risk_max": 7.27661e-05,
+       "mean_risk": 6.48632e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 7.27661e-05,
+       "risk_max": 0.000176702,
+       "mean_risk": 0.000170643,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000176702,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000182811,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000395101,
+       "mean_risk": 0.00021617,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000395101,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000498906,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000571265,
+       "mean_risk": 0.000553204,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000571265,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000622261,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00114181,
+       "mean_risk": 0.000739094,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.00114181,
+       "risk_max": 0.001396,
+       "mean_risk": 0.00135169,
+       "observed_rate": 0.000573833,
+       "positives": 6
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.001396,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.00150724,
+       "observed_rate": 0.00105203,
+       "positives": 11
+      },
+      {
+       "n": 10456,
+       "risk_min": 0.00181269,
+       "risk_max": 1.0,
+       "mean_risk": 0.00463018,
+       "observed_rate": 0.000956389,
+       "positives": 10
+      }
+     ]
+    },
+    "Credit Card": {
+     "rows": 148343,
+     "positives": 29,
+     "too_small_to_judge": true,
+     "brier": 0.000197025,
+     "log_loss": 0.0018412,
+     "ece": 0.000447,
+     "constant_base_rate": {
+      "brier": 0.000195455,
+      "log_loss": 0.00186498
+     },
+     "mean_risk": 0.000587127,
+     "observed_rate": 0.000195493,
+     "bands": {
+      "verify": {
+       "flags": 360,
+       "rate": 0.002427,
+       "precision": 0.0028,
+       "recall": 0.0345,
+       "mean_risk": 0.0176
+      },
+      "hold": {
+       "flags": 15,
+       "rate": 0.000101,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0644
+      },
+      "block": {
+       "flags": 1,
+       "rate": 7e-06,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.1992
+      }
+     },
+     "reliability": [
+      {
+       "n": 7418,
+       "risk_min": 0.0,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.6598e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7418,
+       "risk_min": 9.71348e-06,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.71348e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7418,
+       "risk_min": 9.71348e-06,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.32768e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 1.44935e-05,
+       "risk_max": 3.80194e-05,
+       "mean_risk": 2.04142e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 3.80194e-05,
+       "risk_max": 4.49007e-05,
+       "mean_risk": 3.94235e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 4.49007e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.66564e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 4.69621e-05,
+       "risk_max": 7.27661e-05,
+       "mean_risk": 5.62117e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 7.27661e-05,
+       "risk_max": 0.000176702,
+       "mean_risk": 0.000147016,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000176702,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000181013,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000293597,
+       "mean_risk": 0.000190511,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000293597,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000476387,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000571265,
+       "mean_risk": 0.000548134,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000571265,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.00061022,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00138116,
+       "mean_risk": 0.00122818,
+       "observed_rate": 0.0010786,
+       "positives": 8
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.00138116,
+       "risk_max": 0.00176399,
+       "mean_risk": 0.00147005,
+       "observed_rate": 0.00202238,
+       "positives": 15
+      },
+      {
+       "n": 7417,
+       "risk_min": 0.00176399,
+       "risk_max": 0.199189,
+       "mean_risk": 0.00418016,
+       "observed_rate": 0.000808952,
+       "positives": 6
+      }
+     ]
+    },
+    "Wire": {
+     "rows": 19286,
+     "positives": 0,
+     "too_small_to_judge": true,
+     "brier": 1.35706e-06,
+     "log_loss": 0.000567734,
+     "ece": 0.000567,
+     "constant_base_rate": {
+      "brier": 0.0,
+      "log_loss": 1e-06
+     },
+     "mean_risk": 0.000567048,
+     "observed_rate": 0.0,
+     "bands": {
+      "verify": {
+       "flags": 21,
+       "rate": 0.001089,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0213
+      },
+      "hold": {
+       "flags": 1,
+       "rate": 5.2e-05,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": 0.0427
+      },
+      "block": {
+       "flags": 0,
+       "rate": 0.0,
+       "precision": 0.0,
+       "recall": 0.0,
+       "mean_risk": null
+      }
+     },
+     "reliability": [
+      {
+       "n": 965,
+       "risk_min": 0.0,
+       "risk_max": 9.71348e-06,
+       "mean_risk": 9.66316e-06,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 9.71348e-06,
+       "risk_max": 1.44935e-05,
+       "mean_risk": 1.16266e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 1.44935e-05,
+       "risk_max": 3.80194e-05,
+       "mean_risk": 2.13622e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 3.80194e-05,
+       "risk_max": 4.69621e-05,
+       "mean_risk": 4.2472e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 4.69621e-05,
+       "risk_max": 7.27661e-05,
+       "mean_risk": 5.30385e-05,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 965,
+       "risk_min": 7.27661e-05,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000176499,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000186643,
+       "mean_risk": 0.000186643,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000186643,
+       "risk_max": 0.000545202,
+       "mean_risk": 0.000467044,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000545202,
+       "risk_max": 0.000571265,
+       "mean_risk": 0.000552962,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000571265,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000622534,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.000628935,
+       "mean_risk": 0.000628935,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.000628935,
+       "risk_max": 0.00181269,
+       "mean_risk": 0.000989155,
+       "observed_rate": 0.0,
+       "positives": 0
+      },
+      {
+       "n": 964,
+       "risk_min": 0.00181269,
+       "risk_max": 0.0427353,
+       "mean_risk": 0.00317969,
+       "observed_rate": 0.0,
+       "positives": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

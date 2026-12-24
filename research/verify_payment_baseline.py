@@ -27,6 +27,7 @@ POOLED_CONFIG = f"{MODEL_DIR}/hardening.json"
 POOLED_EXPORT = "research/out/unified_pooled_base_xgb.json"
 UNIFIED_REPORT = "research/out/unified_train.json"
 EXCLUDED = ["fmt_code", "cur_code"]
+COMMERCIAL_USE = ("allowed", "not_allowed", "unverified")
 
 
 def git_blob(commit, path):
@@ -83,6 +84,13 @@ def verify(manifest):
             "train_end": int(rows * 0.6),
             "validation_end": int(rows * 0.8),
         })
+        licence = record.get("licence")
+        if not isinstance(licence, dict):
+            raise ValueError(f"{name}: licence object missing")
+        if licence["commercial_use"] not in COMMERCIAL_USE:
+            raise ValueError(f"{name} licence commercial_use: {licence['commercial_use']!r} not in {COMMERCIAL_USE}")
+        if not all(licence[key] for key in ("id", "source", "checked")):
+            raise ValueError(f"{name} licence: id, source and checked must not be empty")
     return len(artifacts), len(datasets)
 
 
