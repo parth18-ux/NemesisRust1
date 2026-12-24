@@ -114,7 +114,7 @@ static files, which need no key.
 | GET | `/api/v2/evidence/uploads/{sha256}` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; metadata, never the content; its last extraction for analyst or supervisor only |
 | DELETE | `/api/v2/evidence/uploads/{sha256}` | 401 | 403 | 403 | 403 | yes | supervisor, also in demo mode; `X-Nonce`; `evidence_delete` ledger entry |
 | GET | `/api/v2/evidence/uploads/{sha256}/content` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; an attachment with the detected type, `nosniff` and a sandbox policy |
-| POST | `/api/v2/ai/evidence/{sha256}/extract` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `503` without storage or a multimodal route; `422` when the routed model lacks pdf or image, or a PDF or image would reach a provider not in `RUSETECT_AI_ALLOW_PII`; output labelled `extracted_unverified` |
+| POST | `/api/v2/ai/evidence/{sha256}/extract` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `503` without storage or a multimodal route; `422 ai_uploads_off` unless `RUSETECT_AI_EVIDENCE_UPLOADS` is `1`; `422` when the routed model lacks pdf or image, or a PDF or image would reach a provider not in `RUSETECT_AI_ALLOW_PII`; output labelled `extracted_unverified` |
 | GET | `/api/v2/ai/{*rest}` | 401 | yes | yes | yes | yes | always `404` |
 | POST | `/api/v2/ai/{*rest}` | 401 | 403 | yes | yes | yes | always `404` |
 | GET | `/` | open | open | open | open | open | page or file, no key |
