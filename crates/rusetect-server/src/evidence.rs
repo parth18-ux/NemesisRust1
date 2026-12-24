@@ -26,6 +26,8 @@ pub const UPLOAD_STORE: &str = "RUSETECT_UPLOAD_STORE";
 pub const UPLOAD_KEY: &str = "RUSETECT_UPLOAD_KEY";
 pub const UPLOAD_TTL_DAYS: &str = "RUSETECT_UPLOAD_TTL_DAYS";
 pub const DEFAULT_TTL_DAYS: u64 = 90;
+/// `1` lets uploaded content reach AI providers; anything else keeps it here (see [`ai_uploads`]).
+pub const AI_UPLOADS: &str = "RUSETECT_AI_EVIDENCE_UPLOADS";
 /// Largest upload on the filesystem backend.
 pub const FS_MAX: usize = 8 * 1024 * 1024;
 /// Largest upload on the Redis backend (Vercel caps a request body at 4.5 MB).
@@ -266,6 +268,12 @@ pub struct Uploads {
     pub backend: &'static str,
     pub max: usize,
     pub ttl: Duration,
+}
+
+/// Whether uploads, and extractions made from them, may be sent to an AI provider: off unless [`AI_UPLOADS`] is exactly
+/// `1`, which the bank sets only after its legal and privacy sign-off (docs/EVIDENCE_UPLOADS.md, decision 3).
+pub(crate) fn ai_uploads() -> bool {
+    std::env::var(AI_UPLOADS).as_deref() == Ok("1")
 }
 
 /// A 32-byte key from standard base64; None otherwise. The value is never logged.
@@ -653,8 +661,8 @@ fn visible(mut m: Value, role: &str) -> Value {
 pub const LIST_MAX: usize = 200;
 
 /// `GET /api/v2/evidence/uploads?case_id=` (any known key): the metadata of the files stored for a case, from the store's
-/// own links, so it survives a restart: `{configured, limit_bytes, files, more, unreadable}`. Without storage it answers
-/// `200 {"configured": false, "files": []}`, so opening a case is no error.
+/// own links, so it survives a restart: `{configured, limit_bytes, ai_extraction, files, more, unreadable}`, where
+/// `ai_extraction` is [`ai_uploads`]. Without storage it answers `200 {"configured": false, "files": []}`, so opening a case is no error.
 pub async fn list(State(app): State<AppRef>, uri: axum::http::Uri, h: HeaderMap) -> Result<PyJson, ApiError> {
     let who = caller(&app, &h, any_role, "", false)?;
     let case = case_param(&uri).filter(|c| crate::copilot::id_segment(c)).ok_or_else(|| ApiError::new(422, "case_id: a plain case id"))?;
@@ -662,7 +670,7 @@ pub async fn list(State(app): State<AppRef>, uri: axum::http::Uri, h: HeaderMap)
     let limit = st.max;
     let got = tokio::task::spawn_blocking(move || st.for_case(&case, opened_ms(&app, &case)?, LIST_MAX)).await.map_err(|_| ApiError::new(500, "internal error"))??;
     let files: Vec<Value> = got.files.into_iter().map(|m| visible(m, &who.role)).collect();
-    Ok(PyJson(StatusCode::OK, json!({"configured": true, "limit_bytes": limit, "files": files, "more": got.more, "unreadable": got.unreadable})))
+    Ok(PyJson(StatusCode::OK, json!({"configured": true, "limit_bytes": limit, "ai_extraction": ai_uploads(), "files": files, "more": got.more, "unreadable": got.unreadable})))
 }
 
 /// `GET /api/v2/evidence/uploads/{sha256}` (any known key): the metadata, with the last extraction for an analyst or

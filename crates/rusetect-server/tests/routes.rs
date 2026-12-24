@@ -62,7 +62,7 @@ const HANDLER_CHECKS: [(&str, &str); 54] = [
     ("GET /api/v2/evidence/uploads/{sha256}", "a known key (any role) also in the handler; metadata, never the content; its last extraction for analyst or supervisor only"),
     ("DELETE /api/v2/evidence/uploads/{sha256}", "supervisor, also in demo mode; `X-Nonce`; `evidence_delete` ledger entry"),
     ("GET /api/v2/evidence/uploads/{sha256}/content", "analyst or supervisor, also in demo mode; an attachment with the detected type, `nosniff` and a sandbox policy"),
-    ("POST /api/v2/ai/evidence/{sha256}/extract", "analyst or supervisor, also in demo mode; `X-Nonce`; `503` without storage or a multimodal route; `422` when the routed model lacks pdf or image, or a PDF or image would reach a provider not in `RUSETECT_AI_ALLOW_PII`; output labelled `extracted_unverified`"),
+    ("POST /api/v2/ai/evidence/{sha256}/extract", "analyst or supervisor, also in demo mode; `X-Nonce`; `503` without storage or a multimodal route; `422 ai_uploads_off` unless `RUSETECT_AI_EVIDENCE_UPLOADS` is `1`; `422` when the routed model lacks pdf or image, or a PDF or image would reach a provider not in `RUSETECT_AI_ALLOW_PII`; output labelled `extracted_unverified`"),
     ("POST /api/v2/demo/next", "demo mode only (`403 demo_route_refused` with configured keys)"),
 ];
 

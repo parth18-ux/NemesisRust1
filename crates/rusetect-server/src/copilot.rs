@@ -982,7 +982,8 @@ mod tests {
         for m in ["POST", "PUT", "DELETE", "PATCH", "get"] {
             assert!(check_tool(m, "/v2/alerts").unwrap_err().contains("only GET"), "{m}");
         }
-        for p in ["/v2/ai/config", "/v2/alerts/A1/review", "/v2/demo/reset", "/v2/alerts/../ai/config", "/v2/alerts/A1/../../demo/next",
+        let upload = format!("/v2/evidence/uploads/{}", "a".repeat(64));
+        for p in [upload.as_str(), "/v2/ai/config", "/v2/alerts/A1/review", "/v2/demo/reset", "/v2/alerts/../ai/config", "/v2/alerts/A1/../../demo/next",
                   "/v2/investigations", "/v2/alerts/", "v2/alerts", "/v2/alerts/A%2F1/evidence", "/v2/alerts?x=<script>", "http://evil/v2/alerts",
                   "/v2/transactions/a/b", "/api/v2/alerts", "/v2/alerts/summary", "/v2/investigations/C1/narrative"] {
             assert!(check_tool("GET", p).is_err(), "{p}");
