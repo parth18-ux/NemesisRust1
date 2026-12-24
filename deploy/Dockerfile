@@ -4,6 +4,11 @@ FROM rust:1-slim AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
+# compiled into the server (ASSETS in crates/rusetect-server/src/lib.rs)
+COPY service service
+COPY fixtures fixtures
+COPY results/message_model_eval.json results/
+COPY research/out/sanctions_eval*.json research/out/payee_check_eval*.json research/out/
 RUN cargo build --release -p rusetect-server --bins
 
 FROM debian:stable-slim
@@ -14,6 +19,7 @@ COPY --from=build /src/target/release/rusetect-server /src/target/release/rusete
 COPY service service
 COPY fixtures fixtures
 COPY results results
+COPY research/out/sanctions_eval*.json research/out/payee_check_eval*.json research/out/
 ENV RUSETECT_ROOT=/app HOST=0.0.0.0 PORT=8000
 EXPOSE 8000
 # run as an unprivileged user
