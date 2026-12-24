@@ -60,6 +60,9 @@ jobs:
       - name: Pilot sender self-test
         run: python3 -I tools/pilot_sender.py --self-test
 
+      - name: Pilot evaluation tests
+        run: python3 -I tools/test_pilot_evaluation.py
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
