@@ -1326,9 +1326,9 @@ the rules page could not be read). What that means for commercial use is unresol
 retrained or changed, and this is not legal advice. The licences are those of the named sources: the exact historical input
 files are still unpinned.
 ML-03: the calibration of the served policy is measured on HI-Small validation (CDLA-Sharing-1.0) at the revision and
-hash pinned in `research/calibration_eval.py`; the spent test part is cut off before anything reads the file. The design
+hash pinned in `research/calibration_eval.py`; the spent test part is cut off before any row is parsed or scored. The design
 (the served maps in-sample, a crossfit on the two halves of validation, metrics by rail, day bootstrap) is that script's
-docstring, committed (`be04126`) before it first read real data and unchanged since; no mechanical fix was needed.
+docstring, committed (`be04126`) before it first read real data; no mechanical fix was needed, and the only later edit is to wording.
 
 **8aw-result. Calibration of the served policy on HI-Small validation (ML-03, 2026-12-24).** Evaluation only: nothing served
 changes. Every number is in `research/out/calibration_eval.json`. The in-sample block alerts and recall equal those of
@@ -1363,13 +1363,14 @@ rows' own laundering rate.
 Reading. Overall the risk beats the constant on Brier and log loss, and refitting on half 1 gives about the same numbers on
 half 2 as the served maps, so on these two days the in-sample fit of the maps makes little difference. The risk is
 too high: its mean is above the observed rate in every view and on every rail, and the flagged rows are riskier on paper than
-in fact. Some of this is expected, since taking the larger of two calibrated maps (and raising by the pair window) can only
-push risk up. The overall gain comes from ACH, which holds most laundering; in the crossfit every other rail's
-Brier score is worse than the constant, and only ACH has enough positives there to judge. In-sample, Cheque and Credit Card
-(enough positives) are also worse than the constant. So the risk should be read as a ranking with
+in fact. Two mechanisms push the risk up: the 24 h pair window, applied after the cascade risk the maps were
+fitted on, and taking the larger of two maps. This report does not separate them. The overall gain comes from ACH, which holds most laundering; in the crossfit every other rail's
+Brier score is worse than the constant, and only ACH has enough positives there to judge. In-sample, Cheque is slightly
+worse than the constant, and Credit Card is not distinguishable from it (its interval contains the constant). So the risk should be read as a ranking with
 alert bands, not as a probability, above all outside ACH. This is one synthetic generator over a few adjacent days, half 2
 was used by 8al and the pooled model was chosen on all of validation: it is not an untouched confirmation, which stays
-blocked under ML-04, and it says nothing about calibration on a bank's data. No map or threshold is changed on this evidence.
+blocked under ML-04. The crossfit halves meet within 7 September with no gap, so they share that day and linked chains can
+straddle the split. The report also says nothing about calibration on a bank's data. No map or threshold is changed on this evidence.
 
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
