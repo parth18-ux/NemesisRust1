@@ -141,7 +141,7 @@ async fn evidence_uploads_store_serve_and_extract() {
     std::env::set_var("RUSETECT_ANALYST_KEYS", KEYS);
     std::env::set_var("RUSETECT_RATE_LIMIT", "1000000");
     for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "RUSETECT_AI_SELFHOSTED_URL", "RUSETECT_AI_ROUTES", "RUSETECT_AI_ALLOW_PII",
-              "RUSETECT_UPLOAD_DIR", "RUSETECT_UPLOAD_STORE", "RUSETECT_UPLOAD_KEY"] {
+              "RUSETECT_AI_EVIDENCE_UPLOADS", "RUSETECT_UPLOAD_DIR", "RUSETECT_UPLOAD_STORE", "RUSETECT_UPLOAD_KEY"] {
         std::env::remove_var(k);
     }
     let shared = rusetect_server::new_shared();
@@ -237,7 +237,34 @@ async fn evidence_uploads_store_serve_and_extract() {
     assert_eq!((&r.headers["content-type"], &r.headers["x-content-type-options"]), (&"text/csv".parse::<axum::http::HeaderValue>().unwrap(), &"nosniff".parse::<axum::http::HeaderValue>().unwrap()));
     assert_eq!(send(&app, "GET", "/api/v2/evidence/uploads/..%2F..%2Fetc", Some(ANALYST), false, None, vec![]).await.status, StatusCode::NOT_FOUND);
 
-    // extraction: the multimodal route, quotes checked per line, everything labelled unverified
+    // no sign-off (the default): text, CSV, PDF and an unknown file are refused before anything is read or sent; allowing
+    // identifiers does not open it, nor does any value but "1"
+    let p = install(&shared, true, answer(json!([])));
+    let mut kinds = vec![sha.clone(), "a".repeat(64)];
+    for (ct, body) in [("text/plain", b"one line, no table".to_vec()), ("application/pdf", pdf(&["Invoice"]))] {
+        kinds.push(upload(&app, ANALYST, Some(ct), &body).await.json()["sha256"].as_str().unwrap().to_string());
+    }
+    let before = ledger(&app).await.len();
+    for (flag, allow) in [(None, None), (None, Some("anthropic")), (Some("true"), Some("anthropic")), (Some("0"), None), (Some(" 1"), None)] {
+        for (k, v) in [("RUSETECT_AI_EVIDENCE_UPLOADS", flag), ("RUSETECT_AI_ALLOW_PII", allow)] {
+            v.map_or_else(|| std::env::remove_var(k), |v| std::env::set_var(k, v));
+        }
+        for id in &kinds {
+            let r = extract(&app, ANALYST, id, "Who paid?").await;
+            assert_eq!((r.status, &r.json()["detail"]["code"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("ai_uploads_off")), "{flag:?} {allow:?}");
+        }
+        assert_eq!(list(&app, Some(ANALYST), "C-0001").await.json()["ai_extraction"], false);
+    }
+    assert_eq!(extract(&app, VIEWER, &sha, "Who paid?").await.status, StatusCode::FORBIDDEN, "the role is checked first");
+    let path = format!("/api/v2/ai/evidence/{sha}/extract");
+    assert_eq!(send(&app, "POST", &path, Some(ANALYST), false, None, vec![]).await.status, StatusCode::CONFLICT, "and the nonce");
+    assert!(p.seen.lock().unwrap().is_empty(), "nothing was sent");
+    assert_eq!(ledger(&app).await.len(), before, "no call, no ledger entry");
+    std::env::remove_var("RUSETECT_AI_ALLOW_PII");
+    std::env::set_var("RUSETECT_AI_EVIDENCE_UPLOADS", "1");
+    assert_eq!(list(&app, Some(ANALYST), "C-0001").await.json()["ai_extraction"], true);
+
+    // extraction, once signed off: the multimodal route, quotes checked per line, everything labelled unverified
     let r = extract(&app, VIEWER, &sha, "Who paid?").await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     let p = install(&shared, true, answer(json!([
@@ -366,5 +393,6 @@ async fn evidence_uploads_store_serve_and_extract() {
     std::fs::create_dir_all(dir.join(format!("{sha}.{}.link/x", hex::encode(Sha256::digest(b"C-8"))))).unwrap();
     assert_eq!(send(&app, "POST", "/api/v2/evidence/uploads?case_id=C-8", Some(ANALYST), true, None, csv.to_vec()).await.status, StatusCode::SERVICE_UNAVAILABLE);
     let _ = std::fs::remove_dir_all(&dir);
+    std::env::remove_var("RUSETECT_AI_EVIDENCE_UPLOADS");
     std::env::remove_var("RUSETECT_ANALYST_KEYS");
 }
