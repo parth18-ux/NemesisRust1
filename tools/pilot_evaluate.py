@@ -61,22 +61,28 @@ def read_replay(path):
 def read_csv(path, columns, parse):
     values = {}
     with open(path, newline="", encoding="utf-8-sig") as stream:
-        reader = csv.DictReader(stream)
-        header = reader.fieldnames or []
-        if len(set(header)) != len(header):
-            raise ValueError(f"duplicate CSV header in {path}")
-        if not set(columns).issubset(header):
-            raise ValueError(f"expected columns {', '.join(columns)} in {path}")
-        for row in reader:
-            try:
-                if None in row or None in row.values():
-                    raise ValueError("row has extra or missing fields")
-                event_id = row["event_id"]
-                if not event_id or not event_id.strip() or event_id in values:
-                    raise ValueError("empty or duplicate event_id")
-                values[event_id] = parse(row)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"{path}, line {reader.line_num}: {exc}") from exc
+        reader = csv.reader(stream, strict=True)
+        try:
+            header = next(reader, [])
+            if len(set(header)) != len(header):
+                raise ValueError(f"duplicate CSV header in {path}")
+            if not set(columns).issubset(header):
+                raise ValueError(f"expected columns {', '.join(columns)} in {path}")
+            for fields in reader:
+                if not fields:
+                    continue
+                try:
+                    if len(fields) != len(header):
+                        raise ValueError("row has extra or missing fields")
+                    row = dict(zip(header, fields))
+                    event_id = row["event_id"]
+                    if not event_id or not event_id.strip() or event_id in values:
+                        raise ValueError("empty or duplicate event_id")
+                    values[event_id] = parse(row)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"{path}, line {reader.line_num}: {exc}") from exc
+        except csv.Error as exc:
+            raise ValueError(f"{path}, line {reader.line_num}: invalid CSV syntax: {exc}") from exc
     return values
 
 
