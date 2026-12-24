@@ -104,9 +104,12 @@ jobs:
           docker run -d --name rusetect -p 8000:8000 -e RUSETECT_DEMO=1 rusetect
           for _ in $(seq 60); do curl -sf http://localhost:8000/api/health > /dev/null && break; sleep 1; done
           docker logs rusetect 2>&1 | tee image.log
-          curl -sf http://localhost:8000/api/health | grep -q '"engine_loaded":true'
+          curl -sf http://localhost:8000/api/health > health.json
+          grep -q '"engine_loaded":true' health.json
+          grep -q '"hardened":true' health.json
           curl -sf -o /dev/null http://localhost:8000/app
-          if grep -q unavailable image.log; then echo "a run-time file is missing from the image"; exit 1; fi
+          curl -sf -o /dev/null http://localhost:8000/api/v2/fixtures/mule
+          if grep -qE 'unavailable|No such file' image.log; then echo "a run-time file is missing from the image"; exit 1; fi
 
   # Browser smoke test of the website (tests/e2e/smoke.js) at desktop, tablet and phone width, against the release server in demo
   # mode. Playwright is pinned by tests/e2e/package-lock.json; its official installer fetches the matching Chromium and system
