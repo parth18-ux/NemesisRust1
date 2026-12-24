@@ -29,7 +29,10 @@ anonymised Vesta card-not-present transactions and fraud labels. Bank-transfer t
 no real bank customer transfer records.
 The pooled protocol uses a 60/20/20 chronological split per dataset. Validation informs model adoption, calibration and thresholds.
 The [ML-01 artifact baseline and historical source inventory](../research/out/payment_baseline.json) pins shipped payment
-artifacts and records historical counts and row cutoffs. Exact input files and their access terms remain unverified.
+artifacts and records historical counts, row cutoffs and each source's published licence. The exact input files remain unpinned.
+The served format-free second-opinion model was trained on data whose published licences are non-commercial (SAML-D and BankSim,
+CC BY-NC-SA 4.0) or reported so by a third party (IEEE-CIS competition rules, not confirmed at the source). What this means for
+commercial use of the model is unresolved. This is a record of published terms, not legal advice.
 Run `python3 -I research/verify_payment_baseline.py` to check the inventory against the pinned Git revision.
 See [the dataset audit](DATASET_AUDIT.md) for label scope.
 
