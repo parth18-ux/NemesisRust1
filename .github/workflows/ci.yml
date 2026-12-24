@@ -92,6 +92,22 @@ jobs:
       - name: The committed build matches the sources
         run: git diff --exit-code -- ../service/static/assets/ui && test -z "$(git status --porcelain -- ../service/static/assets/ui)"
 
+  # The container image builds from only the files deploy/Dockerfile copies, and serves from only those its last stage holds.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -f deploy/Dockerfile -t rusetect .
+      - name: The container answers with every model and list loaded
+        run: |
+          docker run -d --name rusetect -p 8000:8000 -e RUSETECT_DEMO=1 rusetect
+          for _ in $(seq 60); do curl -sf http://localhost:8000/api/health > /dev/null && break; sleep 1; done
+          docker logs rusetect 2>&1 | tee image.log
+          curl -sf http://localhost:8000/api/health | grep -q '"engine_loaded":true'
+          curl -sf -o /dev/null http://localhost:8000/app
+          if grep -q unavailable image.log; then echo "a run-time file is missing from the image"; exit 1; fi
+
   # Browser smoke test of the website (tests/e2e/smoke.js) at desktop, tablet and phone width, against the release server in demo
   # mode. Playwright is pinned by tests/e2e/package-lock.json; its official installer fetches the matching Chromium and system
   # libraries, since the runner has no browser for it.

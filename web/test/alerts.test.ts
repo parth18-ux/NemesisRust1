@@ -13,6 +13,10 @@ describe("row mapping", () => {
       workflow: {assignee: "ana", state: "in_progress", priority: "high"}}), {A1: "INV-1"});
     expect([r.score, r.band, r.source, r.typology, r.entity, r.txn, r.assignee, r.state, r.prio, r.case]).toEqual([71, "hold", "live", "fan in, pass through", "0300:COLL01", "E9", "ana", "in_progress", "high", "INV-1"]);
   });
+  it("shows the band the server's filter uses, not the display score's name", () => {
+    const band = (shown_decision: string) => toRow(alert({shown_decision, assessed: {risk_score: {score: 960, band: "analyst hold"}}})).band;
+    expect([band("Hold for analyst"), band("Hold + recommend block")]).toEqual(["hold", "block"]);
+  });
   it("falls back to the decision's band, assess source and new state", () => {
     const r = toRow(alert({shown_decision: "block payment"}));
     expect([r.score, r.band, r.source, r.txn, r.state]).toEqual([null, "block", "assess", "A1", "new"]);

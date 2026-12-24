@@ -139,7 +139,7 @@ The page is searched, filtered and sorted by the server:
 | --- | --- |
 | `q` | text in the alert id, payer or payee (`bank:account`), event id, typology, assignee, investigation id or shown decision (case-insensitive, at most 200 characters) |
 | `status` | the decision status (`open`, `held`, `customer_verification`, `block_pending_second_approval`, `released`, `blocked`, ...) |
-| `band` | `allow`, `verify`, `hold`, `block` |
+| `band` | the band of the alert's shown decision: `verify`, `hold` or `block` (`Hold + recommend block`, a recommendation only; two analysts decide). `allow` matches nothing, because an approved payment opens no alert |
 | `state`, `priority`, `assigned_to` | the triage fields; `priority=none` and `assigned_to=unassigned` find the unset ones |
 | `demo` | `true` or `false` |
 | `sort`, `order` | none (arrival order, newest first, the default), `time` (payment time), `score`, `id`, `priority`, `assignee`, `status`, `source`, `typology`, `entity`, `txn`; `asc` or `desc` (default `desc` for time, score and priority; with no `sort`, `order=asc` returns the oldest-arrived first) |

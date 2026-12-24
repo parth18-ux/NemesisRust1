@@ -52,7 +52,7 @@ export default function App() {
             {r ? <r.Page /> : <section><h1>Page not found</h1><p><a href="#/">Back to the overview</a></p></section>}
           </main>
           <footer>
-            <span>RuseTect · an open source project by Parth Sharma</span>
+            <span>RuseTect · a research project by Parth Sharma</span>
             <span>Data: IBM AMLworld (synthetic), Feedzai BAF (synthetic). Scam messages are curated synthetic templates. Real deployment needs retraining and validation on a bank's own data.</span>
           </footer>
         </div>
