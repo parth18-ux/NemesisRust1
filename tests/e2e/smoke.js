@@ -657,10 +657,13 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   });
 
   // ---- transaction intelligence and investigations (W5)
+  // the page remounts once the new key's session has loaded: come back only then, or a form is filled on a page about to be replaced
   const who = async (role, n = 0) => {
     const opt = page.locator("#who-key option", {hasText: `(${role})`}).nth(n);
     const [key, label] = [await opt.getAttribute("value"), await opt.textContent()];
+    await page.evaluate(() => { document.querySelector("#main").dataset.old = "1"; });
     await page.selectOption("#who-key", key);
+    await page.waitForSelector("#main:not([data-old])");
     return {key, name: label.split(" ")[0]};
   };
   const rowsText = () => page.locator("#tx-table tbody tr").allTextContents();
@@ -825,14 +828,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     }
     assert(await page.locator('#ws-accounts a[href^="#/network?"]').count() >= 2, "network excerpt lists the case's accounts");
     const t = await page.textContent(".ws");
-    for (const s of ["due in", "case: opened", "payment", "ledger chain valid", "file upload is not supported", "four-eyes"]) assert(t.includes(s), "missing: " + s);
+    for (const s of ["due in", "case: opened", "payment", "ledger chain valid", "four-eyes"]) assert(t.includes(s), "missing: " + s);
     assert(await page.locator('.ws a[href^="#/transactions/"]').count() > 0, "transaction links");
     // every ledger entry of the case's alerts is listed, not only the first one per alert
     const ids = new Set((await (await page.request.get(BASE + "/api/v2/investigations/" + caseId)).json()).alerts.map((a) => a.alert_id));
     const t1 = await page.request.post(BASE + `/api/v2/alerts/${[...ids][0]}/triage`, {headers: {"X-Analyst-Key": (await who("analyst")).key, "X-Nonce": "smoke-" + Date.now(), "content-type": "application/json"},
       data: {comment: "Smoke: second ledger entry for this alert"}});
     assert(t1.ok(), "triage: " + t1.status());
-    await ws(caseId);
+    await page.reload(); // the same address again would not reload the page
+    await page.waitForSelector(".ws");
     let entries = [], p = await (await page.request.get(BASE + "/api/v2/audit")).json();
     for (entries = p.entries; p.next != null; entries = p.entries.concat(entries)) p = await (await page.request.get(BASE + "/api/v2/audit?before=" + p.next)).json();
     const want = entries.filter((e) => e.case_id === caseId || ids.has(e.alert_id)).map((e) => String(e.seq));
@@ -992,10 +996,6 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 
   // UI-14: agent investigation runs. The demo server has no AI keys, so the run API is mocked with page.route; the not-configured
   // state is checked against the real server.
-  const pickAnalyst = async () => {
-    const opt = await page.locator("#who-key option", {hasText: "(analyst)"}).first().getAttribute("value");
-    await page.selectOption("#who-key", opt);
-  };
   await check("agent run: the case view offers it with the case pre-filled, and the read-only note is always shown", async () => {
     await page.goto(BASE + "/app#/investigations/" + caseId);
     await page.waitForSelector("#ws-agent");
@@ -1016,7 +1016,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.goto(BASE + "/app#/assistant?view=agent&case=" + encodeURIComponent(caseId));
     await page.waitForSelector("#ar-off");
     assert((await page.textContent("#ar-off")).includes("AI is not configured"), "banner");
-    await pickAnalyst();
+    await who("analyst");
     await page.waitForSelector("#ar-objective");
     await page.fill("#ar-objective", "Look into this case");
     await page.click("#ar-start");
@@ -1069,7 +1069,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     let performed = null;
     await page.route("**/api/v2/investigations", (rt) => { if (rt.request().method() !== "POST") return rt.fallback(); performed = {body: rt.request().postDataJSON(), nonce: rt.request().headers()["x-nonce"]}; json(rt, 200, {case_id: "INV-NEW"}); });
     await page.goto(BASE + "/app#/assistant?view=agent&case=" + encodeURIComponent(caseId));
-    await pickAnalyst();
+    await who("analyst");
     await page.waitForSelector("#ar-objective");
     await page.fill("#ar-objective", "Look into this case");
     await page.click("#ar-start");
@@ -1181,6 +1181,86 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector(".ev-out .msg.err");
     assert(/Not verified/.test(await page.textContent(".ev-out")) && !/\bVerified\b/.test(await page.textContent(".ev-out")), "false result shown as verified");
     await page.unroute("**/api/v2/verify");
+  });
+
+  // the demo server has no upload storage: the page says so when it opens, with no console error, and offers no upload
+  await check("evidence files: a server without upload storage says so on load and disables the upload", async () => {
+    await who("analyst");
+    errors.length = 0;
+    await ws(caseId);
+    await page.reload();
+    await page.waitForSelector("#ef-msg .banner");
+    assert(/not configured on this server.*RUSETECT_UPLOAD_DIR/.test(await page.textContent("#ef-msg")), await page.textContent("#ef-msg"));
+    assert(await page.locator("#ef-form input").isDisabled() && await page.locator("#ef-form button").isDisabled(), "the form is disabled");
+    assert(await page.locator("[data-ef]").count() === 0, "no file listed");
+    await page.waitForLoadState("networkidle");
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  await check("evidence files (mocked API): upload, list, extraction with a found and an unverified quote, escaped text, download, viewer and supervisor", async () => {
+    errors.length = 0;
+    const sha = "a1".repeat(32), csv = "date,amount\n2026-01-01,10\n", sent = [];
+    let stored = false, meta = {sha256: sha, size: csv.length, media_type: "text/csv", case_id: caseId, uploaded_by: "demo", uploaded_at: "2026-12-14T09:00:00Z", expires_at: "2027-03-14T09:00:00Z", backend: "filesystem", label: "extracted_unverified"};
+    const json = (rt, status, body) => rt.fulfill({status, contentType: "application/json", body: JSON.stringify(body)});
+    await page.route(/\/api\/v2\/(evidence\/uploads|ai\/evidence)/, async (rt) => {
+      const q = rt.request(), u = new URL(q.url()), h = q.headers();
+      sent.push({m: q.method(), p: u.pathname + u.search, type: h["content-type"], nonce: h["x-nonce"], key: h["x-analyst-key"], body: q.postData()});
+      if (q.method() === "GET" && u.pathname.endsWith("/uploads")) return json(rt, 200, {configured: true, limit_bytes: 4 << 20, files: stored ? [meta] : [], more: false, unreadable: 0});
+      if (u.pathname.endsWith("/extract")) {
+        const extraction = {statements: [{id: "s1", type: "fact", text: "Paid <img src=x onerror=alert(1)> 10.", citations: [{page: null, line: 2, quote: "2026-01-01,10", verification: "verified"}]},
+          {id: "s2", type: "interpretation", text: "It may be a test payment.", citations: [{page: null, line: 9, quote: "test <b>payment</b>", verification: "location_unverified"}]}],
+          limitations: ["1 statement was dropped"], provider: "mock", model: "mock-1"};
+        meta = {...meta, extraction};
+        return json(rt, 200, extraction);
+      }
+      if (q.method() === "POST") { stored = true; return json(rt, 201, meta); }
+      if (q.method() === "DELETE") { stored = false; return json(rt, 200, {deleted: sha}); }
+      if (u.pathname.endsWith("/content")) return rt.fulfill({status: 200, contentType: "text/csv", body: csv});
+      return json(rt, 404, {});
+    });
+    const a = await who("analyst");
+    await ws(caseId);
+    await page.waitForSelector("#ef-form button:not([disabled])");
+    assert(/at most 4 MB/.test(await page.textContent("#ef-form")), "the server's own limit is shown");
+    await page.setInputFiles("#ef-form [name=file]", {name: "statement.csv", mimeType: "application/vnd.ms-excel", buffer: Buffer.from(csv)});
+    await page.click("#ef-form [type=submit]");
+    await page.waitForSelector(`[data-ef="${sha}"] [data-ef-ask]:not([disabled])`);
+    const up = sent.find((x) => x.m === "POST");
+    assert(up.m === "POST" && up.p === `/api/v2/evidence/uploads?case_id=${caseId}` && up.type === "text/csv" && up.nonce && up.key === a.key && up.body === csv, "upload sent: " + JSON.stringify(up));
+    const row = page.locator("[data-ef]");
+    assert(/CSV.*Uploaded by demo.*expires 2027-03-14/s.test(await row.textContent()), await row.textContent());
+    assert(await page.locator("[data-ef-del]").isDisabled(), "delete is off for an analyst");
+    // a statement and a quote are text, whatever they hold; only the found quote says so
+    await page.click("[data-ef-ask]");
+    await page.fill("[data-ef] textarea", "What was paid?");
+    await page.click("[data-ef] form [type=submit]");
+    await page.waitForSelector("[data-extraction]");
+    const x = await page.textContent("[data-extraction]");
+    for (const s of ["AI-extracted, unverified", "not added to the case record", "report drafts can use it", "Claimed fact", "What was paid?", "<img src=x", "test <b>payment</b>", "1 statement was dropped", "mock mock-1"]) assert(x.includes(s), "missing: " + s);
+    assert(await page.locator("[data-extraction] img, [data-extraction] q b").count() === 0, "markup rendered");
+    assert(/Quote found at the cited line/.test(await page.textContent('[data-verification="verified"]')) && /Quote not verified/.test(await page.textContent('[data-verification="location_unverified"]')), "quote states");
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.click("[data-ef-dl]")]);
+    assert(dl.suggestedFilename() === `evidence-${sha.slice(0, 16)}.csv` && require("fs").readFileSync(await dl.path(), "utf8") === csv, "downloaded " + dl.suggestedFilename());
+    assert(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0, "page scrolls sideways");
+    await who("viewer");
+    await page.waitForSelector("[data-ef]");
+    await page.waitForFunction(() => document.querySelector("#ef-form button").disabled);
+    for (const s of ["#ef-form input", "[data-ef-dl]", "[data-ef-ask]", "[data-ef-del]"]) assert(await page.locator(s).isDisabled(), "viewer: " + s);
+    assert(/need an analyst or supervisor key/.test(await page.textContent("#ef-role")), "the reason is shown");
+    await who("supervisor");
+    await page.waitForSelector("[data-extraction]"); // the last extraction comes back with the metadata
+    await page.click("[data-ef-del]");
+    assert(await page.evaluate(() => document.activeElement.getAttribute("role") === "group"), "focus moves to the confirmation");
+    await page.click("[data-ef] [role=group] button >> text=Back");
+    assert(await page.evaluate(() => document.activeElement.hasAttribute("data-ef-del")), "and back to Delete");
+    await page.click("[data-ef-del]");
+    await page.click("[data-ef-del-yes]");
+    await page.waitForFunction(() => !document.querySelector("[data-ef]"));
+    assert(sent.find((x) => x.m === "DELETE")?.nonce, "delete sent with a nonce");
+    assert(await page.locator(".ws [style]").count() === 0 && (await page.evaluate(() => window.__csp)).length === 0, "style attribute or CSP violation");
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+    await page.unroute(/\/api\/v2\/(evidence\/uploads|ai\/evidence)/);
+    await who("analyst");
   });
 
   await check("investigations: list tabs, SLA and progress", async () => {

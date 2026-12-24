@@ -540,7 +540,7 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/ai/reports/{report_id}/approve", post(reports::approve))
         .route("/v2/ai/reports/{report_id}/reject", post(reports::reject))
         .route("/v2/ai/reports/{report_id}/export", get(reports::export))
-        .route("/v2/evidence/uploads", post(evidence::upload).layer(DefaultBodyLimit::max(evidence::ROUTE_LIMIT)))
+        .route("/v2/evidence/uploads", get(evidence::list).post(evidence::upload).layer(DefaultBodyLimit::max(evidence::ROUTE_LIMIT)))
         .route("/v2/evidence/uploads/{sha256}", get(evidence::meta).delete(evidence::remove))
         .route("/v2/evidence/uploads/{sha256}/content", get(evidence::content))
         .route("/v2/ai/evidence/{sha256}/extract", post(evidence_extract::extract))

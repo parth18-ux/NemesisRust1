@@ -109,6 +109,7 @@ static files, which need no key.
 | POST | `/api/v2/ai/reports/{report_id}/approve` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; not the author or an editor (`409 same_analyst`); changes the status only, files nothing |
 | POST | `/api/v2/ai/reports/{report_id}/reject` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; not the author or an editor (`409 same_analyst`); back to draft |
 | GET | `/api/v2/ai/reports/{report_id}/export` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `json` or `md` attachment with provenance and, until approved, the draft banner |
+| GET | `/api/v2/evidence/uploads` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; metadata of a case's files, never the content; extractions for analyst or supervisor only |
 | POST | `/api/v2/evidence/uploads` | 401 | 403 | 403 | yes | yes | analyst or supervisor, also in demo mode; `X-Nonce`; `503` until storage is configured and while `RUSETECT_UPLOAD_KEY` is missing; type from magic bytes only (`415`); 8 MB filesystem, 4 MB Redis (`413`); `evidence_upload` ledger entry |
 | GET | `/api/v2/evidence/uploads/{sha256}` | 401 | yes | yes | yes | yes | a known key (any role) also in the handler; metadata, never the content; its last extraction for analyst or supervisor only |
 | DELETE | `/api/v2/evidence/uploads/{sha256}` | 401 | 403 | 403 | 403 | yes | supervisor, also in demo mode; `X-Nonce`; `evidence_delete` ledger entry |

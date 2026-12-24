@@ -18,13 +18,16 @@ export class ApiError extends Error {
   readonly code: string | null;
   /** The alert's current version, on a 409 stale_alert_version. */
   readonly version: number | null;
+  /** The size limit in bytes, on a 413 upload_too_large. */
+  readonly limit: number | null;
 
-  constructor(status: number, detail: string, {code = null, version = null}: {code?: string | null; version?: number | null} = {}) {
+  constructor(status: number, detail: string, {code = null, version = null, limit = null}: {code?: string | null; version?: number | null; limit?: number | null} = {}) {
     super(detail);
     this.status = status;
     this.detail = detail;
     this.code = code;
     this.version = version;
+    this.limit = limit;
   }
 
   get kind(): ErrorKind {
@@ -75,21 +78,25 @@ export function setKey(k: string): void {
 export const nonce = () => (crypto.randomUUID ? crypto.randomUUID()
   : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""));
 
-/** `path` is below /api, e.g. "/health". */
-export async function api<T = any>(path: string, {method = "GET", body}: {method?: string; body?: unknown} = {}): Promise<T> {
+/**
+ * `path` is below /api, e.g. "/health". A Blob `body` (a file) is sent as it is, under its own type; any other body as JSON.
+ * With `blob` the answer comes back as a Blob (a download) instead of parsed JSON; errors read the same either way.
+ */
+export async function api<T = any>(path: string, {method = "GET", body, blob = false}: {method?: string; body?: unknown; blob?: boolean} = {}): Promise<T> {
   const headers: Record<string, string> = {accept: "application/json"};
   const key = getKey();
   if (key) headers["X-Analyst-Key"] = key;
   if (method !== "GET") {
     headers["X-Nonce"] = nonce();
-    if (body !== undefined) headers["content-type"] = "application/json";
+    if (body !== undefined) headers["content-type"] = body instanceof Blob ? body.type || "application/octet-stream" : "application/json";
   }
   let r: Response;
   try {
-    r = await fetch("/api" + path, {method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin"});
+    r = await fetch("/api" + path, {method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body), credentials: "same-origin"});
   } catch (e) {
     throw new ApiError(0, (e instanceof Error && e.message) || "network error");
   }
+  if (blob && r.ok) return await r.blob() as T;
   const text = await r.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -99,10 +106,11 @@ export async function api<T = any>(path: string, {method = "GET", body}: {method
     const list = Array.isArray(d) && d.every((x) => x && typeof x.msg === "string")
       ? d.map((x: {msg: string}) => x.msg.replace(/^Value error, /, "")).join("; ") : null;
     const coded = d && typeof d === "object" && !Array.isArray(d) ? d : null;
-    const msg = list ?? (typeof d === "string" ? d : coded?.message ?? JSON.stringify(d ?? r.statusText));
-    // the AI routes answer {code, detail} or {ai: "not_configured"} at the top level, not under `detail`
-    const top = data && typeof data === "object" ? (typeof data.code === "string" ? data.code : typeof data.ai === "string" ? data.ai : null) : null;
-    throw new ApiError(r.status, msg, {code: coded?.code ?? top, version: coded?.version ?? null});
+    const msg = list ?? (typeof d === "string" ? d : coded?.message ?? coded?.detail ?? JSON.stringify(d ?? r.statusText));
+    // the AI routes answer {code, detail} or {ai: "not_configured"} at the top level, not under `detail`; uploads {evidence: "not_configured"}
+    const top = data && typeof data === "object" ? (typeof data.code === "string" ? data.code : typeof data.ai === "string" ? data.ai
+      : typeof data.evidence === "string" ? `evidence_${data.evidence}` : null) : null;
+    throw new ApiError(r.status, msg, {code: coded?.code ?? top, version: coded?.version ?? null, limit: coded?.limit_bytes ?? null});
   }
   return data as T;
 }

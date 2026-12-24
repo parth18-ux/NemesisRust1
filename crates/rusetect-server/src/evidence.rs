@@ -25,7 +25,7 @@ pub const UPLOAD_DIR: &str = "RUSETECT_UPLOAD_DIR";
 pub const UPLOAD_STORE: &str = "RUSETECT_UPLOAD_STORE";
 pub const UPLOAD_KEY: &str = "RUSETECT_UPLOAD_KEY";
 pub const UPLOAD_TTL_DAYS: &str = "RUSETECT_UPLOAD_TTL_DAYS";
-pub const DEFAULT_TTL_DAYS: u64 = 30;
+pub const DEFAULT_TTL_DAYS: u64 = 90;
 /// Largest upload on the filesystem backend.
 pub const FS_MAX: usize = 8 * 1024 * 1024;
 /// Largest upload on the Redis backend (Vercel caps a request body at 4.5 MB).
@@ -44,6 +44,13 @@ pub trait BlobStore: Send + Sync {
     fn exists(&self, name: &str) -> io::Result<bool>;
     /// whether something was deleted
     fn delete(&self, name: &str) -> io::Result<bool>;
+    /// Record that the case `case` (a hash of its id) has the stored file `sha`, `at` (ms since 1970). One atomic write
+    /// per link, so concurrent uploads cannot lose each other's; links live at least as long as the file.
+    fn link(&self, sha: &str, case: Option<&str>, at: i64) -> io::Result<()>;
+    /// (sha256, link time) of every link of a case. The file may be gone: see [`Uploads::for_case`].
+    fn links(&self, case: &str) -> io::Result<Vec<(String, i64)>>;
+    /// Delete every link to a file.
+    fn unlink(&self, sha: &str) -> io::Result<()>;
     /// Delete what has expired (run on every upload); a backend that expires entries itself does nothing.
     fn sweep(&self) -> usize {
         0
@@ -51,8 +58,8 @@ pub trait BlobStore: Send + Sync {
 }
 
 /// A directory; a file older than the TTL (by modification time) is deleted on access and by [`BlobStore::sweep`], which
-/// runs at start-up and on every upload and touches only the store's own names (`{sha256}.bin`, `{sha256}.meta` and
-/// their `.{sha256}.*` temporary files). A missing directory is created 0700; an existing one keeps its permissions.
+/// runs at start-up and on every upload and touches only the store's own names (`{sha256}.bin`, `{sha256}.meta`, the
+/// case links `{sha256}.{case hash}.link` holding the link time, and their `.{sha256}.*` temporary files). A missing directory is created 0700; an existing one keeps its permissions.
 pub struct FsStore {
     dir: PathBuf,
     ttl: Duration,
@@ -75,10 +82,16 @@ impl FsStore {
     }
 }
 
-/// Whether a directory entry is one the store wrote: `{sha256}.bin`, `{sha256}.meta` or a `.{sha256}.*` temporary file.
+/// (file, case hash) of a link's name, `{sha256}.{case hash}.link`.
+fn link_name(n: &str) -> Option<(&str, &str)> {
+    n.strip_suffix(".link")?.split_once('.').filter(|(sha, case)| is_sha(sha) && is_sha(case))
+}
+
+/// Whether a directory entry is one the store wrote: `{sha256}.bin`, `{sha256}.meta`, a case link or a `.{sha256}.*`
+/// temporary file.
 fn ours(n: &str) -> bool {
     let tmp = n.strip_prefix('.').and_then(|r| r.split_once('.')).is_some_and(|(s, _)| is_sha(s));
-    tmp || n.strip_suffix(".bin").or_else(|| n.strip_suffix(".meta")).is_some_and(is_sha)
+    tmp || link_name(n).is_some() || n.strip_suffix(".bin").or_else(|| n.strip_suffix(".meta")).is_some_and(is_sha)
 }
 
 impl BlobStore for FsStore {
@@ -126,13 +139,49 @@ impl BlobStore for FsStore {
         }
     }
 
+    fn link(&self, sha: &str, case: Option<&str>, at: i64) -> io::Result<()> {
+        case.map_or(Ok(()), |c| self.put(&format!("{sha}.{c}.link"), at.to_string().as_bytes()))
+    }
+
+    fn links(&self, case: &str) -> io::Result<Vec<(String, i64)>> {
+        let mut out = vec![];
+        for e in std::fs::read_dir(&self.dir)? {
+            let e = e?;
+            let n = e.file_name();
+            if let Some((sha, _)) = n.to_str().and_then(link_name).filter(|(_, c)| *c == case) {
+                match std::fs::read_to_string(e.path()) {
+                    Ok(t) => out.extend(t.parse().ok().map(|at| (sha.to_string(), at))),
+                    Err(x) if x.kind() == io::ErrorKind::NotFound => {} // deleted meanwhile
+                    Err(x) => return Err(x),
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn unlink(&self, sha: &str) -> io::Result<()> {
+        for e in std::fs::read_dir(&self.dir)?.flatten() {
+            if let Some(n) = e.file_name().to_str().filter(|n| link_name(n).is_some_and(|(s, _)| s == sha)) {
+                self.delete(n)?;
+            }
+        }
+        Ok(())
+    }
+
     fn sweep(&self) -> usize {
         let Ok(rd) = std::fs::read_dir(&self.dir) else { return 0 };
-        rd.flatten().filter(|e| e.file_name().to_str().is_some_and(ours) && self.expired(&e.path()) && std::fs::remove_file(e.path()).is_ok()).count()
+        rd.flatten().filter(|e| {
+            let n = e.file_name();
+            // a re-upload to one case keeps the file, so its older links to other cases stay as well
+            let linked = |n: &str| link_name(n).is_some_and(|(sha, _)| self.exists(&format!("{sha}.bin")).unwrap_or(true));
+            n.to_str().is_some_and(|n| ours(n) && self.expired(&e.path()) && !linked(n)) && std::fs::remove_file(e.path()).is_ok()
+        }).count()
     }
 }
 
-/// Redis keys `{prefix}evidence:{name}`, set with `EX` = the TTL, so Redis deletes them on expiry.
+/// Redis keys `{prefix}evidence:{name}`, set with `EX` = the TTL, so Redis deletes them on expiry. Links: a hash
+/// `evidence:case:{case hash}` (sha256 -> link time) for each case and a set `evidence:{sha256}.cases` for each file, which finds the
+/// hashes to keep alive when the file is uploaded again and to clean when it is deleted.
 pub struct RedisStore {
     d: Arc<Durable>,
     ttl: Duration,
@@ -145,6 +194,15 @@ impl RedisStore {
 
     fn key(&self, name: &str) -> String {
         self.d.prefixed(&format!("evidence:{name}"))
+    }
+
+    /// Let `k` live for the retention from now, never shortening it (a hash also holds files of a longer retention).
+    fn extend(&self, c: &mut redis::Connection, k: &str) -> redis::RedisResult<()> {
+        let ttl = self.ttl.as_secs().max(1) as i64;
+        if redis::cmd("TTL").arg(k).query::<i64>(c)? < ttl {
+            redis::cmd("EXPIRE").arg(k).arg(ttl).query::<i64>(c)?;
+        }
+        Ok(())
     }
 }
 
@@ -168,6 +226,36 @@ impl BlobStore for RedisStore {
         let k = self.key(name);
         self.d.with_con(|c| redis::cmd("DEL").arg(&k).query::<i64>(c)).map(|n| n > 0).map_err(io::Error::other)
     }
+
+    fn link(&self, sha: &str, case: Option<&str>, at: i64) -> io::Result<()> {
+        let refs = self.key(&format!("{sha}.cases"));
+        self.d.with_con(|c| {
+            if let Some(case) = case {
+                redis::cmd("HSET").arg(self.key(&format!("case:{case}"))).arg(sha).arg(at).query::<i64>(c)?;
+                redis::cmd("SADD").arg(&refs).arg(case).query::<i64>(c)?;
+            }
+            self.extend(c, &refs)?;
+            for case in redis::cmd("SMEMBERS").arg(&refs).query::<Vec<String>>(c)? {
+                self.extend(c, &self.key(&format!("case:{case}")))?;
+            }
+            Ok(())
+        }).map_err(io::Error::other)
+    }
+
+    fn links(&self, case: &str) -> io::Result<Vec<(String, i64)>> {
+        let k = self.key(&format!("case:{case}"));
+        self.d.with_con(|c| redis::cmd("HGETALL").arg(&k).query(c)).map_err(io::Error::other)
+    }
+
+    fn unlink(&self, sha: &str) -> io::Result<()> {
+        let refs = self.key(&format!("{sha}.cases"));
+        self.d.with_con(|c| {
+            for case in redis::cmd("SMEMBERS").arg(&refs).query::<Vec<String>>(c)? {
+                redis::cmd("HDEL").arg(self.key(&format!("case:{case}"))).arg(sha).query::<i64>(c)?;
+            }
+            redis::cmd("DEL").arg(&refs).query::<i64>(c).map(|_| ())
+        }).map_err(io::Error::other)
+    }
 }
 
 /// The configured upload store: a backend, the cipher (None when RUSETECT_UPLOAD_KEY is missing or invalid, which
@@ -185,7 +273,7 @@ pub fn parse_key(raw: Option<&str>) -> Option<[u8; 32]> {
     base64::engine::general_purpose::STANDARD.decode(raw?.trim()).ok()?.try_into().ok()
 }
 
-/// RUSETECT_UPLOAD_TTL_DAYS, default 30; a value that is not a whole number from 1 keeps the default.
+/// RUSETECT_UPLOAD_TTL_DAYS, default 90; a value that is not a whole number from 1 keeps the default.
 pub fn ttl_days(raw: Option<&str>) -> u64 {
     match raw.map(str::trim).filter(|v| !v.is_empty()) {
         None => DEFAULT_TTL_DAYS,
@@ -306,8 +394,70 @@ impl Uploads {
 
     pub fn remove(&self, sha: &str) -> Result<bool, ApiError> {
         let a = self.blobs.delete(&format!("{sha}.meta")).map_err(io_err)?;
-        Ok(self.blobs.delete(&format!("{sha}.bin")).map_err(io_err)? || a)
+        let gone = self.blobs.delete(&format!("{sha}.bin")).map_err(io_err)? || a;
+        // the file is gone either way: a link left behind lists nothing
+        if let Err(e) = self.blobs.unlink(sha) {
+            eprintln!("{} evidence store: links of a deleted upload not removed ({e})", rusetect::branding::NAME);
+        }
+        Ok(gone)
     }
+
+    /// Link a file just saved with this metadata to `case`; without one, only keep its other links alive. The time is
+    /// taken after the save and never before `uploaded_at`, so it is older only when the file was deleted and stored anew.
+    pub fn link(&self, meta: &Value, case: Option<&str>) -> Result<(), ApiError> {
+        let at = chrono::Utc::now().timestamp_millis().max(uploaded_ms(meta));
+        self.blobs.link(meta["sha256"].as_str().unwrap_or(""), case.map(case_hash).as_deref(), at).map_err(io_err)
+    }
+
+    /// The stored files linked to a case since `since` (ms), newest link first, at most `limit`.
+    pub fn for_case(&self, case: &str, since: i64, limit: usize) -> Result<CaseFiles, ApiError> {
+        self.cipher()?;
+        let mut links = self.blobs.links(&case_hash(case)).map_err(io_err)?;
+        links.retain(|(_, at)| *at >= since);
+        links.sort_by(|a, b| (b.1, &b.0).cmp(&(a.1, &a.0)));
+        let mut out = CaseFiles::default();
+        for (sha, at) in links {
+            match self.meta(&sha) {
+                Ok(Some(m)) if at >= uploaded_ms(&m) => {
+                    if out.files.len() == limit {
+                        out.more = true;
+                        break;
+                    }
+                    out.files.push(m);
+                }
+                Ok(_) => {} // gone, or deleted and stored anew without this case
+                Err(e) if e.status == 500 => out.unreadable += 1, // another key or damaged: the other files still list
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// What [`Uploads::for_case`] found: the metadata, whether the limit cut the list, and how many files failed to decrypt.
+#[derive(Default)]
+pub struct CaseFiles {
+    pub files: Vec<Value>,
+    pub more: bool,
+    pub unreadable: usize,
+}
+
+fn case_hash(case: &str) -> String {
+    hex::encode(Sha256::digest(case.as_bytes()))
+}
+
+fn ms(t: &Value) -> i64 {
+    t.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map_or(0, |t| t.timestamp_millis())
+}
+
+fn uploaded_ms(meta: &Value) -> i64 {
+    ms(&meta["uploaded_at"])
+}
+
+/// When the case this server holds was opened (ms), 0 when it holds none: without Redis, or after a demo reset, case
+/// numbers start again, and an older case's files must not show up on the new case with its number.
+pub(crate) fn opened_ms(app: &AppRef, case: &str) -> Result<i64, ApiError> {
+    crate::live::act_on_case(app, case, false, |s| Ok(s.cases.get(case).map_or(0, |c| ms(&c["created_at"]))))
 }
 
 /// The type from the first bytes only: PDF, PNG, JPEG, else UTF-8 text without NUL (CSV when every one of the first
@@ -386,10 +536,15 @@ fn not_found() -> ApiError {
     ApiError::new(404, "no such upload (never stored, deleted or expired)")
 }
 
+/// `?case_id=`, as sent.
+fn case_param(uri: &axum::http::Uri) -> Option<String> {
+    uri.query().into_iter().flat_map(|q| q.split('&')).find_map(|kv| kv.strip_prefix("case_id=")).map(String::from)
+}
+
 /// (file bytes, declared type, case id) from a multipart form (`file`, optional `case_id`) or a raw body.
 async fn read_upload(req: Request, max: usize) -> Result<(Vec<u8>, Option<String>, Option<String>), ApiError> {
     let too_big = || ApiError { status: 413, detail: json!({"code": "upload_too_large", "limit_bytes": max}) };
-    let mut case = req.uri().query().into_iter().flat_map(|q| q.split('&')).find_map(|kv| kv.strip_prefix("case_id=")).map(String::from);
+    let mut case = case_param(req.uri());
     let declared = header(req.headers(), "content-type");
     if !declared.as_deref().is_some_and(|c| c.to_ascii_lowercase().starts_with("multipart/form-data")) {
         let b = axum::body::to_bytes(req.into_body(), max).await.map_err(|_| too_big())?;
@@ -415,7 +570,7 @@ async fn read_upload(req: Request, max: usize) -> Result<(Vec<u8>, Option<String
 /// `POST /api/v2/evidence/uploads` (analyst or supervisor, `X-Nonce`): the file as a multipart `file` field (with an
 /// optional `case_id` field) or as the raw body with `?case_id=`. `201` with the metadata; `413` over the backend's
 /// limit; `415` for a type the magic bytes do not show as PDF, PNG, JPEG or UTF-8 text/CSV, or one that contradicts the
-/// declared Content-Type. Appends `evidence_upload` (uploader, sha256, size, type, case; no content) to the ledger.
+/// declared Content-Type. With a case the file is linked to it (`503` when that fails). Appends `evidence_upload` (uploader, sha256, size, type, case; no content) to the ledger.
 pub async fn upload(State(app): State<AppRef>, req: Request) -> Response {
     match upload_inner(app, req).await {
         Ok(r) | Err(r) => r,
@@ -451,7 +606,7 @@ async fn upload_inner(app: AppRef, req: Request) -> Result<Response, Response> {
     let meta = json!({"sha256": sha, "size": content.len(), "media_type": media_type, "case_id": case, "uploaded_by": who.analyst,
                       "uploaded_at": now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true), "expires_at": expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                       "backend": st.backend, "label": LABEL});
-    let (st2, sha2) = (st.clone(), sha.clone());
+    let (st2, sha2, case2) = (st.clone(), sha.clone(), case.clone());
     // identical content already stored: its first uploader, case, time and last extraction stay; the TTL restarts from now
     let meta = tokio::task::spawn_blocking(move || {
         let mut meta = meta;
@@ -464,6 +619,7 @@ async fn upload_inner(app: AppRef, req: Request) -> Result<Response, Response> {
             }
         }
         st2.save(&meta, &content)?;
+        st2.link(&meta, case2.as_deref())?;
         st2.blobs.sweep();
         Ok::<_, ApiError>(meta)
     }).await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
@@ -485,6 +641,30 @@ async fn checked(app: &AppRef, sha: &str) -> Result<Arc<Uploads>, Response> {
     Ok(st)
 }
 
+/// The extraction quotes the content, which only an analyst or supervisor may read.
+fn visible(mut m: Value, role: &str) -> Value {
+    if let (false, Value::Object(o)) = (analyst_plus(role), &mut m) {
+        o.remove("extraction");
+    }
+    m
+}
+
+/// Most files one list answers.
+pub const LIST_MAX: usize = 200;
+
+/// `GET /api/v2/evidence/uploads?case_id=` (any known key): the metadata of the files stored for a case, from the store's
+/// own links, so it survives a restart: `{configured, limit_bytes, files, more, unreadable}`. Without storage it answers
+/// `200 {"configured": false, "files": []}`, so opening a case is no error.
+pub async fn list(State(app): State<AppRef>, uri: axum::http::Uri, h: HeaderMap) -> Result<PyJson, ApiError> {
+    let who = caller(&app, &h, any_role, "", false)?;
+    let case = case_param(&uri).filter(|c| crate::copilot::id_segment(c)).ok_or_else(|| ApiError::new(422, "case_id: a plain case id"))?;
+    let Ok(st) = store(&app) else { return Ok(PyJson(StatusCode::OK, json!({"configured": false, "files": []}))) };
+    let limit = st.max;
+    let got = tokio::task::spawn_blocking(move || st.for_case(&case, opened_ms(&app, &case)?, LIST_MAX)).await.map_err(|_| ApiError::new(500, "internal error"))??;
+    let files: Vec<Value> = got.files.into_iter().map(|m| visible(m, &who.role)).collect();
+    Ok(PyJson(StatusCode::OK, json!({"configured": true, "limit_bytes": limit, "files": files, "more": got.more, "unreadable": got.unreadable})))
+}
+
 /// `GET /api/v2/evidence/uploads/{sha256}` (any known key): the metadata, with the last extraction for an analyst or
 /// supervisor only; `404` once deleted or expired.
 pub async fn meta(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderMap) -> Response {
@@ -493,15 +673,7 @@ pub async fn meta(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderM
         let who = caller(&app, &h, any_role, "", false).map_err(IntoResponse::into_response)?;
         let m = tokio::task::spawn_blocking(move || st.meta(&sha)).await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
         match m {
-            Ok(Some(mut m)) => {
-                // the extraction quotes the content, which only an analyst or supervisor may read
-                if !analyst_plus(&who.role) {
-                    if let Value::Object(o) = &mut m {
-                        o.remove("extraction");
-                    }
-                }
-                Ok(PyJson(StatusCode::OK, m).into_response())
-            }
+            Ok(Some(m)) => Ok(PyJson(StatusCode::OK, visible(m, &who.role)).into_response()),
             Ok(None) => Err(not_found().into_response()),
             Err(e) => Err(e.into_response()),
         }
@@ -625,7 +797,7 @@ mod tests {
 
     #[test]
     fn files_past_their_ttl_are_deleted_on_access_and_by_the_sweep() {
-        assert_eq!((ttl_days(None), ttl_days(Some("7")), ttl_days(Some("0")), ttl_days(Some("x"))), (30, 7, 30, 30));
+        assert_eq!((ttl_days(None), ttl_days(Some("7")), ttl_days(Some("0")), ttl_days(Some("x"))), (90, 7, 90, 90));
         let dir = tmp();
         let s = FsStore::new(dir.clone(), Duration::from_secs(86_400)).unwrap();
         let old = SystemTime::now() - Duration::from_secs(2 * 86_400);
@@ -657,10 +829,15 @@ mod tests {
             assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700, "created 0700");
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
         }
+        // an old link stays while its file does (another case re-uploaded it), and goes with it
+        s.link(&"c".repeat(64), Some(&"1".repeat(64)), 5).unwrap();
+        let link = dir.join(format!("{}.{}.link", "c".repeat(64), "1".repeat(64)));
+        std::fs::File::options().write(true).open(&link).unwrap().set_modified(old).unwrap();
+        assert_eq!((s.sweep(), s.links(&"1".repeat(64)).unwrap()), (0, vec![("c".repeat(64), 5)]));
         std::fs::File::options().write(true).open(dir.join(&c)).unwrap().set_modified(old).unwrap();
         drop(s);
         FsStore::new(dir.clone(), Duration::from_secs(86_400)).unwrap();
-        assert!(!dir.join(&c).exists(), "swept on start");
+        assert!(!dir.join(&c).exists() && !link.exists(), "swept on start, with its link");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -686,5 +863,26 @@ mod tests {
         assert_eq!(short.get("y.bin").unwrap(), None);
         assert!(s.exists("x.bin").unwrap() && !short.exists("y.bin").unwrap());
         assert!(s.delete("x.bin").unwrap() && !s.delete("x.bin").unwrap());
+        // case links, seen by another instance: kept per case, alive as long as the file, removed with it
+        let u = |s: RedisStore| Uploads::new(Arc::new(s), Some([1u8; 32]), "redis", REDIS_MAX, Duration::from_secs(3 * 86_400));
+        let store = || RedisStore::new(live.redis.clone().unwrap(), Duration::from_secs(3 * 86_400));
+        let (a, b) = (u(store()), u(store()));
+        let (sha, other) = ("a".repeat(64), "b".repeat(64));
+        for (sha, at) in [(&sha, "2026-01-01T00:00:00Z"), (&other, "2026-01-01T00:00:00Z")] {
+            let m = json!({"sha256": sha, "uploaded_at": at});
+            a.save(&m, sha.as_bytes()).unwrap();
+            a.link(&m, Some("C-1")).unwrap();
+        }
+        let shas = |u: &Uploads, c: &str| u.for_case(c, 0, 9).unwrap().files.iter().map(|m| m["sha256"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(shas(&b, "C-1"), [sha.clone(), other.clone()].into());
+        let case_key = format!("ev:evidence:case:{}", case_hash("C-1"));
+        let ttl = |k: &str| live.redis.as_ref().unwrap().with_con(|c| redis::cmd("TTL").arg(k).query::<i64>(c)).unwrap();
+        live.redis.as_ref().unwrap().with_con(|c| redis::cmd("EXPIRE").arg(&case_key).arg(60).query::<i64>(c)).unwrap();
+        b.link(&json!({"sha256": sha}), Some("C-2")).unwrap();
+        assert!(ttl(&case_key) > 2 * 86_400 && ttl(&format!("ev:evidence:case:{}", case_hash("C-2"))) > 2 * 86_400, "a re-upload elsewhere keeps the first link alive");
+        assert_eq!(shas(&a, "C-2"), [sha.clone()].into());
+        assert!(b.remove(&sha).unwrap());
+        assert_eq!((shas(&a, "C-1"), shas(&a, "C-2")), ([other].into(), [].into()));
+        assert_eq!(ttl(&format!("ev:evidence:{sha}.cases")), -2, "no link set left behind");
     }
 }
