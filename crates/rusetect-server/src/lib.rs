@@ -952,7 +952,7 @@ fn alert_is_demo(a: &Value) -> bool {
 /// recommendation ("Hold + recommend block"); the display score's own band never separates it from a hold.
 fn alert_band(a: &Value) -> &'static str {
     let d = a["shown_decision"].as_str().unwrap_or("").to_lowercase();
-    if d.starts_with("block") || d == "hold + recommend block" { "block" } else if d.starts_with("hold") { "hold" } else if d.starts_with("step") || d.starts_with("verify") { "verify" } else { "allow" }
+    if d.contains("block") { "block" } else if d.starts_with("hold") { "hold" } else if d.starts_with("step") || d.starts_with("verify") { "verify" } else { "allow" }
 }
 
 fn alert_typology(a: &Value) -> String {

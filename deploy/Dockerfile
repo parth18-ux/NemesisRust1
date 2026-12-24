@@ -1,6 +1,6 @@
 # One image for the API and the scoring workers.
 #   docker build -f deploy/Dockerfile -t rusetect .
-FROM rust:1-slim AS build
+FROM rust:1.97.0-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
@@ -11,7 +11,7 @@ COPY results/message_model_eval.json results/
 COPY research/out/sanctions_eval*.json research/out/payee_check_eval*.json research/out/
 RUN cargo build --release -p rusetect-server --bins
 
-FROM debian:stable-slim
+FROM debian:trixie-slim
 # root certificates for the AI providers' HTTPS (the adapters trust only the system store)
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

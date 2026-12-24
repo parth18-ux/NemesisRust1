@@ -6,7 +6,7 @@ export const PAGE = 25;
 export const PRIOS = ["critical", "high", "medium", "low"];
 export const STATES = ["new", "in_progress", "escalated", "done"];
 export const STATUSES = ["open", "held", "customer_verification", "block_pending_second_approval", "released", "blocked"];
-export const BANDS = ["verify", "hold", "block", "allow"];
+export const BANDS = ["verify", "hold", "block"];
 export const REVIEW: Array<[string, string]> = [["hold", "Hold"], ["verify", "Ask customer to verify"], ["release", "Release"], ["approve_block", "Approve block"]];
 /** Table column key -> label. `sort` below maps a key to the server's sort parameter. */
 export const COLS: Array<[string, string]> = [
@@ -30,7 +30,7 @@ export const money = (v: unknown, cur?: string) => (typeof v === "number" ? v.to
 /** The band of a shown decision (allow, verify, hold, block), as the server's `band` filter reads it; "Hold + recommend block" is block. */
 export function bandOf(decision: unknown): string {
   const d = String(decision || "").toLowerCase();
-  if (d.startsWith("block") || d === "hold + recommend block") return "block";
+  if (d.includes("block")) return "block";
   if (d.startsWith("hold")) return "hold";
   if (d.startsWith("step") || d.startsWith("verify")) return "verify";
   if (d.startsWith("approve") || d === "allow") return "allow";
