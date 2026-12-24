@@ -2,7 +2,7 @@
   "task": "ML-01 payment artifact baseline and historical source inventory",
   "status": "artifact baseline verified; historical dataset provenance in progress",
   "reference_commit": "8797f37711bd7d520f5ad580ce0257b83fa27717",
-  "scope": "Checked-in payment scoring and drift artifacts, plus historical pooled-source metadata. The artifact fingerprints pin committed model bytes. Source metadata and row cutoffs come from the archived training report and loader. Exact historical input files and their terms remain unverified.",
+  "scope": "Checked-in payment scoring and drift artifacts, plus historical pooled-source metadata. The artifact fingerprints pin committed model bytes. Source metadata and row cutoffs come from the archived training report and loader. Each dataset's licence is the one its publisher (or, for ieee, a third party) states for the named source on the checked date. Exact historical input files remain unpinned.",
   "artifacts": {
     "service/models/cascade_config.json": {
       "role": "Cascade feature order, encodings and thresholds",
@@ -76,6 +76,12 @@
       "pooled_row_cutoffs": {
         "train_end": 3047007,
         "validation_end": 4062676
+      },
+      "licence": {
+        "id": "CDLA-Sharing-1.0",
+        "commercial_use": "allowed",
+        "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
+        "checked": "2026-12-24"
       }
     },
     "himed": {
@@ -94,6 +100,12 @@
       "pooled_row_cutoffs": {
         "train_end": 19138942,
         "validation_end": 25518590
+      },
+      "licence": {
+        "id": "CDLA-Sharing-1.0",
+        "commercial_use": "allowed",
+        "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
+        "checked": "2026-12-24"
       }
     },
     "hi_large": {
@@ -110,6 +122,12 @@
       "pooled_row_cutoffs": {
         "train_end": 107821337,
         "validation_end": 143761783
+      },
+      "licence": {
+        "id": "CDLA-Sharing-1.0",
+        "commercial_use": "allowed",
+        "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
+        "checked": "2026-12-24"
       }
     },
     "li_small": {
@@ -126,6 +144,12 @@
       "pooled_row_cutoffs": {
         "train_end": 4154429,
         "validation_end": 5539239
+      },
+      "licence": {
+        "id": "CDLA-Sharing-1.0",
+        "commercial_use": "allowed",
+        "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
+        "checked": "2026-12-24"
       }
     },
     "li_medium": {
@@ -142,6 +166,12 @@
       "pooled_row_cutoffs": {
         "train_end": 18750889,
         "validation_end": 25001186
+      },
+      "licence": {
+        "id": "CDLA-Sharing-1.0",
+        "commercial_use": "allowed",
+        "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
+        "checked": "2026-12-24"
       }
     },
     "li_large": {
@@ -158,6 +188,12 @@
       "pooled_row_cutoffs": {
         "train_end": 105639934,
         "validation_end": 140853245
+      },
+      "licence": {
+        "id": "CDLA-Sharing-1.0",
+        "commercial_use": "allowed",
+        "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
+        "checked": "2026-12-24"
       }
     },
     "samld": {
@@ -174,6 +210,12 @@
       "pooled_row_cutoffs": {
         "train_end": 5702911,
         "validation_end": 7603881
+      },
+      "licence": {
+        "id": "CC-BY-NC-SA-4.0",
+        "commercial_use": "not_allowed",
+        "source": "Kaggle API metadata, berkanoztas/synthetic-transaction-monitoring-dataset-aml",
+        "checked": "2026-12-24"
       }
     },
     "amlgentex": {
@@ -191,6 +233,12 @@
       "pooled_row_cutoffs": {
         "train_end": 4589362,
         "validation_end": 6119149
+      },
+      "licence": {
+        "id": "MIT",
+        "commercial_use": "allowed",
+        "source": "https://huggingface.co/api/datasets/AMLGentex/sweden_100K_difficult (cardData.license, revision f09ec96982c58759b0475531e263dd065cbdd1f3)",
+        "checked": "2026-12-24"
       }
     },
     "banksim": {
@@ -207,6 +255,12 @@
       "pooled_row_cutoffs": {
         "train_end": 356785,
         "validation_end": 475714
+      },
+      "licence": {
+        "id": "CC-BY-NC-SA-4.0",
+        "commercial_use": "not_allowed",
+        "source": "Kaggle API metadata, ealaxi/banksim1",
+        "checked": "2026-12-24"
       }
     },
     "sparkov": {
@@ -223,6 +277,12 @@
       "pooled_row_cutoffs": {
         "train_end": 1111436,
         "validation_end": 1481915
+      },
+      "licence": {
+        "id": "CC0-1.0",
+        "commercial_use": "allowed",
+        "source": "Kaggle API metadata, kartik2112/fraud-detection",
+        "checked": "2026-12-24"
       }
     },
     "paysim": {
@@ -239,6 +299,13 @@
       "pooled_row_cutoffs": {
         "train_end": 3817572,
         "validation_end": 5090096
+      },
+      "licence": {
+        "id": "CC-BY-SA-4.0",
+        "commercial_use": "allowed",
+        "source": "Kaggle API metadata, ealaxi/paysim1",
+        "checked": "2026-12-24",
+        "note": "Attribution and share-alike conditions apply."
       }
     },
     "tabformer": {
@@ -255,6 +322,13 @@
       "pooled_row_cutoffs": {
         "train_end": 14632140,
         "validation_end": 19509520
+      },
+      "licence": {
+        "id": "Apache-2.0",
+        "commercial_use": "allowed",
+        "source": "https://github.com/IBM/TabFormer LICENSE",
+        "checked": "2026-12-24",
+        "note": "Licence of the repository that contains the data; the data has no separate licence statement."
       }
     },
     "ieee": {
@@ -272,6 +346,13 @@
       "pooled_row_cutoffs": {
         "train_end": 354324,
         "validation_end": 472432
+      },
+      "licence": {
+        "id": "Kaggle competition rules (IEEE-CIS Fraud Detection)",
+        "commercial_use": "unverified",
+        "source": "https://github.com/SmartMobileHouse/fraud-decision-lab/blob/main/DATA_LICENSES.md, quoting rule 7A",
+        "checked": "2026-12-24",
+        "note": "A third party reports the rules as \"non-commercial purposes only\". The rules page itself was not readable, so this is not confirmed at the source."
       }
     }
   },
@@ -291,7 +372,7 @@
   ],
   "open_checks": [
     "Pin exact historical raw and derived data revisions and hashes and verify lineage from source to model input.",
-    "Verify licences and access terms for the exact historical input files. This inventory records source identities and counts from the training report.",
+    "Confirm that the recorded licences apply to the exact historical input files once those are pinned, read the IEEE-CIS competition rules at the source, and resolve commercial use of the pooled model given its non-commercial training sources (samld, banksim, and ieee as reported).",
     "Audit duplicates and cross-split entity or proxy overlap, including across sibling generator datasets. Existing unseen-account tests cover selected positive training accounts.",
     "Record label timing and maturity for any future partner cohort before evaluating it."
   ],

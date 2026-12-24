@@ -1319,6 +1319,21 @@ the drift monitor computed from the bytes it parsed. Not changed: the engine fil
 each file, not the bytes the engine parsed, and the server still does not refuse a mismatch. Noted for ML-01: the engine also loads `l0_config.json` and
 `l0_onboarding_lgbm.json` (the onboarding gate), which the payment baseline does not pin.
 
+**8aw. Dataset licences and the calibration dataset (ML-01, ML-03, 2026-12-24).** ML-01: every dataset record in
+`research/out/payment_baseline.json` now has a `licence` object with the licence its named source publishes, and
+`research/verify_payment_baseline.py` fails without one. The served format-free second-opinion model was trained on
+SAML-D and BankSim (published as CC BY-NC-SA 4.0, non-commercial) and IEEE-CIS (reported non-commercial by a third party;
+the rules page could not be read). What that means for commercial use is unresolved and not decided here; no model is
+retrained or changed, and this is not legal advice. The licences are those of the named sources: the exact historical input
+files are still unpinned.
+ML-03: the calibration of the served policy is measured on HI-Small validation (CDLA-Sharing-1.0) at the revision and
+hash pinned in `research/calibration_eval.py`; the spent test part is cut off before anything reads the file. The design
+(the served maps in-sample, a crossfit on the two halves of validation, metrics by rail, day bootstrap) is that script's
+docstring, committed before it first read real data. It has not been run: the download was refused by the network policy
+of the session that wrote it. So there is no calibration number yet, and `research/out/calibration_eval.json` does not
+exist. Half 2 of validation was used by 8al, so the result will not be an untouched confirmation; that stays blocked under
+ML-04. Checked on synthetic payments only: the script's risk and bands match `Engine::score_payment`.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).
