@@ -1200,12 +1200,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   await check("evidence files (mocked API): upload, list, extraction with a found and an unverified quote, escaped text, download, viewer and supervisor", async () => {
     errors.length = 0;
     const sha = "a1".repeat(32), csv = "date,amount\n2026-01-01,10\n", sent = [];
-    let stored = false, meta = {sha256: sha, size: csv.length, media_type: "text/csv", case_id: caseId, uploaded_by: "demo", uploaded_at: "2026-12-14T09:00:00Z", expires_at: "2027-03-14T09:00:00Z", backend: "filesystem", label: "extracted_unverified"};
+    let stored = false, ai = true, meta = {sha256: sha, size: csv.length, media_type: "text/csv", case_id: caseId, uploaded_by: "demo", uploaded_at: "2026-12-14T09:00:00Z", expires_at: "2027-03-14T09:00:00Z", backend: "filesystem", label: "extracted_unverified"};
     const json = (rt, status, body) => rt.fulfill({status, contentType: "application/json", body: JSON.stringify(body)});
     await page.route(/\/api\/v2\/(evidence\/uploads|ai\/evidence)/, async (rt) => {
       const q = rt.request(), u = new URL(q.url()), h = q.headers();
       sent.push({m: q.method(), p: u.pathname + u.search, type: h["content-type"], nonce: h["x-nonce"], key: h["x-analyst-key"], body: q.postData()});
-      if (q.method() === "GET" && u.pathname.endsWith("/uploads")) return json(rt, 200, {configured: true, limit_bytes: 4 << 20, files: stored ? [meta] : [], more: false, unreadable: 0});
+      if (q.method() === "GET" && u.pathname.endsWith("/uploads")) return json(rt, 200, {configured: true, limit_bytes: 4 << 20, ai_extraction: ai, files: stored ? [meta] : [], more: false, unreadable: 0});
       if (u.pathname.endsWith("/extract")) {
         const extraction = {statements: [{id: "s1", type: "fact", text: "Paid <img src=x onerror=alert(1)> 10.", citations: [{page: null, line: 2, quote: "2026-01-01,10", verification: "verified"}]},
           {id: "s2", type: "interpretation", text: "It may be a test payment.", citations: [{page: null, line: 9, quote: "test <b>payment</b>", verification: "location_unverified"}]}],
@@ -1249,6 +1249,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(/need an analyst or supervisor key/.test(await page.textContent("#ef-role")), "the reason is shown");
     await who("supervisor");
     await page.waitForSelector("[data-extraction]"); // the last extraction comes back with the metadata
+    assert(await page.locator("[data-ef-ask]").isEnabled() && await page.locator("#ef-ai-off").count() === 0, "extraction is on");
+    // no sign-off for AI: the reason once, extraction disabled, the saved one still shown
+    ai = false;
+    await page.reload();
+    await page.waitForSelector("#ef-ai-off");
+    assert(/legal and privacy approval.*RUSETECT_AI_EVIDENCE_UPLOADS=1/.test(await page.textContent("#ef-ai-off")), await page.textContent("#ef-ai-off"));
+    assert(await page.locator("[data-ef-ask]").isDisabled() && await page.locator("[data-ef-dl]").isEnabled(), "only the extraction is disabled");
+    assert(!(await page.textContent("[data-extraction]")).includes("report drafts can use it"), "reports do not use it");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0, "page scrolls sideways");
     await page.click("[data-ef-del]");
     assert(await page.evaluate(() => document.activeElement.getAttribute("role") === "group"), "focus moves to the confirmation");
     await page.click("[data-ef] [role=group] button >> text=Back");
