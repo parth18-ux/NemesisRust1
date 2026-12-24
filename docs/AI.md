@@ -632,7 +632,7 @@ through `api_get` on the copilot's allowlist plus `/v2/evidence/uploads/*` (uplo
 AI-07 extraction of the file), at most 12 reads, and ends with `draft_report`: titled sections of statements, each
 `{type, text, sources}` with `type` one of `fact`, `model_output`, `interpretation`, `recommendation`, plus
 `contradictions` (`{text, sources}`) and `missing_information` (strings). The request names the uploads linked to the
-case: those whose `evidence_upload` ledger entry and stored metadata both name it.
+case: those the upload store links to it and whose stored metadata names it.
 
 The server keeps a statement or contradiction only when it has text (at most 2000 bytes), a valid type and sources
 that are all refs a read of this report returned before the draft; the rest are dropped and counted in

@@ -163,8 +163,9 @@ export async function verifyPack(id: string) {
 }
 export const fetchDownload = (id: string, kind: "evidence" | "str") => api(`/v2/alerts/${enc(id)}/${kind}`);
 
-export function saveJson(name: string, data: unknown) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}));
+export const saveJson = (name: string, data: unknown) => saveBlob(name, new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}));
+export function saveBlob(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = name;
   document.body.append(a); a.click(); a.remove();

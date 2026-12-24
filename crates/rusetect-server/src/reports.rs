@@ -282,19 +282,12 @@ fn grounds(app: &AppRef, case_id: &str) -> Result<(Value, Vec<String>), ApiError
         json!({"alert_id": id, "pack_hash": pack.map(|p| p["pack_hash"].clone()).unwrap_or(Value::Null)})
     }).collect();
     let seqs: Vec<Value> = case["history"].as_array().into_iter().flatten().filter_map(|h| h["ledger_seq"].as_u64()).map(Value::from).collect();
-    let (models, mut shas) = {
-        let s = app.state.lock().unwrap_or_else(|p| p.into_inner());
-        let shas: Vec<String> = s.desk.log.iter().filter(|e| e["type"] == "evidence_upload" && e["case_id"] == case_id)
-            .filter_map(|e| e["sha256"].as_str().map(String::from)).collect();
-        (s.models_sha256.clone(), shas)
-    };
-    shas.sort();
-    shas.dedup();
-    // an upload re-sent for another case keeps its first case; one deleted or expired is no longer linked
-    let uploads = match crate::evidence::store(app) {
-        Ok(st) => shas.into_iter().filter(|sha| st.meta(sha).ok().flatten().is_some_and(|m| m["case_id"] == case_id)).collect(),
-        Err(_) => vec![],
-    };
+    let models = app.state.lock().unwrap_or_else(|p| p.into_inner()).models_sha256.clone();
+    // from the store's own links (the ledger is this process's memory). An upload re-sent for another case keeps its
+    // first case, so it is not linked here; one deleted or expired is no longer linked
+    let files = crate::evidence::store(app).ok().and_then(|st| st.for_case(case_id, crate::evidence::opened_ms(app, case_id).ok()?, usize::MAX).ok()).unwrap_or_default().files;
+    let mut uploads: Vec<String> = files.iter().filter(|m| m["case_id"] == case_id).filter_map(|m| m["sha256"].as_str().map(String::from)).collect();
+    uploads.sort();
     Ok((json!({"evidence_packs": packs, "case_ledger_seqs": seqs, "ruleset": rusetect::context_rules::RULESET_VERSION, "models_sha256": models,
                "uploads": uploads}), uploads))
 }

@@ -1,7 +1,7 @@
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, reset} from "./setup";
 import {setKey} from "../src/lib/api";
-import {TABS, acceptText, actionBody, aiStatus, caseLedger, closureGate, createBody, fetchAudit, postAction, slaOf, sourceLink, tabOf, timeline, voidLabel, voidedSeqs, COMMENT_MAX} from "../src/lib/cases";
+import {TABS, acceptText, actionBody, actorOf, aiStatus, caseLedger, closureGate, createBody, fetchAudit, postAction, slaOf, sourceLink, tabOf, timeline, voidLabel, voidedSeqs, COMMENT_MAX} from "../src/lib/cases";
 
 beforeEach(reset);
 const NOW = Date.parse("2026-01-02T00:00:00Z");
@@ -68,6 +68,13 @@ describe("ledger and timeline", () => {
     expect(caseLedger(entries, "INV-1", ["A1"]).map((e) => e.seq)).toEqual([1, 2, 4]);
     const v = voidedSeqs(entries);
     expect([voidLabel(v, 2), voidLabel(v, 1)]).toEqual(["voided (stale_alert_version)", null]);
+  });
+  it("adds the deletes of files uploaded to the case, and names who did what", () => {
+    const up = (seq: number, sha256: string, case_id: string) => ({seq, type: "evidence_upload", sha256, case_id, uploader: "asha"});
+    const del = (seq: number, sha256: string) => ({seq, type: "evidence_delete", sha256, by: "ravi"});
+    const got = caseLedger([del(1, "x"), up(2, "x", "INV-1"), up(3, "y", "INV-2"), del(4, "y"), del(5, "x")], "INV-1", []);
+    expect(got.map((e) => [e.seq, actorOf(e)])).toEqual([[2, "asha"], [5, "ravi"]]);
+    expect([actorOf({analyst: "a", by: "b"}), actorOf({type: "x", by: "b"})]).toEqual(["a", undefined]);
   });
   it("walks the audit by the before cursor, oldest first, and reports the chain check", async () => {
     reply(200, {entries: [{seq: 3}, {seq: 4}], next: 3, total: 4, chain_valid: true});

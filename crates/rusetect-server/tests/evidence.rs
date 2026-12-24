@@ -60,6 +60,17 @@ async fn extract(app: &axum::Router, key: &str, sha: &str, question: &str) -> Re
          json!({"question": question}).to_string().into_bytes()).await
 }
 
+async fn list(app: &axum::Router, key: Option<&str>, case: &str) -> Resp {
+    send(app, "GET", &format!("/api/v2/evidence/uploads?case_id={case}"), key, false, None, vec![]).await
+}
+
+/// The files listed for a case.
+async fn shas(app: &axum::Router, case: &str) -> Vec<String> {
+    let r = list(app, Some(ANALYST), case).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json());
+    r.json()["files"].as_array().unwrap().iter().map(|m| m["sha256"].as_str().unwrap().to_string()).collect()
+}
+
 async fn ledger(app: &axum::Router) -> Vec<Value> {
     send(app, "GET", "/api/v2/audit", Some(ANALYST), false, None, vec![]).await.json()["entries"].as_array().unwrap().clone()
 }
@@ -144,9 +155,13 @@ async fn evidence_uploads_store_serve_and_extract() {
               send(&app, "GET", &format!("/api/v2/evidence/uploads/{}", "a".repeat(64)), Some(VIEWER), false, None, vec![]).await] {
         assert_eq!((r.status, r.json()), (StatusCode::SERVICE_UNAVAILABLE, json!({"evidence": "not_configured"})));
     }
+    let r = list(&app, Some(VIEWER), "C-1").await;
+    assert_eq!((r.status, r.json()), (StatusCode::OK, json!({"configured": false, "files": []})), "opening a case is no error");
     // storage without a key: uploads refused
     shared.state.lock().unwrap().uploads = store(&dir, None, FS_MAX);
     let r = upload(&app, ANALYST, Some("text/csv"), csv).await;
+    assert_eq!((r.status, &r.json()["detail"]["code"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("upload_key_missing")));
+    let r = list(&app, Some(VIEWER), "C-1").await;
     assert_eq!((r.status, &r.json()["detail"]["code"]), (StatusCode::SERVICE_UNAVAILABLE, &json!("upload_key_missing")));
 
     let key = [7u8; 32];
@@ -251,6 +266,35 @@ async fn evidence_uploads_store_serve_and_extract() {
     let r = send(&app, "GET", &meta_path, Some(VIEWER), false, None, vec![]).await;
     assert!(r.status == StatusCode::OK && r.json().get("extraction").is_none() && !r.json().to_string().contains("ACME"), "{}", r.json());
 
+    // the case list: both cases the content was uploaded for, the extraction for an analyst only, any known key, a case id
+    let r = list(&app, Some(ANALYST), "C-9").await.json();
+    assert_eq!((&r["configured"], &r["limit_bytes"], &r["files"][0]["sha256"], &r["files"][0]["extraction"]["run_id"]), (&json!(true), &json!(FS_MAX), &json!(sha), &v["run_id"]));
+    let r = list(&app, Some(VIEWER), "C-9").await;
+    assert!(r.status == StatusCode::OK && r.json()["files"][0]["sha256"] == json!(sha) && !r.json().to_string().contains("ACME"), "{}", r.json());
+    assert_eq!(list(&app, None, "C-9").await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(list(&app, Some(ANALYST), "../x").await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(send(&app, "GET", "/api/v2/evidence/uploads", Some(ANALYST), false, None, vec![]).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let again = |case: &'static str| send(&app, "POST", case, Some(ANALYST), true, None, csv.to_vec());
+    assert_eq!(again("/api/v2/evidence/uploads?case_id=C-0001").await.status, StatusCode::CREATED);
+    assert_eq!((shas(&app, "C-0001").await, shas(&app, "C-9").await, shas(&app, "C-0").await), (vec![sha.clone(), png_sha.clone()], vec![sha.clone()], vec![]));
+    // uploads to one case at the same time all keep their link
+    let many: Vec<_> = (0..8).map(|i| {
+        let app = app.clone();
+        tokio::spawn(async move { send(&app, "POST", "/api/v2/evidence/uploads?case_id=C-many", Some(ANALYST), true, None, format!("note {i}").into_bytes()).await.status })
+    }).collect();
+    for t in many {
+        assert_eq!(t.await.unwrap(), StatusCode::CREATED);
+    }
+    assert_eq!(shas(&app, "C-many").await.len(), 8);
+    // a restart: a fresh server over the same directory, with an empty ledger; another key leaves the files counted, not hidden
+    let fresh = rusetect_server::new_shared();
+    let app2 = rusetect_server::build_app(fresh.clone());
+    fresh.state.lock().unwrap().uploads = store(&dir, Some(key), FS_MAX);
+    assert_eq!(shas(&app2, "C-0001").await, [sha.clone(), png_sha.clone()]);
+    fresh.state.lock().unwrap().uploads = store(&dir, Some([8u8; 32]), FS_MAX);
+    let r = list(&app2, Some(ANALYST), "C-0001").await.json();
+    assert_eq!((&r["files"], &r["unreadable"]), (&json!([]), &json!(2)));
+
     // prompt injection: the document reaches only the user message; nothing it asks for runs
     let doc = format!("Statement of account\n{INJECTION}\nclosing balance 12\n");
     let r = upload(&app, ANALYST, Some("text/plain"), doc.as_bytes()).await;
@@ -305,6 +349,22 @@ async fn evidence_uploads_store_serve_and_extract() {
     assert_eq!(ledger(&app).await.last().unwrap()["type"], "evidence_delete");
     assert_eq!(send(&app, "GET", &path, Some(VIEWER), false, None, vec![]).await.status, StatusCode::NOT_FOUND);
     assert_eq!(send(&app, "DELETE", &path, Some(SUPERVISOR), true, None, vec![]).await.status, StatusCode::NOT_FOUND);
+    // it is off both lists, its links are gone, and storing it anew for another case does not bring the old ones back
+    assert_eq!((shas(&app, "C-9").await, shas(&app, "C-0001").await), (vec![], vec![png_sha.clone()]));
+    let names = || std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect::<Vec<_>>();
+    assert!(!names().iter().any(|n| n.starts_with(&sha)), "nothing of the file is left");
+    // a link the delete could not remove
+    let stale = format!("{sha}.{}.link", hex::encode(Sha256::digest(b"C-9")));
+    std::fs::write(dir.join(&stale), "1000").unwrap();
+    assert_eq!(send(&app, "POST", "/api/v2/evidence/uploads?case_id=C-7", Some(ANALYST), true, None, csv.to_vec()).await.status, StatusCode::CREATED);
+    assert_eq!((shas(&app, "C-9").await, shas(&app, "C-7").await), (vec![], vec![sha.clone()]));
+    // expired content is not listed
+    let old = std::time::SystemTime::now() - Duration::from_secs(2 * 86_400);
+    std::fs::File::options().write(true).open(dir.join(format!("{sha}.bin"))).unwrap().set_modified(old).unwrap();
+    assert_eq!(shas(&app, "C-7").await, Vec::<String>::new());
+    // a link that cannot be written: the upload does not report success (a directory is in the marker's place)
+    std::fs::create_dir_all(dir.join(format!("{sha}.{}.link/x", hex::encode(Sha256::digest(b"C-8"))))).unwrap();
+    assert_eq!(send(&app, "POST", "/api/v2/evidence/uploads?case_id=C-8", Some(ANALYST), true, None, csv.to_vec()).await.status, StatusCode::SERVICE_UNAVAILABLE);
     let _ = std::fs::remove_dir_all(&dir);
     std::env::remove_var("RUSETECT_ANALYST_KEYS");
 }
