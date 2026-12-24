@@ -115,7 +115,8 @@ pub struct AppState {
     /// the last MSG_LOG_MAX scored messages, redacted (GET /api/v2/messages); memory of this instance only
     pub msg_log: std::collections::VecDeque<Value>,
     pub msg_seq: u64,
-    /// sha256 of each SERVED_MODELS file as read at start-up (null if absent), reported by /api/health
+    /// sha256 of each payment model file the engine and drift monitor loaded at start-up (Models::payment_files and
+    /// drift_reference.json), reported by /api/health
     pub models_sha256: Value,
     /// AI gateway (rusetect-ai, docs/AI.md); None when no provider key is set
     pub ai: Option<rusetect_ai::Gateway>,
@@ -130,11 +131,6 @@ pub struct AppState {
     /// evidence uploads (evidence.rs, docs/EVIDENCE_UPLOADS.md); None when no storage is configured
     pub uploads: Option<Arc<evidence::Uploads>>,
 }
-
-/// The served payment model files, the set research/out/payment_baseline.json pins (docs/RUNBOOK.md section 10).
-pub const SERVED_MODELS: [&str; 7] = ["service/models/cascade_config.json", "service/models/l1_gatekeeper.json",
-    "service/models/l2_xgb.json", "service/models/l2_lgbm.json", "service/models/hardening.json",
-    "service/models/hardening_xgb.json", "service/models/drift_reference.json"];
 
 pub struct Shared {
     pub state: Mutex<AppState>,
@@ -151,13 +147,12 @@ fn truth0() -> IndexMap<&'static str, i64> {
 
 impl AppState {
     pub fn load() -> Self {
-        let root = paths::repo_root();
+        Self::load_from(paths::repo_root())
+    }
+
+    /// load() with the repository root given (tests point it at a copy of the models)
+    pub fn load_from(root: PathBuf) -> Self {
         let models = root.join("service").join("models");
-        use sha2::{Digest, Sha256};
-        // shortcut: hashed in a second read, not from the bytes the engine parsed; a swap mid-start-up could mismatch
-        let models_sha256 = SERVED_MODELS.iter()
-            .map(|f| (f.to_string(), std::fs::read(root.join(f)).ok().map(|b| hex::encode(Sha256::digest(b))).into()))
-            .collect::<Map<String, Value>>().into();
         let engine = match Engine::new(&models, true) {
             Ok(e) => Some(e),
             Err(e) => {
@@ -165,6 +160,17 @@ impl AppState {
                 None
             }
         };
+        let drift = rusetect::drift::DriftMonitor::load(&models.join("drift_reference.json"));
+        let served = engine.as_ref().and_then(|e| e.models.as_ref()).map(|m| m.payment_files()).unwrap_or_default();
+        use sha2::{Digest, Sha256};
+        // shortcut: hashed in a second read, not from the bytes the engine parsed; a swap mid-start-up could mismatch
+        let mut models_sha256: Map<String, Value> = served.iter()
+            .map(|f| (format!("service/models/{f}"), std::fs::read(models.join(f)).ok().map(|b| hex::encode(Sha256::digest(b))).into()))
+            .collect();
+        // the drift monitor hashed the bytes it parsed
+        if let Some(d) = &drift {
+            models_sha256.insert("service/models/drift_reference.json".into(), d.reference_sha256.clone().into());
+        }
         let messages = match MessageModel::load(&models.join("message_model.json")) {
             Ok(m) => Some(m),
             Err(e) => {
@@ -213,12 +219,12 @@ impl AppState {
             payee,
             demo: Demo { truth: truth0(), ..Default::default() },
             live: live::Live::from_env(),
-            drift: rusetect::drift::DriftMonitor::load(&models.join("drift_reference.json")),
+            drift,
             cases: IndexMap::new(),
             case_seq: 0,
             msg_log: Default::default(),
             msg_seq: 0,
-            models_sha256,
+            models_sha256: models_sha256.into(),
             // a bad AI route is dropped and listed by /api/v2/ai/status; it never stops fraud scoring
             ai: ai::from_env(),
             ai_router: None,
