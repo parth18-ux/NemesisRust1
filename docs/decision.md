@@ -1319,6 +1319,60 @@ the drift monitor computed from the bytes it parsed. Not changed: the engine fil
 each file, not the bytes the engine parsed, and the server still does not refuse a mismatch. Noted for ML-01: the engine also loads `l0_config.json` and
 `l0_onboarding_lgbm.json` (the onboarding gate), which the payment baseline does not pin.
 
+**8aw. Dataset licences and the calibration dataset (ML-01, ML-03, 2026-12-24).** ML-01: every dataset record in
+`research/out/payment_baseline.json` now has a `licence` object with the licence its named source publishes, and
+`research/verify_payment_baseline.py` fails without one. The served format-free second-opinion model was trained on
+SAML-D and BankSim (published as CC BY-NC-SA 4.0, non-commercial) and IEEE-CIS (reported non-commercial by a third party;
+the rules page could not be read). What that means for commercial use is unresolved and not decided here; no model is
+retrained or changed, and this is not legal advice. The licences are those of the named sources: the exact historical input
+files are still unpinned.
+ML-03: the calibration of the served policy is measured on HI-Small validation (CDLA-Sharing-1.0) at the revision and
+hash pinned in `research/calibration_eval.py`; the spent test part is cut off before any row is parsed or scored. The design
+(the served maps in-sample, a crossfit on the two halves of validation, metrics by rail, day bootstrap) is that script's
+docstring, committed (`be04126`) before it first read real data; no mechanical fix was needed, and the only later edit is to wording.
+
+**8aw-result. Calibration of the served policy on HI-Small validation (ML-03, 2026-12-24).** Evaluation only: nothing served
+changes. Every number is in `research/out/calibration_eval.json`. The in-sample block alerts and recall equal those of
+`research/out/evasion_validation.json` (clean) and, on half 2, of `research/out/evasion_fix.json` (arm S). Brackets are 95%
+day-bootstrap intervals over 3 days (all of validation) or 2 days (half 2), so they are rough. "Constant" always predicts the evaluated
+rows' own laundering rate.
+
+| View | Brier | Constant | Log loss | Constant | ECE | Mean risk / observed rate |
+|---|---|---|---|---|---|---|
+| served_maps_in_sample (in-sample) | 0.00053684 [0.00049449, 0.000676] | 0.00106417 | 0.00349912 [0.00331187, 0.0039141] | 0.00835623 | 0.000854 [0.000719, 0.000926] | 0.001919 / 0.00106531 |
+| crossfit (half 2) | 0.00049748 [0.00046027, 0.00051736] | 0.00103077 | 0.00311973 [0.00286009, 0.00325844] | 0.0081266 | 0.000681 [0.000678, 0.000709] | 0.00171241 / 0.00103183 |
+| served_maps_half2 (in-sample) | 0.00049257 [0.00045299, 0.00051371] | 0.00103077 | 0.00316844 [0.00289997, 0.00331187] | 0.0081266 | 0.000718 [0.000718, 0.000721] | 0.00175029 / 0.00103183 |
+
+| View | Band and above | Flags | Precision | Recall | Mean risk of flagged |
+|---|---|---|---|---|---|
+| served_maps_in_sample | verify | 15376 | 0.059 | 0.8383 | 0.0787 |
+| served_maps_in_sample | hold | 5163 | 0.1666 | 0.7948 | 0.2012 |
+| served_maps_in_sample | block | 1517 | 0.4641 | 0.6506 | 0.5443 |
+| crossfit | verify | 6351 | 0.0688 | 0.834 | 0.084 |
+| crossfit | hold | 2280 | 0.1772 | 0.771 | 0.2097 |
+| crossfit | block | 703 | 0.4822 | 0.6469 | 0.537 |
+
+| Rail | In-sample positives | Brier / constant | Mean risk / observed | Crossfit positives | Brier / constant | Mean risk / observed |
+|---|---|---|---|---|---|---|
+| ACH | 924 | 0.00309684 / 0.00746178 | 0.0101015 / 0.00751831 | 449 | 0.00285432 / 0.00724237 | 0.00944598 / 0.00729559 |
+| Bitcoin | 15 (too small to judge) | 0.00049084 / 0.00049786 | 0.0020654 / 0.00049811 | 7 (too small to judge) | 0.00048294 / 0.00046068 | 0.0019469 / 0.00046089 |
+| Cash | 27 (too small to judge) | 0.00025767 / 0.00024805 | 0.00094019 / 0.00024811 | 12 (too small to judge) | 0.00022196 / 0.00022074 | 0.0007385 / 0.00022079 |
+| Cheque | 59 | 0.00015097 / 0.0001409 | 0.00074441 / 0.00014092 | 27 (too small to judge) | 0.00013552 / 0.00012909 | 0.00059799 / 0.00012911 |
+| Credit Card | 57 | 0.00019751 / 0.0001922 | 0.0007031 / 0.00019224 | 29 (too small to judge) | 0.00019688 / 0.00019546 | 0.00055758 / 0.00019549 |
+| Wire | 0 (too small to judge) | 0.00000139 / 0.0 | 0.00059386 / 0.0 | 0 (too small to judge) | 0.00000127 / 0.0 | 0.00056021 / 0.0 |
+
+Reading. Overall the risk beats the constant on Brier and log loss, and refitting on half 1 gives about the same numbers on
+half 2 as the served maps, so on these two days the in-sample fit of the maps makes little difference. The risk is
+too high: its mean is above the observed rate in every view and on every rail, and the flagged rows are riskier on paper than
+in fact. Two mechanisms push the risk up: the 24 h pair window, applied after the cascade risk the maps were
+fitted on, and taking the larger of two maps. This report does not separate them. The overall gain comes from ACH, which holds most laundering; in the crossfit every other rail's
+Brier score is worse than the constant, and only ACH has enough positives there to judge. In-sample, Cheque is slightly
+worse than the constant, and Credit Card is not distinguishable from it (its interval contains the constant). So the risk should be read as a ranking with
+alert bands, not as a probability, above all outside ACH. This is one synthetic generator over a few adjacent days, half 2
+was used by 8al and the pooled model was chosen on all of validation: it is not an untouched confirmation, which stays
+blocked under ML-04. The crossfit halves meet within 7 September with no gap, so they share that day and linked chains can
+straddle the split. The report also says nothing about calibration on a bank's data. No map or threshold is changed on this evidence.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).
