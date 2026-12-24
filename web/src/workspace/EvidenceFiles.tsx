@@ -5,7 +5,7 @@ import {saveBlob} from "../lib/alerts";
 import {shortTime, type Me} from "../lib/cases";
 import {TYPES} from "../lib/copilot";
 import {toast} from "../lib/toast";
-import {NOT_CONFIGURED, QUESTION_MAX, deleteFile, evidenceError, extract, fileName, getContent, kindOf, listFiles, sizeText, uploadFile,
+import {AI_OFF, NOT_CONFIGURED, QUESTION_MAX, deleteFile, evidenceError, extract, fileName, getContent, kindOf, listFiles, sizeText, uploadFile,
   type Citation, type Extraction, type FileList, type Meta} from "../lib/evidenceFiles";
 
 /** `ok` null: neither done nor failed, the server is set up not to do it. */
@@ -26,11 +26,11 @@ function Cite({c}: {c: Citation}) {
     <span className={`pill ${found ? "p-info" : "p-warn"}`}>{found ? `Quote found at the cited ${at}` : "Quote not verified"}</span></li>;
 }
 
-function ExtractionView({x}: {x: Extraction}) {
+function ExtractionView({x, ai}: {x: Extraction; ai: boolean}) {
   return (
     <div className="ef-x" data-extraction>
       <p className="banner demo" role="note"><b>AI-extracted, unverified</b><span>Check every statement against the file. A quote that was found only means the words are in the file, not that the
-        statement is true. It is not added to the case record, but it is kept with the file, and AI report drafts can use it.</span></p>
+        statement is true. It is not added to the case record, but it is kept with the file{ai ? ", and AI report drafts can use it" : ""}.</span></p>
       {x.question && <p className="small"><b>Question:</b> {x.question}</p>}
       {x.statements.length > 0 ? <ul className="cp-statements">{x.statements.map((s) => (
         <li key={s.id}><span className={`nb nb-${s.type === "fact" ? "observed_fact" : s.type}`}>{s.type === "fact" ? "Claimed fact" : TYPES[s.type] ?? s.type}</span>
@@ -42,7 +42,7 @@ function ExtractionView({x}: {x: Extraction}) {
   );
 }
 
-function FileRow({f, caseId, write, canDelete, onDeleted}: {f: Meta; caseId: string; write: boolean; canDelete: boolean; onDeleted: () => Promise<void>}) {
+export function FileRow({f, caseId, write, ai, canDelete, onDeleted}: {f: Meta; caseId: string; write: boolean; ai: boolean; canDelete: boolean; onDeleted: () => Promise<void>}) {
   const live = useLive();
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState<Note>(null);
@@ -76,7 +76,7 @@ function FileRow({f, caseId, write, canDelete, onDeleted}: {f: Meta; caseId: str
       {gone && <p className="small" role="status">{gone}</p>}
       {!gone && <div className="ev-btns">
         <button className="btn" type="button" data-ef-dl disabled={!write || !!busy} aria-label={`Download ${name}`} onClick={download}>Download</button>
-        <button className="btn" type="button" data-ef-ask disabled={!write || !!busy} aria-expanded={open === "ask"} aria-label={`Extract with AI from ${name}`} onClick={() => setOpen(open === "ask" ? "" : "ask")}>Extract with AI</button>
+        <button className="btn" type="button" data-ef-ask disabled={!write || !ai || !!busy} aria-expanded={open === "ask"} aria-label={`Extract with AI from ${name}`} onClick={() => setOpen(open === "ask" ? "" : "ask")}>Extract with AI</button>
         <button className="btn" type="button" ref={del} data-ef-del disabled={!canDelete || !!busy} aria-label={`Delete ${name}`} onClick={() => setOpen("delete")}>Delete</button></div>}
       {!gone && open === "delete" && <div className="row-btns" role="group" ref={confirm} tabIndex={-1} aria-label={`Confirm deleting ${name}`}>
         <span className="small">Delete this file for good, for every case that uses it? It cannot be undone.</span>
@@ -86,7 +86,7 @@ function FileRow({f, caseId, write, canDelete, onDeleted}: {f: Meta; caseId: str
         <label className="field">Question about this file<textarea name="question" rows={2} maxLength={QUESTION_MAX} required value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="e.g. Which payments went to the new payee?" /></label>
         <button className="btn primary" type="submit" disabled={!!busy || !question.trim()}>Extract</button></form>}
       <div className="ev-out" role="status" aria-live="polite">{busy ? <span className="small muted">{busy}</span> : <NoteLine n={note} />}
-        {!gone && x && <ExtractionView x={x} />}</div>
+        {!gone && x && <ExtractionView x={x} ai={ai} />}</div>
     </li>
   );
 }
@@ -153,10 +153,11 @@ export function EvidenceFiles({caseId, me, onSaved}: {caseId: string; me: Me; on
       <div id="ef-msg" role="status" aria-live="polite">{off && <p className="banner">{off}</p>}<NoteLine n={note} /></div>
       {listErr && <p className="msg err" role="alert">The files of this case could not be listed. {listErr}</p>}
       {!!list?.unreadable && <p className="msg err">{list.unreadable} stored {list.unreadable === 1 ? "file" : "files"} of this case cannot be decrypted. Was the server's encryption key changed?</p>}
+      {!off && !listErr && !!list?.files.length && !list.ai_extraction && <p className="banner" id="ef-ai-off">Extract with AI is off. {AI_OFF}</p>}
       {off || listErr ? null : !key ? <p className="small muted">Choose a key to see the files of this case.</p>
         : !list ? <p className="small muted">Loading files…</p>
           : !list.files.length ? !list.unreadable && <p className="small muted">No file attached to this case.</p>
-            : <ul className="ev-list" aria-label="Evidence files">{list.files.map((f) => <FileRow key={`${f.sha256} ${f.uploaded_at}`} f={f} caseId={caseId} write={write} canDelete={canDelete} onDeleted={changed} />)}</ul>}
+            : <ul className="ev-list" aria-label="Evidence files">{list.files.map((f) => <FileRow key={`${f.sha256} ${f.uploaded_at}`} f={f} caseId={caseId} write={write} ai={!!list.ai_extraction} canDelete={canDelete} onDeleted={changed} />)}</ul>}
       {list?.more && <p className="small muted">Only the newest {list.files.length} files are shown.</p>}
     </div>
   );

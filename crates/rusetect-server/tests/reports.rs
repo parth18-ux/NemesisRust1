@@ -98,6 +98,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
               "RUSETECT_REDIS_URL", "RUSETECT_AI_REPORT_TTL_DAYS"] {
         std::env::remove_var(k);
     }
+    std::env::set_var("RUSETECT_AI_EVIDENCE_UPLOADS", "1"); // uploads may reach AI, until the check without it below
     let shared = rusetect_server::new_shared();
     let app = rusetect_server::build_app(shared.clone());
     let dir = std::env::temp_dir().join(format!("rt-reports-{:x}", rand::random::<u64>()));
@@ -121,6 +122,32 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     ok(&app, "POST", &format!("/api/v2/ai/evidence/{sha}/extract"), ANALYST, Some(json!({"question": "Who paid?"}))).await;
     let meta = ok(&app, "GET", &format!("/api/v2/evidence/uploads/{sha}"), ANALYST, None).await;
     assert_eq!(meta["extraction"]["statements"][0]["text"], "MULEV00 paid 9500.", "{meta}");
+
+    // without the sign-off the saved extraction stays with analysts: the first request names no upload, the tool does not offer
+    // the route, and neither the file nor the case's list can be read
+    std::env::remove_var("RUSETECT_AI_EVIDENCE_UPLOADS");
+    let p = mock(vec![
+        vec![tool("u1", "api_get", json!({"path": format!("/v2/investigations/{case}")})), tool("u2", "api_get", json!({"path": format!("/v2/evidence/uploads/{sha}")})),
+             tool("u3", "api_get", json!({"path": format!("/v2/evidence/uploads?case_id={case}")})), tool("u4", "api_get", json!({"path": format!("/v2/evidence/uploads/{sha}/content")}))],
+        vec![tool("u5", "draft_report", json!({"sections": [{"title": "T", "statements": [
+            {"type": "model_output", "text": "From the upload.", "sources": [format!("GET /v2/evidence/uploads/{sha}")]}]}], "contradictions": [], "missing_information": []}))],
+    ]);
+    install(&shared, &p);
+    let r = ok(&app, "POST", "/api/v2/ai/reports", ANALYST, Some(json!({"case_id": case, "kind": "case_summary"}))).await;
+    assert_eq!((&r["statements_dropped"], &r["sections"], &r["provenance"]["uploads"]), (&json!(1), &json!([]), &json!([sha])), "{r}");
+    let seen = p.seen.lock().unwrap().clone();
+    let first = format!("{:?}", seen[0]);
+    assert!(!first.contains(&sha) && !first.to_lowercase().contains("upload"), "no upload is offered: {first}");
+    let results: Vec<_> = seen[1].messages.last().unwrap().parts.iter().filter_map(|p| match p {
+        Part::ToolResult { content, is_error, .. } => Some((*is_error, content.to_string())),
+        _ => None,
+    }).collect();
+    assert_eq!(results.iter().map(|r| r.0).collect::<Vec<_>>(), [false, true, true, true], "{results:?}");
+    assert!(results[1..].iter().all(|r| r.1.contains("allowlist")), "{results:?}");
+    assert!(!format!("{seen:?}").contains("paid 9500"), "no request holds the file's words, nor its extraction's"); // the case's ledger entries name its sha256
+    let meta = ok(&app, "GET", &format!("/api/v2/evidence/uploads/{sha}"), ANALYST, None).await;
+    assert_eq!(meta["extraction"]["statements"][0]["text"], "MULEV00 paid 9500.", "the analyst still reads it");
+    std::env::set_var("RUSETECT_AI_EVIDENCE_UPLOADS", "1");
 
     // access: viewer and channel 403, no key 401, a nonce is required, bad bodies 422, an unknown case 404; none reaches the model
     let p = mock(vec![]);
@@ -194,6 +221,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert!(format!("{:?}", seen[0].messages).contains(&sha), "the linked upload is named in the request");
     let results = format!("{:?}", seen[1].messages.last().unwrap().parts);
     assert!(results.contains("only GET") && results.contains("unknown tool approve"), "{results}");
+    assert!(results.contains("paid 9500"), "with the sign-off the model reads the saved extraction: {results}");
     assert!(entries.iter().all(|e| e["type"] != "ai_report" || e["action"] == "create"), "the injection approved nothing");
     let base = format!("/api/v2/ai/reports/{id}");
     // a report quotes upload extractions and may be an STR draft: only an analyst or supervisor reads or exports it
@@ -311,6 +339,7 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
         std::env::remove_var("RUSETECT_AI_REPORT_TTL_DAYS");
     }
     let _ = std::fs::remove_dir_all(dir);
+    std::env::remove_var("RUSETECT_AI_EVIDENCE_UPLOADS");
     std::env::remove_var("RUSETECT_ANALYST_KEYS");
 }
 

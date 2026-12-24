@@ -1,6 +1,9 @@
 import {describe, it, expect, beforeEach} from "vitest";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
 import {calls, reply, reset} from "./setup";
 import {ApiError, setKey} from "../src/lib/api";
+import {FileRow} from "../src/workspace/EvidenceFiles";
 import {declaredType, deleteFile, evidenceError, extract, fileName, getContent, listFiles, sizeText, uploadFile} from "../src/lib/evidenceFiles";
 
 beforeEach(reset);
@@ -41,6 +44,20 @@ describe("calls", () => {
   });
 });
 
+describe("a file while uploads may not reach AI", () => {
+  const f = {sha256: "ab".repeat(32), size: 5, media_type: "text/csv", case_id: "INV-1", uploaded_by: "asha", uploaded_at: "2026-12-14T09:00:00Z", expires_at: "2027-03-14T09:00:00Z",
+    extraction: {limitations: [], statements: [{id: "s1", type: "fact", text: "Kept statement.", citations: []}]}};
+  const html = (ai: boolean) => renderToStaticMarkup(createElement(FileRow, {f, caseId: "INV-1", write: true, ai, canDelete: true, onDeleted: async () => {}}));
+  it("disables only the extraction and still shows the saved one, without saying reports use it", () => {
+    expect(html(false)).toMatch(/data-ef-ask="true" disabled=""/);
+    expect(html(false)).not.toMatch(/data-ef-dl="true" disabled/);
+    expect(html(false)).toContain("Kept statement.");
+    expect(html(false)).not.toContain("report drafts can use it");
+    expect(html(true)).not.toMatch(/data-ef-ask="true" disabled/);
+    expect(html(true)).toContain("report drafts can use it");
+  });
+});
+
 describe("evidenceError", () => {
   const said = async (status: number, body: unknown) => {
     reply(status, body);
@@ -58,6 +75,7 @@ describe("evidenceError", () => {
     [404, {detail: "no such upload"}, "gone", /expired or was deleted/],
     [422, {detail: "the file is empty"}, "error", /the file is empty/],
     [503, {ai: "not_configured"}, "policy", /AI is not configured/],
+    [422, {detail: {code: "ai_uploads_off", detail: "x"}}, "policy", /Nothing was sent.*legal and privacy approval.*administrator.*RUSETECT_AI_EVIDENCE_UPLOADS=1/],
     [422, {detail: {code: "pii_unredactable", detail: "x"}}, "policy", /bank has not allowed it.*Nothing was sent/],
     [422, {detail: {code: "ai_route_capability", detail: "x"}}, "policy", /multimodal model/],
   ])("%i %j is %s", async (status, body, kind, text) => {
