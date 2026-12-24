@@ -3,13 +3,14 @@
 // each), comments and evidence. Closing takes two people: the requester's Approve and Reject are off, and the server enforces it too.
 import {useCallback, useEffect, useRef, useState, type FormEvent} from "react";
 import {api, getKey} from "../lib/api";
-import {CHAIN_NOTE, PRIOS, STAGES, actionBody, caseLedger, closureGate, enc, fetchAudit, postAction, seedAccounts, shortTime, slaOf, timeline, voidLabel, voidedSeqs, words, type Audit, type Inv, type Me} from "../lib/cases";
+import {CHAIN_NOTE, PRIOS, STAGES, actionBody, actorOf, caseLedger, closureGate, enc, fetchAudit, postAction, seedAccounts, shortTime, slaOf, timeline, voidLabel, voidedSeqs, words, type Audit, type Inv, type Me} from "../lib/cases";
 import {money} from "../lib/alerts";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
 import {Evidence} from "./Evidence";
+import {EvidenceFiles} from "./EvidenceFiles";
 import {NarrativePanel, focusKey} from "./Assistant";
 import {PrioPill, Progress, SlaPill, StatusPill, fail} from "./CasePills";
 
@@ -17,11 +18,8 @@ type Data = {inv: Inv; alerts: Inv[]; auditSource: string; auditEntries: any[]};
 
 const Band = ({band}: {band?: string}) => (band ? <span className={`pill p-${band}`}>{band}</span> : <span className="muted">n/a</span>);
 
-function Actions({inv, free, msg, setMsg, onSaved}: {inv: Inv; free: string[]; msg: string; setMsg: (m: string) => void; onSaved: () => Promise<void>}) {
+function Actions({inv, me, free, msg, setMsg, onSaved}: {inv: Inv; me: Me; free: string[]; msg: string; setMsg: (m: string) => void; onSaved: () => Promise<void>}) {
   const s = useStore(session);
-  // in demo mode the session store does not follow the chosen key, so ask the server who it is (a new key remounts the section)
-  const [me, setMe] = useState<Me>(null);
-  useEffect(() => { if (getKey()) api("/v2/whoami").then(setMe, () => setMe(null)); }, []);
   const people = s.demoAnalysts.filter((k) => k.role === "analyst" || k.role === "supervisor");
   const {closed, pending, isRequester, canReopen} = closureGate(inv, me);
   const cl = inv.closure || {};
@@ -101,6 +99,9 @@ export default function Case({id}: {id: string}) {
   const [d, setD] = useState<Data | {error: string; notFound: boolean} | null>(null);
   const [extra, setExtra] = useState<{txns: Map<string, any>; audit: Audit | null; free: string[]} | null>(null);
   const [msg, setMsg] = useState(""); // one message line for the actions and the comment form (#ws-msg)
+  // in demo mode the session store does not follow the chosen key, so ask the server who it is (a new key remounts the section)
+  const [me, setMe] = useState<Me>(null);
+  useEffect(() => { if (getKey()) api("/v2/whoami").then(setMe, () => setMe(null)); }, []);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
@@ -189,7 +190,7 @@ export default function Case({id}: {id: string}) {
             <div className="table-wrap"><table><thead><tr><th scope="col" className="r">Seq</th><th scope="col">Time (UTC)</th><th scope="col">Analyst</th><th scope="col">Action</th>
               <th scope="col">Status</th><th scope="col">Hash</th></tr></thead>
               <tbody>{ledger.map((e) => (
-                <tr key={e.seq} data-focus={`ledger-${e.seq}`}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{e.analyst ?? <span className="muted">system</span>}</td>
+                <tr key={e.seq} data-focus={`ledger-${e.seq}`}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{actorOf(e) ?? <span className="muted">system</span>}</td>
                   <td>{words(e.action || e.type)}{!e.case_id && <> <span className="small muted mono">{e.alert_id}</span></>}</td>
                   <td>{words(e.status ?? e.decision ?? "")}{voidLabel(voided, e.seq) && <> <span className="pill p-bad">{voidLabel(voided, e.seq)}</span></>}</td>
                   <td className="mono small" title={e.hash}>{String(e.hash).slice(0, 16)}…</td></tr>))}</tbody></table></div>
@@ -197,10 +198,12 @@ export default function Case({id}: {id: string}) {
         </div>
         <div className="ws-col">
           <section className="card" aria-labelledby="ws-x"><div className="card-h"><h2 id="ws-x">Actions</h2></div>
-            <Actions key={`${inv.status}:${(inv.history || []).length}`} inv={inv} free={free} msg={msg} setMsg={setMsg} onSaved={load} /></section>
+            <Actions key={`${inv.status}:${(inv.history || []).length}`} inv={inv} me={me} free={free} msg={msg} setMsg={setMsg} onSaved={load} /></section>
           <Comments inv={inv} setMsg={setMsg} onSaved={load} />
           <section className="card" aria-labelledby="ws-e"><div className="card-h"><h2 id="ws-e">Evidence and attachments</h2></div>
-            <p className="small muted">The backend stores no files, so file upload is not supported. The attachments of an investigation are the signed evidence packs of its alerts.</p>
+            <EvidenceFiles key={inv.case_id} caseId={inv.case_id} me={me} onSaved={load} />
+            <h3>Signed evidence packs</h3>
+            <p className="small muted">One pack for each alert of this investigation.</p>
             <ul className="ev-list">{alerts.filter((a) => !a.missing).map((a) => <Evidence key={a.alert_id} id={a.alert_id} />)}</ul></section>
         </div>
       </div>

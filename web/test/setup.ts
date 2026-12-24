@@ -17,6 +17,6 @@ export function reset() {
     const a = answers.shift();
     if (!a) throw new Error(`no answer queued for ${url}`);
     if (a instanceof Error) throw a;
-    return {ok: a.status >= 200 && a.status < 300, status: a.status, statusText: "x", text: async () => (a.body === undefined ? "" : JSON.stringify(a.body))} as Response;
+    return {ok: a.status >= 200 && a.status < 300, status: a.status, statusText: "x", text: async () => (a.body === undefined ? "" : JSON.stringify(a.body)), blob: async () => new Blob([String(a.body)])} as Response;
   }) as any;
 }

@@ -6,20 +6,36 @@ the AI gateway questions about it. Code: `crates/rusetect-server/src/evidence.rs
 unit tests in both files.
 
 Storage and retention policy are Parth's decision. The code ships safe, configurable defaults: uploads are **off**
-until storage is configured, refused until an encryption key is set, and deleted after 30 days.
+until storage is configured, refused until an encryption key is set, and deleted after 90 days.
 
 ## Routes
 
 | Route | Role | What it does |
 |---|---|---|
 | `POST /api/v2/evidence/uploads` | analyst or supervisor, `X-Nonce` | Stores a file sent as a multipart `file` field (optional `case_id` field) or as the raw body (`?case_id=`). `201` with the metadata |
+| `GET /api/v2/evidence/uploads?case_id=` | any role | A case's stored files, newest first, at most 200: `{configured, limit_bytes, files, more, unreadable}`, `files` holding the metadata below (`extraction` for an analyst or supervisor only), `more` true when the list was cut, `unreadable` counting files that failed to decrypt. Without storage: `200 {"configured": false, "files": []}` |
 | `GET /api/v2/evidence/uploads/{sha256}` | any role | Metadata: `sha256, size, media_type, case_id, uploaded_by, uploaded_at, expires_at, backend, label`, and `extraction` (the last AI extraction, labelled `extracted_unverified`) once there is one, for an analyst or supervisor only (it quotes the content) |
 | `GET /api/v2/evidence/uploads/{sha256}/content` | analyst or supervisor | The file, as an attachment |
-| `DELETE /api/v2/evidence/uploads/{sha256}` | supervisor, `X-Nonce` | Deletes the file and its metadata |
+| `DELETE /api/v2/evidence/uploads/{sha256}` | supervisor, `X-Nonce` | Deletes the file, its metadata and its case links |
 | `POST /api/v2/ai/evidence/{sha256}/extract` | analyst or supervisor, `X-Nonce` | Asks the multimodal route a question about the file ([AI.md](AI.md) section 7); the answer is also kept in the metadata as `extraction`, which AI reports on the case read (section 8) |
 
-Roles are checked by the gate and again in each handler, so demo mode is covered too. Every route answers
-`503 {"evidence": "not_configured"}` while no storage is configured.
+Roles are checked by the gate and again in each handler, so demo mode is covered too. While no storage is
+configured the list answers `configured: false` and every other route `503 {"evidence": "not_configured"}`.
+
+## Screens
+
+The case page (`#/investigations/{id}`, card "Evidence and attachments"; `web/src/workspace/EvidenceFiles.tsx`,
+`web/src/lib/evidenceFiles.ts`) uploads, downloads, deletes and extracts.
+
+- The list comes from the store (`?case_id=`), not from the audit ledger, which is one process's memory.
+- Identical content keeps its first upload's case, so when that is another case the page says AI reports link the file
+  there. File names are not stored; a download is named after the sha256.
+- The upload sends the file as the raw body with the type the browser declares. A `.csv` name is declared as `text/csv`,
+  because Windows browsers call it `application/vnd.ms-excel`; the server still decides from the content.
+- Files are never previewed. Extracted statements are shown as text under a permanent "AI-extracted, unverified" label,
+  each quote marked as found at its cited page or line, or not verified.
+- Without storage, or without the encryption key, the page says so when it opens and the upload is disabled. Viewers see
+  the list with the controls disabled; only a supervisor can delete.
 
 ## What is accepted
 
@@ -32,7 +48,8 @@ Roles are checked by the gate and again in each handler, so demo mode is covered
   has its own body limit (8 MB plus room for multipart headers); every other route keeps the server's 2 MB.
 - **Id.** The SHA-256 of the content, so the same file uploaded twice is one upload (the second refreshes its
   metadata and retention).
-- **Case link.** An optional `case_id`, checked to be a plain id; it is recorded, not checked against open cases.
+- **Case link.** An optional `case_id`, checked to be a plain id; it is recorded, not checked against open cases. Each
+  upload with one links the file to that case in the store (see Case links).
 - **No rendering.** The server never renders, converts or thumbnails an upload. Content is served only as an attachment
   (`Content-Disposition: attachment`) with the detected type, `X-Content-Type-Options: nosniff`, a
   `Content-Security-Policy: sandbox` header and `Cache-Control: no-store`. The only parsing is lopdf reading PDF page
@@ -49,6 +66,21 @@ Roles are checked by the gate and again in each handler, so demo mode is covered
 `RUSETECT_UPLOAD_DIR` wins when both are set. A directory that cannot be created, or `redis` without a Redis URL,
 leaves uploads off with one stderr line.
 
+## Case links
+
+Each upload with a `case_id` writes one link of its own, so concurrent uploads cannot lose each other's, and a file
+uploaded for two cases is listed in both. A link holds the file's sha256, a SHA-256 of the case id and a time, not
+encrypted.
+
+- Filesystem: a marker file `{sha256}.{case hash}.link`. It is swept once it is past the retention and its file is gone.
+- Redis: a hash `{prefix}evidence:case:{case hash}` for each case and a set `{prefix}evidence:{sha256}.cases` for each
+  file. Uploading the content again, for any case, restarts the retention of all its links.
+- An upload whose link cannot be written answers `503`, although the content may already be stored: send it again.
+- A link is not listed when its file is gone, when it is older than the stored `uploaded_at` (the file was deleted and
+  later uploaded again elsewhere), or when it is older than the case: without Redis, or after a demo reset, case numbers
+  start again, and an earlier case's files must not appear on a new case with its number.
+- Files stored before links existed are listed after they are uploaded again.
+
 ## Encryption at rest
 
 - AES-256-GCM (the RustCrypto `aes-gcm` crate, Apache-2.0 or MIT) with `RUSETECT_UPLOAD_KEY`: 32 bytes in standard
@@ -63,13 +95,14 @@ leaves uploads off with one stderr line.
 
 ## Retention
 
-`RUSETECT_UPLOAD_TTL_DAYS`, default 30 (a value that is not a whole number from 1 keeps the default, with one stderr
+`RUSETECT_UPLOAD_TTL_DAYS`, default 90 (a value that is not a whole number from 1 keeps the default, with one stderr
 line). Redis deletes expired keys itself. On the filesystem a file older than the retention (by modification time) is
 deleted on access, by a sweep at start-up and by a sweep on every upload. The sweep deletes only the store's own names
-(`{sha256}.bin`, `{sha256}.meta` and `.{sha256}.*` temporary files), never other files in the directory. A supervisor
-can delete an upload at any time (`DELETE`, ledgered as `evidence_delete`). Saving an extraction rewrites the metadata,
-which restarts its own expiry, so the content decides: once the content has expired or been deleted the upload is gone
-(`404`, and AI reports no longer link it) even while its metadata is still stored, until that expires too.
+(`{sha256}.bin`, `{sha256}.meta`, `{sha256}.{case hash}.link` and `.{sha256}.*` temporary files), never other files in
+the directory. A supervisor can delete an upload at any time (`DELETE`, ledgered as `evidence_delete`). Saving an
+extraction rewrites the metadata, which restarts its own expiry, so the content decides: once the content has expired or
+been deleted the upload is gone (`404`, and AI reports no longer link it) even while its metadata is still stored, until
+that expires too.
 
 Uploading identical content again (same sha256) keeps the first upload's `uploaded_by`, `case_id` and `uploaded_at`;
 the new upload is still ledgered with its own uploader and case. The stored copy is rewritten, so its retention restarts
@@ -96,15 +129,15 @@ extracted text enters the ledger.
   500 pages, at most 32 MB of page text in total (many pages can share one content stream). When a limit trips, or the
   text cannot be read, no quote is checked: every quote is `location_unverified` and `limitations` says why.
 
-## Decisions pending for Parth
+## Decisions for Parth
 
-1. **Storage over 4 MB on Vercel.** Redis caps uploads at 4 MB and Vercel's body limit is 4.5 MB. Larger files need an
-   object store (for example Vercel Blob or S3 with signed direct uploads) behind the `BlobStore` trait, or the
-   standalone deployment.
-2. **Retention period.** 30 days is a placeholder; set `RUSETECT_UPLOAD_TTL_DAYS` to what the bank's record-keeping and
-   data-minimisation rules require.
-3. **Legal and privacy sign-off before uploads reach an external provider.** Until the bank's privacy officer approves
-   it, leave `RUSETECT_AI_ALLOW_PII` empty: text is redacted, and PDFs and images are refused rather than sent.
+1. **Storage over 4 MB on Vercel.** Cloudflare R2 approved by Parth 2026-12-13, not built yet. Redis caps uploads at
+   4 MB and Vercel's body limit is 4.5 MB. Larger files need an object store (R2, with signed direct uploads) behind the
+   `BlobStore` trait, or the standalone deployment.
+2. **Retention period.** Decided by Parth: 90 days by default, and an administrator sets `RUSETECT_UPLOAD_TTL_DAYS` to
+   what the bank's record-keeping and data-minimisation rules require.
+3. **Legal and privacy sign-off before uploads reach an external provider.** Pending. Until the bank's privacy officer
+   approves it, leave `RUSETECT_AI_ALLOW_PII` empty: text is redacted, and PDFs and images are refused rather than sent.
 4. **Key management.** One static key from the environment; a KMS or rotation with re-encryption is not built.
 
 ## Known limits
@@ -114,3 +147,8 @@ extracted text enters the ledger.
   caps if uploads come from outside the bank.
 - Images cannot be checked: every quote from an image is `location_unverified`.
 - The filesystem backend relies on file modification times; a copy that resets them extends retention.
+- Files stored before case links existed have no link, so no case lists them until they are uploaded again.
+- A delete that races a re-upload of the same file can leave it stored but in no case's list until it is uploaded again
+  or expires. An upload whose case link cannot be saved answers `503`, and the file stays stored until a retry or expiry.
+- Listing reads each file's metadata in turn (two Redis round trips a file), so a case with hundreds of files lists
+  slowly on a distant Redis.
