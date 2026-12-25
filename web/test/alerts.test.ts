@@ -1,9 +1,18 @@
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, replyError, reset} from "./setup";
 import {setKey} from "../src/lib/api";
 import {appendRows, caseMap, decide, decisionMessage, listPath, nextSort, reviewGate, timelineRows, toRow, triageBody, versionOf, PAGE} from "../src/lib/alerts";
+import {PackView} from "../src/workspace/Evidence";
 
 beforeEach(reset);
+
+it("the evidence view says when audit entries were left out of the pack", () => {
+  const html = (o: any) => renderToStaticMarkup(createElement(PackView, {id: "L1", pack: {pack_hash: "ab", ...o}}));
+  expect(html({refused_audit_entries: [4, 9]})).toContain("2 audit log entries about this alert were changed or removed in the store and are not in the evidence pack.");
+  expect(html({})).not.toContain("changed or removed");
+});
 
 const alert = (o: any = {}) => ({alert_id: "A1", status: "open", actions: [], block_approvals: [], demo: true, workflow: {}, payment: {to_bank: "0300", to_account: "COLL01"}, ...o});
 
@@ -105,8 +114,8 @@ describe("decide", () => {
 });
 
 describe("timeline and triage", () => {
-  it("labels an entry an alert_action_void entry names, with its reason", () => {
-    const rows = timelineRows([{seq: 1, type: "analyst_action"}, {seq: 2, type: "analyst_action"}, {seq: 3, type: "alert_action_void", voided_seqs: [2], reason: "stale_alert_version"}]);
+  it("labels an entry an alert_action_void entry names, with its reason, and not another process's entry with the same seq", () => {
+    const rows = timelineRows([{seq: 2, hash: "a", type: "analyst_action"}, {seq: 2, hash: "b", type: "analyst_action"}, {seq: 3, hash: "c", type: "alert_action_void", voids: ["b"], voided_seqs: [2], reason: "stale_alert_version"}]);
     expect(rows.map((r) => r.voided)).toEqual([null, "voided (stale_alert_version)", null]);
   });
   it("sends only what changed", () => {

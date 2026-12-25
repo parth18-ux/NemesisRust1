@@ -34,7 +34,7 @@ configured the list answers `configured: false` and every other route `503 {"evi
 The case page (`#/investigations/{id}`, card "Evidence and attachments"; `web/src/workspace/EvidenceFiles.tsx`,
 `web/src/lib/evidenceFiles.ts`) uploads, downloads, deletes and extracts.
 
-- The list comes from the store (`?case_id=`), not from the audit ledger, which is one process's memory.
+- The list comes from the store (`?case_id=`), not from the audit ledger, which also has files that were deleted or have expired.
 - Identical content keeps its first upload's case, so when that is another case the page says AI reports link the file
   there. File names are not stored; a download is named after the sha256.
 - The upload sends the file as the raw body with the type the browser declares. A `.csv` name is declared as `text/csv`,

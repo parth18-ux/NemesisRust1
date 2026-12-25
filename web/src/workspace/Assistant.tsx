@@ -5,7 +5,7 @@
 // GET /api/v2/ai/status exists and says "AI not configured" when the server says so.
 import {useEffect, useRef, useState, type FormEvent} from "react";
 import {api, ApiError} from "../lib/api";
-import {COMMENT_MAX, NOTICE, TEMPLATE_LABEL, TYPE_LABEL, acceptText, aiStatus, enc, postAction, sourceLink, statementsOf, words, type AiStatus} from "../lib/cases";
+import {COMMENT_MAX, NOTICE, TEMPLATE_LABEL, TYPE_LABEL, acceptText, aiStatus, enc, ledgerKey, postAction, sourceLink, statementsOf, words, type AiStatus} from "../lib/cases";
 import {toast} from "../lib/toast";
 import {setOpen} from "../lib/copilot";
 import {useRoute} from "../lib/router";
@@ -71,7 +71,7 @@ export function NarrativePanel({caseId, onAccepted}: {caseId: string; onAccepted
   const [n, setN] = useState<Record<string, any> | null>(null);
   const [state, setState] = useState<"idle" | "busy" | {error: string}>("idle");
   const [text, setText] = useState("");
-  const [msg, setMsg] = useState<{ok: boolean; text: string; seq?: number} | null>(null);
+  const [msg, setMsg] = useState<{ok: boolean; text: string; key?: string} | null>(null);
   const [saving, setSaving] = useState(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -95,7 +95,7 @@ export function NarrativePanel({caseId, onAccepted}: {caseId: string; onAccepted
       const h = (inv.history || []).at(-1) || {};
       toast(`${caseId}: draft accepted into a comment (ledger #${h.ledger_seq})`);
       if (!live.current) return;
-      setMsg({ok: true, seq: h.ledger_seq, text: `Accepted by ${h.analyst} as a case comment: ledger entry #${h.ledger_seq} (hash ${String(h.ledger_hash).slice(0, 12)}…). `});
+      setMsg({ok: true, key: ledgerKey(h.ledger_seq, h.ledger_hash), text: `Accepted by ${h.analyst} as a case comment: ledger entry #${h.ledger_seq} (hash ${String(h.ledger_hash).slice(0, 12)}…). `});
       onAccepted?.(inv);
     } catch (err) { if (live.current) setMsg({ok: false, text: `Not saved: ${fail(err)}`}); } finally { if (live.current) setSaving(false); }
   };
@@ -120,7 +120,7 @@ export function NarrativePanel({caseId, onAccepted}: {caseId: string; onAccepted
             <div className="row-btns"><button className="btn primary" type="submit" data-nr-accept disabled={saving}>Accept into case comment</button>
               <span className="small muted">Recorded as an analyst action in the hash-chained ledger.</span></div>
             <div className="nr-msg" role="status" aria-live="polite">
-              {msg && (msg.ok ? <p className="msg ok">{msg.text}<a href={`#/investigations/${enc(caseId)}?focus=ledger-${msg.seq}`}>See it in the audit history</a>.</p>
+              {msg && (msg.ok ? <p className="msg ok">{msg.text}<a href={`#/investigations/${enc(caseId)}?focus=${msg.key}`}>See it in the audit history</a>.</p>
                 : <p className="msg err" role="alert">{msg.text}</p>)}</div>
           </form></>}
       </div>

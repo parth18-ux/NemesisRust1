@@ -40,26 +40,26 @@ python3 -B tools/standalone_restore.py --self-test
 ```
 
 The drill refuses a binary whose parent directory is not named `release` unless `--allow-debug` is passed, and
-records the server revision, the Rust profile and that flag in its output. `server_revision` is `git rev-parse HEAD`
-of the checkout the drill ran from; the binary is not checked against it. `pass` means every `require()` check in
-the drill passed; audit continuity is not one of those checks and remains the known gap below.
+records the server revision, the Rust profile and that flag in its output. `server_revision` is the commit of the
+checkout the drill ran from, with `-dirty` after it when the checkout had changes that were not committed; the binary is
+not checked against it. `pass` means every `require()` check in the drill passed.
 
 The drill starts private services on loopback, ingests the bundled payment fixture, records an analyst hold,
 copies a Redis snapshot into a fresh store, then starts a fresh application process with the same signing seed.
-It checks stored decisions, alert and action persistence, idempotent replays, role enforcement and both signatures.
+It checks stored decisions, alert and action persistence, idempotent replays, role enforcement and both signatures. It
+also checks that the restored audit log is the same and still valid, and that the evidence pack is the same, with the same
+`pack_hash`.
 The drill uses temporary credentials and cleans up its processes and data directories. See the recorded run in
 [results/standalone_restore.json](../results/standalone_restore.json).
 
 For an operational restore, preserve the Redis data and signing seed separately. Restore the entire Redis prefix
 from a consistent snapshot or your provider's supported backup into an isolated destination. Check the stored
-sequence, durable ledger, a sampled alert and an identical replay before switching traffic. Retain the original
-signed evidence pack and signing public key with exported reports. Redis restores the alert data and live
-decision ledger.
+sequence, durable ledger, `total` and `chain_valid` of `GET /api/v2/audit`, a sampled alert and an identical replay before switching traffic. Retain the original
+signed evidence pack and signing public key with exported reports. Redis restores the alert data, the live
+decision ledger and the audit log.
 
-Known gap, not a pass: audit continuity does not survive a restore. The audit log lives in the server process,
-not in Redis, so the recorded run shows `app_audit_entries_after` and `evidence_audit_entries_after` at 0 and
-`regenerated_pack_hash_unchanged` false. A pack regenerated after the restore carries no
-audit entries and has a different hash; only the original signed pack keeps that audit record.
+What a restore does not bring back: anything written after the snapshot was taken, and audit entries that were never
+stored because Redis was down when the process ended ([live.md](live.md), "The audit log").
 
 ## Understand the measurements
 

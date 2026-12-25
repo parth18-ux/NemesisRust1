@@ -3,6 +3,7 @@
 // shown is read from an API answer; the model facts (L1 threshold, feature names, code tables) come from the committed
 // service/models/cascade_config.json, never typed here.
 import cascade from "../../../service/models/cascade_config.json";
+import {voidReasons} from "./api";
 
 export const PAGE = 50;
 export const FILTERS = ["account", "bank", "band", "source", "typology", "min_amount", "max_amount", "from", "to"] as const;
@@ -93,8 +94,8 @@ export function reasonRows(reasons: any[] | undefined) {
 
 /** A ledger entry's void label ("voided (reason)") when an alert_action_void entry names it, else null. */
 export function timelineRows(entries: any[]) {
-  const voided = new Map<number, string>(entries.flatMap((e) => (e.type === "alert_action_void" ? e.voided_seqs || [] : []).map((q: number) => [q, e.reason] as [number, string])));
-  return entries.map((e) => ({e, voided: voided.has(e.seq) ? `voided (${voided.get(e.seq)})` : null}));
+  const voided = voidReasons(entries);
+  return entries.map((e) => ({e, voided: voided.has(e.hash) ? `voided (${voided.get(e.hash)})` : null}));
 }
 
 // ---- scoring

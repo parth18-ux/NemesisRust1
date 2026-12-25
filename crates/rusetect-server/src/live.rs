@@ -30,7 +30,8 @@
 //! state mutex is held only for the in-process part (drift, PRAMAAN, desk alert and chain); a decision that is not
 //! `allow` holds `ledger_order` from before that lock through the commit, so live:ledger receives the desk's hash chain in
 //! order. Lock order: ledger_order, then state; alert_io, then state. Per event: four Redis round trips (claim and seq,
-//! account-state read, account-state write with pair window, commit). Memory mode stays one locked call.
+//! account-state read, account-state write with pair window, commit), and one for the audit log when the event is chained
+//! (audit.rs). Memory mode stays one locked call.
 use crate::inputs::{unscored, AssessIn};
 use crate::scale::{redis_state::RedisState, worker::{abstain, score_one}};
 use crate::{assess, check_auth_request, header, parse_obj, payment_of, require_reader, AppRef, AppState, ApiError, PyJson};
@@ -43,11 +44,11 @@ use indexmap::IndexMap;
 use rusetect::context_rules::RULESET_VERSION;
 use rusetect::engine::{decision_rank, DECISIONS, NOT_SCORED};
 use rusetect::pyfmt::{jf, py_round, utc_now_z};
-use rusetect::review::{hash_obj, ReviewDesk};
+use rusetect::review::{evidence_pack, hash_obj, ReviewDesk};
 use rusetect::{paths, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
@@ -209,6 +210,9 @@ pub fn verify_signature(secrets: &[&[u8]], ts: Option<&str>, sig: Option<&str>, 
     if good { Ok(()) } else { Err(ApiError::new(401, "bad signature")) }
 }
 
+/// The longest a connection to the store may take to open, and one command on it to answer.
+pub(crate) const STORE_LIMIT: Duration = Duration::from_secs(5);
+
 pub struct Durable {
     client: redis::Client,
     px: String,
@@ -236,13 +240,49 @@ pub struct Durable {
     indexed_alerts: bool,
     /// This instance's copy of the list rows of `live:alerts`.
     listing: Mutex<Listing>,
+    /// The stored audit log (audit.rs).
+    pub(crate) audit: crate::audit::Store,
 }
 
 /// Thin rows of every live alert at the cached revision and its write marker.
 #[derive(Default)]
 struct Listing {
     cursor: Option<(u64, String)>,
-    rows: std::collections::BTreeMap<String, Arc<Value>>,
+    rows: BTreeMap<String, Arc<Value>>,
+    /// account -> ids of the alerts that name it as payer or payee
+    by_account: HashMap<String, BTreeSet<String>>,
+}
+
+fn accounts(row: &Value) -> impl Iterator<Item = &str> {
+    ["from_account", "to_account"].into_iter().filter_map(|k| row["payment"][k].as_str())
+}
+
+impl Listing {
+    /// Set (or, with None, take out) the row of alert `id`.
+    fn set(&mut self, id: String, row: Option<Value>) {
+        if let Some(old) = self.rows.remove(&id) {
+            for acct in accounts(&old) {
+                if let Some(ids) = self.by_account.get_mut(acct) {
+                    ids.remove(&id);
+                    if ids.is_empty() {
+                        self.by_account.remove(acct);
+                    }
+                }
+            }
+        }
+        if let Some(row) = row {
+            for acct in accounts(&row) {
+                self.by_account.entry(acct.to_string()).or_default().insert(id.clone());
+            }
+            self.rows.insert(id, Arc::new(row));
+        }
+    }
+
+    /// The ids of the other alerts that share an account with alert `a`, in order.
+    fn linked(&self, a: &Value) -> Vec<Value> {
+        let ids: BTreeSet<&String> = accounts(a).filter_map(|acct| self.by_account.get(acct)).flatten().collect();
+        ids.into_iter().filter(|id| a["alert_id"] != id.as_str()).map(|id| json!(id)).collect()
+    }
 }
 
 impl Durable {
@@ -252,7 +292,7 @@ impl Durable {
         Durable { client, px: px.into(), idle: Mutex::new(vec![]), slots: Arc::new(tokio::sync::Semaphore::new(size)), size,
                   reachable: AtomicU8::new(0), eng: OnceLock::new(), stripes: std::array::from_fn(|_| Mutex::new(())),
                   ledger_order: Mutex::new(()), alert_io: RwLock::new(()), fault: AtomicU8::new(0),
-                  indexed_alerts, listing: Mutex::new(Listing::default()) }
+                  indexed_alerts, listing: Mutex::new(Listing::default()), audit: Default::default() }
     }
 
     /// Test hook: make the next commit fail as `fault` describes (see the field).
@@ -274,11 +314,32 @@ impl Durable {
         Ok(self.eng.get_or_init(|| Arc::new(e)).clone())
     }
 
+    /// A new connection, ready within [`STORE_LIMIT`]. The redis crate logs in before a timeout can be set, so a store that
+    /// accepts and never answers would hold it for ever: it opens the connection without credentials (then it sends
+    /// nothing, and TLS starts with the first command), and the login is done here.
     fn connect(&self) -> redis::RedisResult<RedisState> {
         let cfg = self.engine()?.cfg.clone();
-        let con = self.client.get_connection_with_timeout(Duration::from_secs(5))?;
-        con.set_read_timeout(Some(Duration::from_secs(5)))?;
-        con.set_write_timeout(Some(Duration::from_secs(5)))?;
+        let start = Instant::now();
+        let redis::ConnectionInfo { addr, redis: login } = self.client.get_connection_info().clone();
+        let mut con = redis::Client::open(redis::ConnectionInfo { addr, redis: Default::default() })?.get_connection_with_timeout(STORE_LIMIT)?;
+        let limit = |t: Duration| {
+            con.set_read_timeout(Some(t))?;
+            con.set_write_timeout(Some(t))
+        };
+        limit(STORE_LIMIT.saturating_sub(start.elapsed()).max(Duration::from_millis(1)))?;
+        if let Some(password) = &login.password {
+            let auth = |c: &mut redis::Connection, user: &Option<String>| redis::cmd("AUTH").arg(user).arg(password).query::<()>(c);
+            match auth(&mut con, &login.username) {
+                // a Redis before version 6 knows no user names
+                Err(e) if login.username.is_some() && e.to_string().contains("wrong number of arguments") => auth(&mut con, &None)?,
+                r => r?,
+            }
+        }
+        if login.db != 0 {
+            redis::cmd("SELECT").arg(login.db).query::<()>(&mut con)?;
+        }
+        con.set_read_timeout(Some(STORE_LIMIT))?;
+        con.set_write_timeout(Some(STORE_LIMIT))?;
         Ok(RedisState::new(con, cfg, &self.px))
     }
 
@@ -319,6 +380,11 @@ impl Durable {
     /// One command on the pool, outside the scoring path (the AI gateway's config and token counters, ai_ops.rs).
     pub(crate) fn with_con<T>(&self, mut f: impl FnMut(&mut redis::Connection) -> redis::RedisResult<T>) -> redis::RedisResult<T> {
         self.run(true, |st| f(&mut st.con))
+    }
+
+    /// The last command in this instance could not reach the store.
+    pub(crate) fn down(&self) -> bool {
+        self.reachable.load(Ordering::Relaxed) == 2
     }
 
     /// `k` under this store's key prefix (RUSETECT_REDIS_PREFIX).
@@ -432,14 +498,11 @@ impl Durable {
                     .query(&mut st.con)
             }).map_err(store_err)?;
             if reset != 0 {
-                ix.rows.clear();
+                *ix = Listing::default();
             }
             for (id, v) in changed {
-                if let Some(a) = v.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
-                    ix.rows.insert(id, Arc::new(list_row(&a)));
-                } else {
-                    ix.rows.remove(&id);
-                }
+                let row = v.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()).map(|a| list_row(&a));
+                ix.set(id, row);
             }
             if reset != 0 || ix.rows.len() == count {
                 ix.cursor = Some((rev, tip));
@@ -521,7 +584,7 @@ impl Live {
 
     /// Configured and its last command in this instance did not fail to connect (unknown before the first one).
     pub fn durable(&self) -> bool {
-        self.redis.as_ref().is_some_and(|d| d.reachable.load(Ordering::Relaxed) != 2)
+        self.redis.as_ref().is_some_and(|d| !d.down())
     }
 
     pub fn store_json(&self) -> Value {
@@ -537,7 +600,7 @@ fn incomplete() -> ApiError {
     ApiError::new(503, "durable store: the decision is stored but its feed, ledger or alert record is not written yet; retry")
 }
 
-fn store_err(e: redis::RedisError) -> ApiError {
+pub(crate) fn store_err(e: redis::RedisError) -> ApiError {
     ApiError::new(503, format!("durable store unavailable: {e}"))
 }
 
@@ -873,6 +936,25 @@ pub fn with_alert<T>(app: &crate::Shared, id: &str, f: impl FnOnce(&mut AppState
         s.desk.alerts.insert(id.to_string(), a);
     }
     f(&mut s)
+}
+
+/// The evidence pack of an alert. For a live alert it is built from the store only (the alert, the live alerts it shares
+/// an account with, its audit entries), so every instance gives the same pack and a restart does not change it.
+pub(crate) fn evidence(app: &crate::Shared, id: &str) -> Result<Option<Value>, ApiError> {
+    let found = with_alert(app, id, |s| {
+        Ok(match s.desk.alerts.get(id) {
+            Some(a) if !a["event_id"].is_null() => crate::audit::store(s).map(|d| (d, a.clone())).ok_or_else(|| s.desk.evidence(id)),
+            // an alert of /v2/assess exists in this process only, and another process may use its number too
+            _ => Err(s.desk.evidence(id)),
+        })
+    })?;
+    let (d, a) = match found {
+        Ok(x) => x,
+        Err(own) => return Ok(own),
+    };
+    let (audit, refused) = crate::audit::checked(app, &[("alert_id", id)])?;
+    let linked = d.rows()?.linked(&a);
+    Ok(Some(evidence_pack(&a, linked, audit, refused)))
 }
 
 /// The void entry naming an action's desk-chain entries still in the log (a demo reset meanwhile may have dropped
@@ -1339,6 +1421,26 @@ pub(crate) mod tests {
         desk.append(json!({"type": "z2"}));
         att.unwind(&mut desk, "e");
         assert_eq!(desk.log.len(), 2, "seq 2 now has another hash: no void entry");
+    }
+
+    /// The account index of the rows follows every change: a new account, a row taken out, an alert paying itself.
+    #[test]
+    fn linked_alerts_follow_the_rows() {
+        let row = |id: &str, from: &str, to: &str| json!({"alert_id": id, "payment": {"from_account": from, "to_account": to}});
+        let mut ix = Listing::default();
+        for (id, from, to) in [("L3", "A", "P"), ("L1", "B", "P"), ("L2", "P", "C"), ("L4", "D", "D")] {
+            ix.set(id.into(), Some(row(id, from, to)));
+        }
+        let a = row("L3", "A", "P");
+        assert_eq!(ix.linked(&a), [json!("L1"), json!("L2")]);
+        ix.set("L1".into(), Some(row("L1", "B", "Q")));
+        ix.set("L2".into(), None);
+        ix.set("L5".into(), Some(row("L5", "A", "D")));
+        assert_eq!((ix.linked(&a), ix.linked(&row("L4", "D", "D"))), (vec![json!("L5")], vec![json!("L5")]));
+        for id in ["L1", "L3", "L4", "L5"] {
+            ix.set(id.into(), None);
+        }
+        assert!(ix.by_account.is_empty() && ix.rows.is_empty(), "nothing is left behind");
     }
 
     fn get(con: &mut redis::Connection, k: &str) -> Option<String> {

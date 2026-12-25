@@ -784,6 +784,11 @@ fn bad_signing_key_refuses_start_without_naming_it() {
     for v in ["c2hvcnQtc2VjcmV0", "not base64: ~secret~"] {
         assert_eq!(bad(env(v)).unwrap(), "RUSETECT_SIGNING_KEY is not 32 bytes of base64 (openssl rand -base64 32)");
     }
+    // the public keys of earlier signing keys, checked with it
+    let with = |v: &'static str| move |k: &str| Some(if k == "RUSETECT_SIGNING_KEY" { "YmVuY2gtc2lnbmluZy1zZWVkLTAxMjM0NTY3ODlhYmM=" } else { v }.to_string());
+    let public = &*rusetect::security::Signer::from_env().public_b64.leak();
+    assert!(bad(with("")).is_none() && bad(with(public)).is_none());
+    assert_eq!(bad(with("~secret~")).unwrap(), "RUSETECT_SIGNING_PUBLIC_KEYS_PREVIOUS is not a list of Ed25519 public keys in base64");
 }
 
 /// Format hardening and the structuring defence (research/hardened_eval.py, research/structuring_defence.py).

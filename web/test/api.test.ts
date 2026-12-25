@@ -1,6 +1,6 @@
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, replyError, reset} from "./setup";
-import {api, ApiError, onError, pages, all, review, voidedSeqs, publishWarning, setKey, getKey, STALE_ALERT_VERSION, DEMO_ROUTE_REFUSED, type ErrorKind} from "../src/lib/api";
+import {api, ApiError, onError, pages, all, review, voidReasons, publishWarning, setKey, getKey, STALE_ALERT_VERSION, DEMO_ROUTE_REFUSED, type ErrorKind} from "../src/lib/api";
 
 beforeEach(reset);
 
@@ -120,9 +120,9 @@ describe("review", () => {
 });
 
 describe("helpers", () => {
-  it("voidedSeqs maps every voided seq to its reason", () => {
-    const m = voidedSeqs([{seq: 1, type: "alert_action"}, {seq: 5, type: "alert_action_void", voided_seqs: [1, 2], reason: "stale"}]);
-    expect([...m]).toEqual([[1, "stale"], [2, "stale"]]);
+  it("voidReasons maps the hash of every voided entry to its reason", () => {
+    const m = voidReasons([{hash: "a", type: "alert_action"}, {hash: "v", type: "alert_action_void", voids: ["a", "b"], reason: "stale"}]);
+    expect([...m]).toEqual([["a", "stale"], ["b", "stale"]]);
   });
   it("publishWarning only for an unsaved published record", () => {
     expect(publishWarning({warning: "published_record_not_saved"})).toMatch(/Do not decide again/);

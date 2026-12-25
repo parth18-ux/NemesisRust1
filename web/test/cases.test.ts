@@ -1,7 +1,7 @@
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, reset} from "./setup";
 import {setKey} from "../src/lib/api";
-import {TABS, acceptText, actionBody, actorOf, aiStatus, caseLedger, closureGate, createBody, entryText, fetchAudit, postAction, slaOf, sourceLink, tabOf, timeline, voidLabel, voidedSeqs, COMMENT_MAX} from "../src/lib/cases";
+import {TABS, acceptText, actionBody, actorOf, aiStatus, chainState, closureGate, createBody, entryText, fetchAudit, postAction, slaOf, sourceLink, tabOf, timeline, voidLabel, voidReasons, COMMENT_MAX} from "../src/lib/cases";
 
 beforeEach(reset);
 const NOW = Date.parse("2026-01-02T00:00:00Z");
@@ -62,33 +62,28 @@ describe("maker-checker close with two analysts", () => {
 });
 
 describe("ledger and timeline", () => {
-  const entries = [{seq: 1, case_id: "INV-1"}, {seq: 2, alert_id: "A1"}, {seq: 3, alert_id: "A9"},
-    {seq: 4, type: "alert_action_void", alert_id: "A1", voided_seqs: [2], reason: "stale_alert_version"}];
-  it("keeps the case's and its alerts' entries and labels voided ones", () => {
-    expect(caseLedger(entries, "INV-1", ["A1"]).map((e) => e.seq)).toEqual([1, 2, 4]);
-    const v = voidedSeqs(entries);
-    expect([voidLabel(v, 2), voidLabel(v, 1)]).toEqual(["voided (stale_alert_version)", null]);
+  const act = {seq: 2, hash: "a2", at: "2026-01-01T11:00:00Z", type: "alert_action", action: "hold", alert_id: "A1", analyst: "ana"};
+  const lost = {seq: 4, hash: "a4", at: "2026-01-01T11:30:00Z", type: "alert_action_void", alert_id: "A1", voids: ["a2"], reason: "stale_alert_version"};
+  it("labels the entries a void entry names", () => {
+    const v = voidReasons([act, lost]);
+    expect([voidLabel(v, act), voidLabel(v, {...act, hash: "of another process"})]).toEqual(["voided (stale_alert_version)", null]);
   });
-  it("adds the deletes of files uploaded to the case, and names who did what", () => {
-    const up = (seq: number, sha256: string, case_id: string) => ({seq, type: "evidence_upload", sha256, case_id, uploader: "asha"});
-    const del = (seq: number, sha256: string) => ({seq, type: "evidence_delete", sha256, by: "ravi"});
-    const got = caseLedger([del(1, "x"), up(2, "x", "INV-1"), up(3, "y", "INV-2"), del(4, "y"), del(5, "x")], "INV-1", []);
-    expect(got.map((e) => [e.seq, actorOf(e)])).toEqual([[2, "asha"], [5, "ravi"]]);
+  it("names who did what", () => {
     expect([entryText({type: "ai_report", action: "request_approval"}), entryText({type: "case", action: "approve_close"}), entryText({type: "ai_output"})]).toEqual(["AI report: request approval", "approve close", "ai output"]);
-    expect([actorOf({analyst: "a", by: "b"}), actorOf({type: "x", by: "b"})]).toEqual(["a", undefined]);
+    expect([actorOf({type: "evidence_upload", uploader: "asha"}), actorOf({type: "evidence_delete", by: "ravi"}), actorOf({analyst: "a", by: "b"}), actorOf({type: "x", by: "b"})]).toEqual(["asha", "ravi", "a", undefined]);
   });
-  it("walks the audit by the before cursor, oldest first, and reports the chain check", async () => {
-    reply(200, {entries: [{seq: 3}, {seq: 4}], next: 3, total: 4, chain_valid: true});
-    reply(200, {entries: [{seq: 1}, {seq: 2}], next: null, total: 4, chain_valid: true});
-    const a = await fetchAudit();
-    expect(a.entries.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
-    expect([a.chainValid, a.total, calls[1][0]]).toEqual([true, 4, "/api/v2/audit?before=3"]);
-    reply(200, {entries: [], next: null, total: 0, chain_valid: false});
-    expect((await fetchAudit()).chainValid).toBe(false);
+  it("reads the server's chain check in one call: good, bad or not finished", async () => {
+    for (const [valid, text] of [[true, "chain valid"], [false, "chain NOT valid"], [null, "chain check not finished"]] as const) {
+      reply(200, {entries: [{seq: 4}], next: 4, total: 4, chain_valid: valid, chain_checked: 3, chain_signed: true});
+      const a = await fetchAudit();
+      expect(a).toEqual({chainValid: valid, checked: 3, signed: true, total: 4});
+      expect(chainState(a.chainValid)).toBe(text);
+    }
+    expect(calls.length).toBe(3);
   });
   it("merges payments, ledger entries (with void labels), case actions and comments, newest first", () => {
     const alerts = [{alert_id: "A1", payment: {timestamp: "2026-01-01 10:00", amount_paid: 5, payment_currency: "INR", from_bank: "1", from_account: "X", to_bank: "2", to_account: "Y"}}];
-    const txns = new Map([["A1", {timeline: [{seq: 2, at: "2026-01-01T11:00:00Z", type: "alert_action", action: "hold", alert_id: "A1", analyst: "ana"}, {...entries[3], at: "2026-01-01T11:30:00Z"}]}]]);
+    const txns = new Map([["A1", {timeline: [act, lost]}]]);
     const ev = timeline({history: [{at: "2026-01-01T12:00:00Z", action: "opened", analyst: "ana", detail: {title: "T"}}], comments: [{at: "2026-01-01T13:00:00Z", analyst: "ana", text: "<b>x</b>"}]}, alerts, txns, (v, c) => `${v} ${c}`);
     expect(ev.map((e) => e.kind)).toEqual(["comment", "case: opened", "alert action void", "alert action", "payment"]);
     expect(ev[0]).toMatchObject({kind: "comment", text: "<b>x</b>"});
@@ -99,7 +94,7 @@ describe("ledger and timeline", () => {
 
 describe("template narrative", () => {
   it("links each source kind to its page or its in-page row", () => {
-    expect(sourceLink("INV-1", {kind: "ledger", seq: 7})).toEqual({href: "#/investigations/INV-1?focus=ledger-7", label: "ledger #7", focus: "ledger-7"});
+    expect(sourceLink("INV-1", {kind: "ledger", seq: 7, hash: "0123456789ab"})).toEqual({href: "#/investigations/INV-1?focus=ledger-7-01234567", label: "ledger #7", focus: "ledger-7-01234567"});
     expect(sourceLink("INV-1", {kind: "alert", id: "A 1"}).href).toBe("#/alerts/A%201");
     expect(sourceLink("INV-1", {kind: "comment", index: 0}).label).toBe("comment 1");
     expect(sourceLink("INV-1", {kind: "transaction", id: "T1"}).focus).toBe("");

@@ -118,10 +118,19 @@ impl<K: AsRef<str>> Index<K> for ReviewAlerts {
     }
 }
 
+/// The fields of an audit entry that readers look entries up by; the log and its Redis copy are indexed on them.
+pub const INDEXED: [&str; 4] = ["alert_id", "case_id", "event_id", "sha256"];
+
 #[derive(Default)]
 pub struct ReviewDesk {
     pub alerts: ReviewAlerts,
     pub log: Vec<Value>,
+    /// Random id of this log, inside every entry's hash: the chains of several process runs share one store.
+    pub chain: String,
+    /// Entries at the start of `log` that the shared store holds; the rest wait to be written there.
+    pub saved: usize,
+    /// Places in `log` by "field:id" of the [`INDEXED`] fields.
+    places: HashMap<String, Vec<usize>>,
     next_id: u64,
     /// Length and last hash of the log prefix [`verify_new`](Self::verify_new) has already checked.
     verified: (usize, String),
@@ -129,7 +138,7 @@ pub struct ReviewDesk {
 
 impl ReviewDesk {
     pub fn new() -> Self {
-        ReviewDesk { next_id: 1, ..Default::default() }
+        ReviewDesk { next_id: 1, chain: format!("{:016x}", rand::random::<u64>()), ..Default::default() }
     }
 
     pub fn reset(&mut self) {
@@ -140,6 +149,7 @@ impl ReviewDesk {
         let prev = self.log.last().and_then(|e| e["hash"].as_str()).map(String::from).unwrap_or_else(|| "0".repeat(64));
         let mut e = Map::new();
         e.insert("seq".into(), json!(self.log.len() + 1));
+        e.insert("chain".into(), json!(self.chain));
         e.insert("at".into(), json!(utc_now_z()));
         if let Value::Object(m) = event {
             e.extend(m);
@@ -148,8 +158,17 @@ impl ReviewDesk {
         let h = hash_obj(&Value::Object(e.clone()));
         e.insert("hash".into(), json!(h));
         let v = Value::Object(e);
+        for (k, id) in INDEXED.iter().filter_map(|k| Some((k, v[k].as_str()?))) {
+            self.places.entry(format!("{k}:{id}")).or_default().push(self.log.len());
+        }
         self.log.push(v.clone());
         v
+    }
+
+    /// The log entries that name any of `ids` ((an [`INDEXED`] field, its id)), oldest first, found by index.
+    pub fn entries(&self, ids: &[(&str, &str)]) -> Vec<Value> {
+        let places: BTreeSet<usize> = ids.iter().filter_map(|(k, id)| self.places.get(&format!("{k}:{id}"))).flatten().copied().collect();
+        places.into_iter().filter_map(|i| self.log.get(i)).filter(|e| names(e, ids)).cloned().collect()
     }
 
     /// Open an alert for an assessed payment (None when the final decision is Approve).
@@ -296,36 +315,62 @@ impl ReviewDesk {
         true
     }
 
+    /// The evidence pack of an alert, from this desk's alerts and log.
     pub fn evidence(&self, alert_id: &str) -> Option<Value> {
         let a = self.alerts.get(alert_id)?;
-        let accts = |x: &Value| [x["payment"]["from_account"].clone(), x["payment"]["to_account"].clone()];
-        let mine = accts(a);
-        let linked: Vec<Value> = self.alerts.iter().filter(|(k, _)| k.as_str() != alert_id)
-            .filter(|(_, b)| accts(b).iter().any(|x| mine.contains(x))).map(|(k, _)| json!(k)).collect();
-        let audit: Vec<Value> = self.log.iter().filter(|e| e.get("alert_id").and_then(|v| v.as_str()) == Some(alert_id)).cloned().collect();
-        // entries a later void entry names (by hash) did not stand: the pack lists their seqs (signed with it), entries stay as hashed
-        let voided: Vec<&Value> = audit.iter().filter_map(|e| e["voids"].as_array()).flatten().collect();
-        let voided_seqs: Vec<Value> = audit.iter().filter(|e| voided.contains(&&e["hash"])).map(|e| e["seq"].clone()).collect();
-        let mut pack = json!({"alert": a, "linked_alerts": linked, "audit_entries": audit,
-                              "disclaimer": "Draft for compliance review. Risk points are rule outputs, not fraud probabilities."});
-        if !voided_seqs.is_empty() {
-            pack["voided_seqs"] = json!(voided_seqs);
-        }
-        let h = hash_obj(&pack);
-        pack["pack_hash"] = json!(h);
-        Some(pack)
+        Some(evidence_pack(a, linked_alerts(a, self.alerts.values()), self.entries(&[("alert_id", alert_id)]), vec![]))
     }
 }
 
-/// True when `e` chains to `prev` and its hash matches its body; `prev` becomes its hash.
-fn entry_ok(e: &Value, prev: &mut String) -> bool {
+/// The entry names one of `ids`.
+pub fn names(e: &Value, ids: &[(&str, &str)]) -> bool {
+    ids.iter().any(|(k, id)| e[*k] == *id)
+}
+
+/// The ids of the alerts among `alerts` that share an account with `a`.
+pub fn linked_alerts<'a>(a: &Value, alerts: impl Iterator<Item = &'a Value>) -> Vec<Value> {
+    fn accts(x: &Value) -> [&Value; 2] {
+        let p = &x["payment"];
+        [&p["from_account"], &p["to_account"]]
+    }
+    let mine = accts(a);
+    alerts.filter(|b| accts(b).iter().any(|x| mine.contains(x)) && b["alert_id"] != a["alert_id"]).map(|b| b["alert_id"].clone()).collect()
+}
+
+/// The evidence pack of alert `a`: `linked` its [`linked_alerts`], `audit` the entries that name it, `refused` the places
+/// in the stored log of entries that name it and were changed or are gone.
+pub fn evidence_pack(a: &Value, linked: Vec<Value>, audit: Vec<Value>, refused: Vec<u64>) -> Value {
+    // entries a later void entry names (by hash) did not stand: the pack lists them (signed with it), entries stay as hashed.
+    // By hash too: entries of several process runs can share a seq
+    let voids: Vec<&Value> = audit.iter().filter_map(|e| e["voids"].as_array()).flatten().collect();
+    let voided: Vec<&Value> = audit.iter().filter(|e| voids.contains(&&e["hash"])).collect();
+    let mut pack = json!({"alert": a, "linked_alerts": linked, "audit_entries": audit,
+                          "disclaimer": "Draft for compliance review. Risk points are rule outputs, not fraud probabilities."});
+    if !voided.is_empty() {
+        pack["voided_seqs"] = voided.iter().map(|e| e["seq"].clone()).collect();
+        pack["voided_hashes"] = voided.iter().map(|e| e["hash"].clone()).collect();
+    }
+    if !refused.is_empty() {
+        pack["refused_audit_entries"] = json!(refused);
+    }
+    let h = hash_obj(&pack);
+    pack["pack_hash"] = json!(h);
+    pack
+}
+
+/// The hash in `e` matches its body.
+pub fn hash_ok(e: &Value) -> bool {
     let mut body = e.as_object().cloned().unwrap_or_default();
     let h = body.shift_remove("hash");
-    let h = h.as_ref().and_then(|x| x.as_str()).unwrap_or_default();
-    if e["prev"].as_str() != Some(prev.as_str()) || h != hash_obj(&Value::Object(body)) {
+    h.as_ref().and_then(|x| x.as_str()) == Some(hash_obj(&Value::Object(body)).as_str())
+}
+
+/// True when `e` chains to `prev` and its hash matches its body; `prev` becomes its hash.
+pub fn entry_ok(e: &Value, prev: &mut String) -> bool {
+    if e["prev"].as_str() != Some(prev.as_str()) || !hash_ok(e) {
         return false;
     }
-    *prev = h.to_string();
+    *prev = e["hash"].as_str().unwrap_or_default().to_string();
     true
 }
 
@@ -339,8 +384,22 @@ mod tests {
         d.alerts.insert("A1".into(), json!({"alert_id": "A1", "payment": {}, "actions": []}));
         let lost = d.append(json!({"type": "analyst_action", "alert_id": "A1"}));
         d.append(json!({"type": "alert_action_void", "alert_id": "A1", "voids": [lost["hash"]]}));
-        assert_eq!(d.evidence("A1").unwrap()["voided_seqs"], json!([1]));
+        let pack = d.evidence("A1").unwrap();
+        assert_eq!((&pack["voided_seqs"], &pack["voided_hashes"]), (&json!([1]), &json!([lost["hash"]])));
         assert_eq!(d.log.len(), 2, "nothing is removed");
+    }
+
+    #[test]
+    fn entries_are_found_by_alert_case_or_event_in_log_order() {
+        let mut d = ReviewDesk::new();
+        d.append(json!({"type": "a", "alert_id": "A1", "event_id": "e1"}));
+        d.append(json!({"type": "b", "alert_id": "A2"}));
+        d.append(json!({"type": "c", "case_id": "A1"}));
+        d.append(json!({"type": "d", "event_id": "e1"}));
+        let types = |ids: &[(&str, &str)]| d.entries(ids).iter().map(|e| e["type"].as_str().unwrap().to_string()).collect::<String>();
+        assert_eq!((types(&[("alert_id", "A1")]), types(&[("event_id", "e1"), ("alert_id", "A1")]), types(&[("case_id", "A1")])),
+                   ("a".into(), "ad".into(), "c".into()), "each entry once, and a case id is not an alert id");
+        assert!(types(&[("alert_id", "none")]).is_empty());
     }
 
     #[test]

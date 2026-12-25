@@ -15,14 +15,14 @@
 //! * Nothing here decides a payment: an alert's `status` changes only through /review, and no route blocks on its own.
 //! * Every action is appended to the hash-chained ledger (GET /api/v2/audit); comment and reason texts stay in the
 //!   alert or investigation and enter the ledger as hashes.
-//! * With Redis the investigations live in `live:cases` and live alerts in `live:alerts`, shared by every instance;
-//!   the ledger entries of case work are this instance's, as those of analyst reviews are.
+//! * With Redis the investigations live in `live:cases`, live alerts in `live:alerts` and the ledger entries in the
+//!   audit log (audit.rs), shared by every instance.
 use crate::{blocking, header, int_query, live, ok, parse_obj, require_reader, review_err, ApiError, ApiResult, AppRef, AppState, Shared};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use rusetect::pyfmt::utc_now_z;
-use rusetect::review::hash_obj;
+use rusetect::review::{hash_obj, names};
 use rusetect::security::{allowed, analyst_for, Analyst, KEYS};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -364,20 +364,41 @@ pub async fn v2_investigations(State(app): State<AppRef>, h: HeaderMap, Query(q)
     }).await
 }
 
-/// GET /api/v2/investigations/{case_id}: the investigation, its alerts as they are now, and its ledger entries.
+/// The audit entries of a case: those that name it or one of its alerts, and the deletes (which name no case) of files
+/// uploaded to it.
+fn case_audit(app: &Shared, case_id: &str, alerts: &[Value]) -> Result<Vec<Value>, ApiError> {
+    // an alert without an event, or no longer stored, is known to this process only
+    let named = |live: bool| alerts.iter().filter(move |a| a["event_id"].is_string() == live).filter_map(|a| Some(("alert_id", a["alert_id"].as_str()?)));
+    let (ids, own): (Vec<_>, Vec<_>) = (named(true).chain([("case_id", case_id)]).collect(), named(false).collect());
+    let mut audit = crate::audit::entries(app, &ids, &own)?;
+    let uploaded = |e: &Value| (e["type"] == "evidence_upload" && e["case_id"] == case_id).then(|| e["sha256"].as_str().map(String::from)).flatten();
+    let files: Vec<String> = audit.iter().filter_map(uploaded).collect();
+    if !files.is_empty() {
+        let with_files: Vec<_> = ids.iter().copied().chain(files.iter().map(|f| ("sha256", f.as_str()))).collect();
+        audit = crate::audit::entries(app, &with_files, &own)?;
+        let mut here = std::collections::HashSet::new();
+        audit.retain(|e| {
+            here.extend(uploaded(e));
+            names(e, &ids) || names(e, &own) || (e["type"] == "evidence_delete" && e["sha256"].as_str().is_some_and(|f| here.contains(f)))
+        });
+    }
+    Ok(audit)
+}
+
+/// GET /api/v2/investigations/{case_id}: the investigation, its alerts as they are now, and its audit entries.
 pub async fn v2_investigation(State(app): State<AppRef>, h: HeaderMap, Path(case_id): Path<String>) -> ApiResult {
     require_reader(&h)?;
     blocking(move || {
         let c = live::act_on_case(&app, &case_id, false, |s| s.cases.get(&case_id).cloned().ok_or_else(|| ApiError::new(404, "unknown investigation")))?;
         let alerts: Vec<Value> = c["alert_ids"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(|id| {
-            live::with_alert(&app, id, |s| Ok(s.desk.alerts.get(id).map(|a| json!({"alert_id": id, "status": a["status"], "shown_decision": a["shown_decision"],
-                "payment": a["payment"], "event_id": a["event_id"], "workflow": a["workflow"], "evidence": format!("/api/v2/alerts/{id}/evidence")}))))
-                .ok().flatten().unwrap_or_else(|| json!({"alert_id": id, "missing": true}))
-        }).collect();
-        let s = lock(&app.state);
-        let audit: Vec<&Value> = s.desk.log.iter().filter(|e| e["case_id"] == case_id.as_str()).collect();
+            // a store that fails is a 503: asking it again for every alert would add up its timeouts, and "missing" would be wrong
+            Ok(live::with_alert(&app, id, |s| Ok(s.desk.alerts.get(id).map(|a| json!({"alert_id": id, "status": a["status"], "shown_decision": a["shown_decision"],
+                "payment": a["payment"], "event_id": a["event_id"], "workflow": a["workflow"], "evidence": format!("/api/v2/alerts/{id}/evidence")}))))?
+                .unwrap_or_else(|| json!({"alert_id": id, "missing": true})))
+        }).collect::<Result<_, ApiError>>()?;
+        let audit = case_audit(&app, &case_id, &alerts)?;
         ok(json!({"investigation": view(c), "alerts": alerts, "audit_entries": audit,
-                  "audit_source": "this instance's hash-chained ledger (GET /api/v2/audit verifies the chain)"}))
+                  "audit_source": "entries of the hash-chained audit log that name the case or its alerts, and deletes of its files (GET /api/v2/audit checks the log)"}))
     }).await
 }
 
@@ -389,10 +410,12 @@ pub async fn v2_investigation_narrative(State(app): State<AppRef>, h: HeaderMap,
     blocking(move || {
         let c = live::act_on_case(&app, &case_id, false, |s| s.cases.get(&case_id).cloned().ok_or_else(|| ApiError::new(404, "unknown investigation")))?;
         let alerts: Vec<Value> = c["alert_ids"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).filter_map(|id| {
-            let pack = live::with_alert(&app, id, |s| Ok(s.desk.evidence(id))).ok().flatten()?;
-            let record = pack["alert"]["event_id"].as_str().and_then(|e| live::stored_event(&app, e).ok().flatten()).unwrap_or(Value::Null);
-            Some(json!({"pack": pack, "record": record}))
-        }).collect();
+            live::evidence(&app, id).and_then(|pack| {
+                let Some(pack) = pack else { return Ok(None) };
+                let record = match pack["alert"]["event_id"].as_str() { Some(e) => live::stored_event(&app, e)?, None => None };
+                Ok(Some(json!({"pack": pack, "record": record})))
+            }).transpose()
+        }).collect::<Result<_, ApiError>>()?;
         let camps = rusetect::campaigns::build_recent_values(lock(&app.state).desk.alerts.values());
         ok(rusetect::narrative::build(&c, &alerts, &camps))
     }).await

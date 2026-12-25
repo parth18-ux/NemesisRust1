@@ -252,8 +252,21 @@ pub fn parse_seed(raw: &str) -> Result<[u8; 32], &'static str> {
     B64.decode(raw.trim()).ok().and_then(|b| b.try_into().ok()).ok_or("not 32 bytes of base64")
 }
 
+/// Public keys (base64, comma separated) this server signed with before its last key changes: what they signed still
+/// verifies. Checked at start-up like the seed. They stay in the environment, not in the store, where anyone who can write could add one.
+pub const PREVIOUS_KEYS: &str = "RUSETECT_SIGNING_PUBLIC_KEYS_PREVIOUS";
+
+pub fn parse_public_keys(raw: &str) -> Result<Vec<String>, &'static str> {
+    raw.split(',').map(str::trim).filter(|k| !k.is_empty())
+        .map(|k| parse_seed(k).ok().and_then(|b| VerifyingKey::from_bytes(&b).ok()).map(|_| k.to_string()).ok_or("not a list of Ed25519 public keys in base64"))
+        .collect()
+}
+
+#[derive(Clone)]
 pub struct Signer {
     key: SigningKey,
+    /// public keys of earlier signing keys ([`PREVIOUS_KEYS`])
+    pub previous: Vec<String>,
     pub ephemeral: bool,
     pub public_b64: String,
     pub key_id: String,
@@ -270,7 +283,8 @@ impl Signer {
         match std::env::var("RUSETECT_SIGNING_KEY") {
             Ok(seed) if !seed.is_empty() => {
                 let seed = parse_seed(&seed).expect("RUSETECT_SIGNING_KEY is checked by check_config at start-up");
-                Self::from_key(SigningKey::from_bytes(&seed), false)
+                let previous = parse_public_keys(&std::env::var(PREVIOUS_KEYS).unwrap_or_default()).expect("checked by check_config at start-up");
+                Signer { previous, ..Self::from_key(SigningKey::from_bytes(&seed), false) }
             }
             _ => Self::from_key(generate_signing_key(), true),
         }
@@ -278,7 +292,12 @@ impl Signer {
 
     pub fn from_key(key: SigningKey, ephemeral: bool) -> Self {
         let pubk = key.verifying_key().to_bytes();
-        Signer { public_b64: B64.encode(pubk), key_id: hex::encode(Sha256::digest(pubk))[..16].to_string(), key, ephemeral }
+        Signer { public_b64: B64.encode(pubk), key_id: hex::encode(Sha256::digest(pubk))[..16].to_string(), key, previous: vec![], ephemeral }
+    }
+
+    /// Signed by this server's key or one it used before.
+    pub fn check(&self, obj: &Value, signature_b64: &str) -> bool {
+        self.previous.iter().chain([&self.public_b64]).any(|k| Self::verify(obj, signature_b64, k))
     }
 
     pub fn sign(&self, obj: &Value) -> Value {
@@ -391,6 +410,11 @@ mod tests {
         let sv = sig["signature"].as_str().unwrap();
         assert!(Signer::verify(&json!({"a": 1}), sv, &s.public_b64));
         assert!(!Signer::verify(&json!({"a": 2}), sv, &s.public_b64));
+        let next = Signer::from_key(generate_signing_key(), false);
+        assert!(!next.check(&json!({"a": 1}), sv), "a new key does not verify what the old one signed");
+        let next = Signer { previous: parse_public_keys(&format!("{} , ", s.public_b64)).unwrap(), ..next };
+        assert!(next.check(&json!({"a": 1}), sv) && !next.check(&json!({"a": 2}), sv), "the old public key does");
+        assert!(next.check(&json!({"a": 2}), next.sign(&json!({"a": 2}))["signature"].as_str().unwrap()));
     }
 
     #[test]

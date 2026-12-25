@@ -211,12 +211,87 @@ Without a store, decisions live in the memory of one function instance and are l
 What is written, under the prefix `RUSETECT_REDIS_PREFIX` (default `rusetect:`): `live:ev:{event_id}` (result, 7 days),
 `live:feed` (latest 200), `live:shadow` (latest 200 unscored events), `live:alerts` (alert by id), `live:ledger` (ledger entries, latest 100,000 kept), `live:seq`,
 and the per-account state of `scale/redis_state.rs` (`a:`, `p:`, `wo:`, `wi:`, `pr:`, `seen:` keys, 24 to 48 hour
-windows). `live:alerts` has no expiry: it holds one entry per verify/hold/block alert until you delete it, so archive
+windows). The audit log has its own keys, `audit:log`, `audit:n`, `audit:by` and `audit:heads` (next section). `live:alerts` has no expiry: it holds one entry per verify/hold/block alert until you delete it, so archive
 and `HDEL` final (released or blocked) alerts when it grows. Watch the free plan's daily command and storage limits; each
 event costs a few tens of commands, and each console poll one.
 
 Any instance can review a live alert: `GET /api/v2/alerts`, the review action, the evidence pack and the STR draft read
 the alert from `live:alerts`, and a review action writes the updated alert back.
+
+### The audit log
+
+Reviews, triage, case work, AI outputs, evidence uploads and every live decision that is not `allow` go to one
+hash-chained log. With Redis the log survives a restart and is the same for every instance. `live:ledger` is another list:
+it also has the `allow` decisions and is trimmed.
+
+- `audit:log` holds each entry under its place (1, 2, 3 ...). `audit:n` is the last place. Nothing is trimmed or
+  expires, so the log grows with every entry. Watch its size (`HLEN`).
+- `audit:by` lists the places of the entries that name an alert, a case, an event or a file. The evidence pack, the STR
+  draft, the case page and the transaction timeline read their entries through it.
+- `audit:heads` holds, for each chain, its last `seq` and `hash` and the number of the chain, signed with
+  `RUSETECT_SIGNING_KEY`.
+
+**One chain for each process run.** A server process starts its own chain with a random id, which is in every entry
+(`chain`) and inside the entry's hash. So two instances never wait for each other to write. Two entries can have the same
+`seq` in different chains: the hash names an entry.
+
+**When an entry is stored.** Before the answer to the request that made it goes out. This costs one more Redis round trip,
+and none when the request added nothing. Requests at the same time share it. What no answer waits for (the client left,
+or the work runs without a request) is stored within one second. On Vercel an instance can be frozen between requests;
+then the next request stores it.
+
+**When Redis is down.** The entries wait in the memory of the process, in order. The answer of the action does not
+change. A timer tries again every second; requests do not wait for a store that is known to be down. A store that accepts
+connections and never answers counts as down after 5 seconds, so a request waits 5 seconds at most, once. `/api/health` shows how
+many entries wait in `audit.unsaved`. **If Redis is still down when the process ends, those entries are lost.** Actions on live alerts and cases need Redis themselves
+and answer `503`, so what can be lost is mostly the entries of work that does not need Redis, for example an AI output or
+an alert of `/api/v2/assess`.
+
+**When the server stops.** On SIGTERM or SIGINT (`docker stop`, Ctrl-C) it lets open requests finish for up to 3 seconds and then
+stores the entries that still wait. It tries again for up to 5 seconds. It prints how many it could not store. **A process that is killed
+(`kill -9`, a crash, a power loss) loses the entries that wait.** With Redis healthy these are only the entries of the requests
+that are not answered yet and of work that no answer waits for, about the last second. On Vercel there is no such stop.
+
+**When Redis comes back without its newest writes** (a failover, or a Redis that writes to disk once a second), each
+running process sends its own missing entries again with its next entry, and says so in its log. Until then `chain_valid` is
+`false`; then the running processes check the whole log again, once a minute at most, and answer `true`. The entries of a process that has ended cannot
+come back: a running process that had read them keeps answering `false`.
+
+**The check.** `GET /api/v2/audit` answers `chain_valid`. The server reads entries it has not checked yet, up to 50,000 in
+one call, and older entries again in turn, up to 2,000 in one call. `true` means: each entry matches its hash and follows the
+one before it in its chain, no place is missing, the index names every entry, and each chain ends at its signed head.
+`false` means that one of these is wrong. `null` means that the check has not reached the end of the log yet; ask again.
+`chain_checked` is the number of entries checked. `chain_signed` is `false` when the server has no signing key of its own;
+then the heads are not signed and only the hashes are checked. A server that has a key answers `false` for a chain that
+nobody signed, so do not let a server without a key write to the same prefix.
+
+After a `false`, the log is read again from its start, up to 50,000 entries for each reading and once a minute at most. Calls in
+between answer `false` from memory, so a log that is good again (for example after a failover) can show `false` for a minute. The answer is `true` again only when a whole reading is good and
+holds every entry that the process had read before.
+
+**The evidence pack** leaves out an entry that does not match its own hash, is gone, or no longer names the alert. It lists the
+places of such entries in `refused_audit_entries`, which is signed with the pack. The STR draft and the website say how many
+there are. The pack does not check the chain: someone who
+changes an entry in Redis and also computes its hash again passes until `GET /api/v2/audit` checks that part of the log. So read
+`chain_valid` before you rely on a pack. The case page and the transaction timeline show the entries as they are stored.
+
+What the check does not find:
+
+- A change by someone who has write access to Redis **and** the signing key.
+- An old copy of the whole log put back, or its newest chains removed with their heads, when no process that saw the newer
+  entries still runs. A running process that has read them answers `false`. Compare `total` with your last backup.
+- A changed order between entries of different chains. The order inside a chain is checked.
+- A change to an old entry in a large log is found when the check comes to it again, or after a restart, not at once.
+
+**Alerts of `/api/v2/assess`** exist in one process only, and another process can use the same number (`A00001`). Their
+evidence pack and case rows therefore read only the entries of the process that answers. They are not in the `linked_alerts` of
+a live alert, so every instance signs the same pack.
+
+**Memory mode and the demo** (`RUSETECT_DEMO=1`, also with Redis) store no audit log. They show the log of the process, and it
+is gone after a restart.
+
+**The first start after the upgrade** begins with an empty stored log. Entries of earlier versions lived only in process
+memory and are not in it. During a rolling upgrade, instances of the older version do not store theirs.
 
 ### Enable indexed alert pages after upgrading
 
@@ -237,8 +312,9 @@ full page, the API rebuilds the response from one authoritative snapshot.
 - With Redis, scoring uses the bank-scale path (the streaming workers' code): the payment cascade, hardening, the 24 h
   pair window and the context layer from account history. The message, session and lure signals, per-feature
   reasons and temporal-motif reasons are applied only in memory mode, and PRAMAAN's per-user history is kept per function instance.
-- The ledger is hash chained within one server instance; with Redis, entries from several instances are ordered by
-  `event_seq`, not chained to each other, and `allow` entries are not chained at all.
+- The ledger is hash chained within one server process; with Redis, entries from several instances are ordered by
+  `event_seq`, not chained to each other, and `allow` decisions and unscored events are not chained at all: they are only in
+  `live:ledger`, which keeps the latest 100,000.
 - Review actions on one live alert are compare-and-set (P-02): the alert is written back to `live:alerts` only if it
   is still what the action was decided on, else `409 stale_alert_version`; the action's desk-chain entries stay and an `alert_action_void` entry names them
   (the audit log is never truncated here), and a block publishes to the consortium only after the write-back lands; a client that sends `expected_version` (`docs/API.md`) is refused when it decided on an older version. A client
@@ -250,9 +326,9 @@ full page, the API rebuilds the response from one authoritative snapshot.
   (`an_identical_retry_on_another_instance_voids_the_lost_write_back`). The write-back is idempotent: when the pool
   resends it after a dropped connection and the first one had landed, it succeeds
   (`a_resent_write_back_that_already_landed_succeeds`). A write whose reply was lost has landed although the client saw a
-  `503`; its retry at the old `expected_version` gets `409 stale_alert_version`. Until that next read, the instance's
-  `GET /api/v2/audit` lists the action as standing; an unsettled entry stays standing if that instance never reads the
-  alert again, evicts it from its pending list (`MAX_UNSETTLED`), or restarts. Triage and case work take no version yet. If any error stops a published block's `published` record from being saved, the review answers `200` with `warning: "published_record_not_saved"`, not `409`. Open: a crash between the publish and that write-back leaves a published block whose alert has no `published` record, and publishing is not idempotent (a retry of the record could publish twice). The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
+  `503`; its retry at the old `expected_version` gets `409 stale_alert_version`. Until that next read, the audit log
+  lists the action as standing. It stays so for good if that instance never reads the
+  alert again, evicts it from its pending list (`MAX_UNSETTLED`), or restarts: the stored alert is then the authority on which actions stood. Triage and case work take no version yet. If any error stops a published block's `published` record from being saved, the review answers `200` with `warning: "published_record_not_saved"`, not `409`. Open: a crash between the publish and that write-back leaves a published block whose alert has no `published` record, and publishing is not idempotent (a retry of the record could publish twice). The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
 - With Redis, scoring and Redis calls run outside the server's state lock on a small connection pool
   (`RUSETECT_LIVE_POOL`, default 2 x logical CPUs); payments that share a payer or a payee are scored one at a time
   (both accounts' stripes), and the state lock is held only for PRAMAAN, the alert and the desk chain
@@ -270,7 +346,8 @@ full page, the API rebuilds the response from one authoritative snapshot.
   every `2xx` stored as answered, every `503` absent until retried, stored analyst actions equal to the ledger entries
   that stand across both instances, both chains valid with voided entries kept, and evidence pack signatures valid.
   Not covered: Redis replica or Sentinel failover (production Redis is provisioned by its owner), a partition while an
-  ingest holds its claim (covered by the claim expiry above), and audit continuity across a restore (P-04: the audit
-  log is per process).
+  ingest holds its claim (covered by the claim expiry above). The audit log over a restart, an outage, a lost reply and
+  a changed store has its own tests in the same file (`the_audit_log_survives_a_restart_and_is_shared_by_every_instance`
+  and the audit tests after it, with a Redis that never answers, a stop signal and a failover), and `tools/standalone_restore.py` checks it over a restore.
 - The per-client rate limit (`RUSETECT_RATE_LIMIT`, requests per 10 s) applies to the webhook too and the webhook is not
   exempt; a high-volume sender needs it raised (`docs/RUNBOOK.md` section 8).

@@ -25,6 +25,7 @@
 #![allow(clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
 pub mod ai;
 pub mod ai_ops;
+pub mod audit;
 pub mod copilot;
 pub mod evidence;
 pub mod evidence_extract;
@@ -60,7 +61,7 @@ use rusetect::payment::{read_demo_rows, DemoRow, Payment};
 use rusetect::pyfmt::{dumps, jf, py_round, RESPONSE_STYLE};
 use rusetect::review::{ReviewDesk, ReviewError};
 use rusetect::scam_text::MessageModel;
-use rusetect::security::{allowed, analyst_for, NonceCache, RateLimiter, Signer, KEYS};
+use rusetect::security::{allowed, analyst_for, parse_public_keys, NonceCache, RateLimiter, Signer, KEYS, PREVIOUS_KEYS};
 use rusetect::session_signals::{assess_session, identity_check};
 use rusetect::{paths, Engine};
 use serde_json::{json, Map, Value};
@@ -562,6 +563,7 @@ pub fn build_app(app: AppRef) -> Router {
         .fallback(|| async { ApiError::new(404, "Not Found") })
         .method_not_allowed_fallback(|| async { ApiError::new(405, "Method Not Allowed") })
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(app.clone(), audit::save))
         .layer(middleware::from_fn(require_key))
         .layer(middleware::from_fn_with_state(app.clone(), rate_limit))
         .layer(middleware::from_fn(security_headers))
@@ -636,11 +638,12 @@ pub fn bad_redis_url(env: impl Fn(&str) -> Option<String>) -> Option<String> {
     redis::Client::open(url.as_str()).err().map(|e| format!("{k} is set but is not a usable redis:// or rediss:// URL ({e})"))
 }
 
-/// RUSETECT_SIGNING_KEY if it is set but is not a 32 byte seed in base64 (empty counts as unset). The message never
-/// contains the value.
+/// RUSETECT_SIGNING_KEY if it is set but is not a 32 byte seed in base64 (empty counts as unset), or the public keys of
+/// its earlier values if one does not parse. The message never contains the value.
 pub fn bad_signing_key(env: impl Fn(&str) -> Option<String>) -> Option<String> {
     let k = env("RUSETECT_SIGNING_KEY").filter(|v| !v.is_empty())?;
     rusetect::security::parse_seed(&k).err().map(|e| format!("RUSETECT_SIGNING_KEY is {e} (openssl rand -base64 32)"))
+        .or_else(|| parse_public_keys(&env(PREVIOUS_KEYS)?).err().map(|e| format!("{PREVIOUS_KEYS} is {e}")))
 }
 
 /// Git commit of this build: VERCEL_GIT_COMMIT_SHA or GITHUB_SHA at build time, else at run time, else "unknown".
@@ -685,7 +688,9 @@ pub fn new_shared() -> AppRef {
     let limit = std::env::var("RUSETECT_RATE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(240);
     let state = AppState::load();
     let root = state.root.clone();
-    Arc::new(Shared { state: Mutex::new(state), rate: Mutex::new(RateLimiter::new(limit, 10.0)), root })
+    let app = Arc::new(Shared { state: Mutex::new(state), rate: Mutex::new(RateLimiter::new(limit, 10.0)), root });
+    audit::sweep(&app);
+    app
 }
 
 /// Use X-Forwarded-For for client identity only behind a proxy that sets it: Vercel (VERCEL is set by the platform and
@@ -820,7 +825,7 @@ async fn health(State(app): State<AppRef>) -> ApiResult {
                   "hardened": s.engine.as_ref().and_then(|e| e.models.as_ref()).map(|m| m.hardening.is_some()).unwrap_or(false),
                   "ruleset": ctx::RULESET_VERSION, "auth": if KEYS.demo_mode { "demo keys (set RUSETECT_ANALYST_KEYS)" } else { "configured keys" },
                   "signing": {"alg": "Ed25519", "key_id": s.signer.key_id, "ephemeral": s.signer.ephemeral},
-                  "durable": s.live.durable(), "store": s.live.store_json(),
+                  "durable": s.live.durable(), "store": s.live.store_json(), "audit": audit::status(s),
                   // reported only: drift never changes `ready`
                   "drift": s.drift.as_ref().map(|d| d.status()).unwrap_or("unavailable"),
                   "models_sha256": s.models_sha256,
@@ -1155,10 +1160,10 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
         // as stored: in Redis mode the new action's id is added after `act`
         let alert = stored.unwrap_or(alert);
         let Some(ident) = publish else { return ok(alert) };
-        let res = live::with_alert(&app, &alert_id, |s| {
-            let pack_hash = s.desk.evidence(&alert_id).and_then(|e| e["pack_hash"].as_str().map(String::from));
-            Ok(s.consortium.publish(THIS_BANK, "mule_account", &ident, "block approved by two analysts", pack_hash.as_deref()))
-        })?;
+        let pack = live::evidence(&app, &alert_id)?;
+        let pack_hash = pack.as_ref().and_then(|e| e["pack_hash"].as_str());
+        let res = app.state.lock().unwrap_or_else(|p| p.into_inner())
+            .consortium.publish(THIS_BANK, "mule_account", &ident, "block approved by two analysts", pack_hash);
         // record the outcome on the alert; the block is final, so only a concurrent triage can make this write-back lose
         let mut tries = 0;
         loop {
@@ -1195,22 +1200,24 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
 
 async fn v2_evidence(State(app): State<AppRef>, h: HeaderMap, Path(alert_id): Path<String>) -> ApiResult {
     require_reader(&h)?;
-    blocking(move || live::with_alert(&app, &alert_id.clone(), |s| {
-        let mut pack = s.desk.evidence(&alert_id).ok_or_else(|| ApiError::new(404, "unknown alert"))?;
+    blocking(move || {
+        let mut pack = live::evidence(&app, &alert_id)?.ok_or_else(|| ApiError::new(404, "unknown alert"))?;
+        let s = app.state.lock().unwrap_or_else(|p| p.into_inner());
         pack["signature"] = s.signer.sign(&json!({"pack_hash": pack["pack_hash"], "alert_id": alert_id}));
         ok(pack)
-    })).await
+    }).await
 }
 
 /// STR draft built from the evidence pack (template, not a language model). For analyst review; never filed automatically.
 async fn v2_str(State(app): State<AppRef>, h: HeaderMap, Path(alert_id): Path<String>) -> ApiResult {
     require_reader(&h)?;
-    blocking(move || live::with_alert(&app, &alert_id.clone(), |s| {
-        let pack = s.desk.evidence(&alert_id).ok_or_else(|| ApiError::new(404, "unknown alert"))?;
+    blocking(move || {
+        let pack = live::evidence(&app, &alert_id)?.ok_or_else(|| ApiError::new(404, "unknown alert"))?;
+        let s = app.state.lock().unwrap_or_else(|p| p.into_inner());
         let camps = rusetect::campaigns::build_recent_values(s.desk.alerts.values());
         let camp = camps.iter().find(|c| c["alerts"].as_array().map(|a| a.iter().any(|x| x == alert_id.as_str())).unwrap_or(false));
         ok(rusetect::str_report::draft(&pack, camp, rusetect::str_report::DEFAULT_ENTITY))
-    })).await
+    }).await
 }
 
 /// Alerts linked into scam campaigns by shared payee, payee identifiers in messages, or near identical scripts.
@@ -1447,7 +1454,7 @@ async fn v2_public_key(State(app): State<AppRef>) -> ApiResult {
 
 async fn v2_verify(State(app): State<AppRef>, b: Bytes) -> ApiResult {
     let (fields, sig) = parse_obj(&b, |o, e| (o.req_dict(e, "signed_fields"), o.req_str(e, "signature")))?;
-    with_state(app, move |s| ok(json!({"valid": Signer::verify(&Value::Object(fields), &sig, &s.signer.public_b64)}))).await
+    with_state(app, move |s| ok(json!({"valid": s.signer.check(&Value::Object(fields), &sig)}))).await
 }
 
 /// Demo keys (only when RUSETECT_ANALYST_KEYS is not set).
@@ -1474,21 +1481,15 @@ async fn v2_fixture_mule(State(app): State<AppRef>) -> ApiResult {
     with_state(app, |s| ok(read_json(s.root.join("fixtures/mule_replay.json"))?)).await
 }
 
-/// The newest `limit` ledger entries (1 to PAGE_MAX, default PAGE_MAX) before seq `before`, oldest first, with `next`
-/// (the `before` of the page that precedes this one, or null at the first entry), `total` and `chain_valid`: the
-/// entries appended since the last check verified (ReviewDesk::verify_new: those entries plus the checked prefix's last
-/// hash); the full chain is verified by the tests and `verify_chain`.
+/// The newest `limit` audit entries (1 to PAGE_MAX, default PAGE_MAX) before place `before`, oldest first, with `next`
+/// (the `before` of the page that precedes this one, or null at the first entry) and `total`: with Redis over every
+/// server process (audit.rs), else and in the demo this process's log, where an entry's place is its seq.
+/// `chain_valid`: `chain_checked` entries hold (true), one does not (false), or there are entries left to check (null).
 async fn v2_audit(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> ApiResult {
     require_reader(&h)?;
     let limit = int_query(&q.get("limit").cloned(), "limit", PAGE_MAX)?.clamp(1, PAGE_MAX) as usize;
     let before = int_query(&q.get("before").cloned(), "before", i64::MAX)?;
-    with_state(app, move |s| {
-        let n = s.desk.log.len();
-        let end = (before.max(1) as u64 - 1).min(n as u64) as usize; // entry seq is its position + 1
-        let start = end.saturating_sub(limit);
-        ok(json!({"entries": &s.desk.log[start..end], "total": n, "limit": limit, "next": (start > 0).then_some(start + 1),
-                  "chain_valid": s.desk.verify_new()}))
-    }).await
+    blocking(move || ok(audit::page(&app, limit, before.max(1) as u64)?)).await
 }
 
 /// L-1 lure detector. Scores the text, explains which scam workflow and tactics it matches, and applies the
