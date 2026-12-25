@@ -248,13 +248,13 @@ and answer `503`, so what can be lost is mostly the entries of work that does no
 an alert of `/api/v2/assess`.
 
 **When the server stops.** On SIGTERM or SIGINT (`docker stop`, Ctrl-C) it lets open requests finish for up to 3 seconds and then
-stores the entries that still wait, for up to 5 seconds. It prints how many it could not store. **A process that is killed
+stores the entries that still wait. It tries again for up to 5 seconds. It prints how many it could not store. **A process that is killed
 (`kill -9`, a crash, a power loss) loses the entries that wait.** With Redis healthy these are only the entries of the requests
 that are not answered yet and of work that no answer waits for, about the last second. On Vercel there is no such stop.
 
 **When Redis comes back without its newest writes** (a failover, or a Redis that writes to disk once a second), each
 running process sends its own missing entries again with its next entry, and says so in its log. Until then `chain_valid` is
-`false`; then the running processes check the whole log again and answer `true`. The entries of a process that has ended cannot
+`false`; then the running processes check the whole log again, once a minute at most, and answer `true`. The entries of a process that has ended cannot
 come back: a running process that had read them keeps answering `false`.
 
 **The check.** `GET /api/v2/audit` answers `chain_valid`. The server reads entries it has not checked yet, up to 50,000 in
@@ -265,11 +265,13 @@ one before it in its chain, no place is missing, the index names every entry, an
 then the heads are not signed and only the hashes are checked. A server that has a key answers `false` for a chain that
 nobody signed, so do not let a server without a key write to the same prefix.
 
-After a `false`, each call reads the log again from its start. The answer is `true` again only when a whole reading is good and
+After a `false`, the log is read again from its start, up to 50,000 entries for each reading and once a minute at most. Calls in
+between answer `false` from memory, so a log that is good again (for example after a failover) can show `false` for a minute. The answer is `true` again only when a whole reading is good and
 holds every entry that the process had read before.
 
 **The evidence pack** leaves out an entry that does not match its own hash, is gone, or no longer names the alert. It lists the
-places of such entries in `refused_audit_entries`, which is signed with the pack. The pack does not check the chain: someone who
+places of such entries in `refused_audit_entries`, which is signed with the pack. The STR draft and the website say how many
+there are. The pack does not check the chain: someone who
 changes an entry in Redis and also computes its hash again passes until `GET /api/v2/audit` checks that part of the log. So read
 `chain_valid` before you rely on a pack. The case page and the transaction timeline show the entries as they are stored.
 

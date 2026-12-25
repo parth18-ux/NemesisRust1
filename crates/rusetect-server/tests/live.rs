@@ -1806,6 +1806,7 @@ async fn a_lost_audit_reply_or_a_refused_write_neither_duplicates_nor_loses_entr
     assert_eq!(audit(&a).await["chain_valid"], false, "entries it had confirmed are gone");
     note(&sa, 8, 1);
     get(&a, "/api/health").await;
+    rusetect_server::audit::recheck_now(&sa);
     assert_eq!((stored_audit(&mut con, "lr:").len(), &audit(&a).await["chain_valid"]), (9, &json!(true)));
 }
 
@@ -1893,6 +1894,7 @@ async fn a_changed_audit_store_is_not_valid() {
         for (who, app) in [("which checked it before", &a), ("started afterwards", &c)] {
             for _ in 0..2 {
                 assert_eq!(audit(app).await["chain_valid"], *what == "nothing", "{what}, on a server {who}");
+                rusetect_server::audit::recheck_now(if who.starts_with("started") { &sc } else { &sa });
             }
         }
     }
@@ -1912,6 +1914,7 @@ async fn audit_heads_signed_with_an_earlier_key_still_verify() {
     get(&b, "/api/health").await;
     assert_eq!(audit(&b).await["chain_valid"], false, "the old key is not known");
     sb.state.lock().unwrap().signer.previous = vec![old];
+    rusetect_server::audit::recheck_now(&sb);
     assert_eq!(audit(&b).await["chain_valid"], true);
     let (c, _, _) = redis_instance(&r, "kr:");
     let seen = audit(&c).await;
@@ -2016,7 +2019,8 @@ async fn a_stop_signal_stores_the_entries_that_wait() {
         assert_eq!(q.status(), 200, "{}", q.text().await.unwrap());
         let waiting = health().await.unwrap()["audit"]["unsaved"].as_u64().unwrap();
         assert!(waiting > 0, "the assessment opened an alert");
-        ln.set(0);
+        // the store answers again only after the first try of the stopping server
+        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(700)).await; ln.set(0); });
         assert!(Command::new("kill").args([&format!("-{signal}"), &server.id().to_string()]).status().unwrap().success());
         let t = std::time::Instant::now();
         while server.try_wait().unwrap().is_none() {
@@ -2066,6 +2070,31 @@ async fn an_evidence_pack_holds_only_what_the_store_holds_unchanged() {
     assert_eq!(pack["refused_audit_entries"], json!([decided + 1, held + 1]), "{pack}");
     assert_eq!(pack["audit_entries"].as_array().unwrap().len() + 2, first["audit_entries"].as_array().unwrap().len());
     assert_ne!(pack["pack_hash"], first["pack_hash"]);
+    let draft = get(&b, &format!("/api/v2/alerts/{aid}/str")).await;
+    assert!(draft["summary"].as_str().unwrap().ends_with(" 2 audit log entries about this alert were changed or removed in the store and are not in the evidence pack."), "{draft}");
+}
+
+/// A bad log is not read again for every call: within a minute the answer comes from memory.
+#[tokio::test]
+async fn a_bad_audit_log_is_read_again_once_a_minute_at_most() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (a, sa) = signed_instance(&r.1, "bd:");
+    note(&sa, 0, 3);
+    get(&a, "/api/health").await;
+    let good = stored_audit(&mut con, "bd:")[1].to_string();
+    let mut put = |v: &str| redis::cmd("HSET").arg("bd:audit:log").arg(2).arg(v).query::<()>(&mut con).unwrap();
+    put(&good.replace("\"i\":1", "\"i\":9"));
+    let first = audit(&a).await;
+    assert_eq!((&first["chain_valid"], &first["chain_checked"]), (&json!(false), &json!(1)));
+    put(&good);
+    note(&sa, 3, 1);
+    get(&a, "/api/health").await;
+    let kept = audit(&a).await;
+    assert_eq!((&kept["chain_valid"], &kept["chain_checked"], &kept["total"]), (&json!(false), &json!(1), &json!(4)), "the verdict is kept, the page is current");
+    assert_eq!(kept["entries"].as_array().unwrap().len(), 4);
+    rusetect_server::audit::recheck_now(&sa);
+    assert_eq!(audit(&a).await["chain_valid"], true);
 }
 
 /// Redis comes back without its newest entries (a failover). Running processes store theirs again and the log is valid for
@@ -2095,6 +2124,8 @@ async fn running_instances_check_the_log_again_after_a_failover() {
         assert_eq!((valid(&a).await, valid(&b).await), (json!(false), json!(false)), "a has not stored its two again");
     }
     store(&a, &sa, 11, 1).await;
+    rusetect_server::audit::recheck_now(&sa);
+    rusetect_server::audit::recheck_now(&sb);
     assert_eq!(stored_audit(&mut con, "fo:").len(), 12);
     for _ in 0..2 {
         assert_eq!((valid(&a).await, valid(&b).await), (json!(true), json!(true)));
@@ -2108,6 +2139,7 @@ async fn running_instances_check_the_log_again_after_a_failover() {
     copy(&mut con, "old:", "fo:");
     store(&a, &sa, 13, 1).await;
     for _ in 0..2 {
+        rusetect_server::audit::recheck_now(&sa);
         assert_eq!(valid(&a).await, false, "nobody stores that entry again");
     }
 }

@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Entries written or read per round trip.
 const BATCH: usize = 500;
@@ -27,6 +27,8 @@ const BATCH: usize = 500;
 /// shortcut: a log that grows by more than AGAIN batches between two reads is not checked again to its end until a restart; when that happens, check on a schedule.
 const CATCH_UP: usize = 100;
 const AGAIN: usize = 4;
+/// While the stored log is bad, GET /v2/audit reads it again this often at most, and answers `false` from memory otherwise.
+const RECHECK: Duration = Duration::from_secs(60);
 /// How often the outbox is looked at outside requests: a client that left, work without a request, a store that was down.
 const SWEEP: Duration = Duration::from_secs(1);
 
@@ -92,6 +94,8 @@ if ARGV[1] + ARGV[2] >= tonumber(n) then
 end
 return {tonumber(n) or 0, redis.call('HLEN', KEYS[1]), redis.call('HLEN', KEYS[4]), indexed, redis.call('HGET', KEYS[4], ARGV[3]) or '', out, heads}
 "#;
+
+type Reply = (u64, u64, usize, u8, String, Vec<String>, Vec<String>);
 
 /// KEYS as ADD; ARGV: this process's chain, then the ids to find. This chain's head, the places and the entries, in the
 /// order stored.
@@ -216,11 +220,19 @@ pub(crate) async fn save(State(app): State<AppRef>, req: Request, next: Next) ->
     r
 }
 
-/// The server stops: store what still waits, within STORE_LIMIT.
+/// The server stops: store what still waits, trying again until STORE_LIMIT.
 pub async fn save_all(app: AppRef) {
-    let a = app.clone();
-    let _ = tokio::time::timeout(STORE_LIMIT, tokio::task::spawn_blocking(move || retry(&a))).await;
-    let left = unsaved(&lock(&app.state));
+    let waiting = || unsaved(&lock(&app.state));
+    let _ = tokio::time::timeout(STORE_LIMIT, async {
+        while waiting() > 0 {
+            let a = app.clone();
+            let _ = tokio::task::spawn_blocking(move || retry(&a)).await;
+            if waiting() > 0 {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }).await;
+    let left = waiting();
     if left > 0 {
         eprintln!("audit log: stopped with {left} entries not stored; they are lost");
     }
@@ -328,6 +340,10 @@ struct Check {
     known: Tips,
     /// no pass has reached the end with everything good since the last one that failed
     bad: bool,
+    /// while `bad`: when the log was last read
+    read: Option<Instant>,
+    /// entries found good by the last reading
+    checked: u64,
 }
 
 impl Check {
@@ -335,8 +351,24 @@ impl Check {
     /// after a failover a running process stores its lost entries again, at new places. Only a pass that is good to the
     /// end and holds every entry seen before makes the verdict good again, so an edit, a deletion or a cut stays found.
     fn run(&mut self, d: &Durable, signer: &Signer, chain: &str) -> Result<(Seen, u64), ApiError> {
+        if self.bad && self.read.is_some_and(|t| t.elapsed() < RECHECK) {
+            // a reading from behind the last place: no entries, only where the log and this chain end
+            let (n, _, _, _, own, _, _): Reply = script(d, READ, &["9000000000000000", "0", chain]).map_err(store_err)?;
+            return Ok((Seen { good: Some(false), n, have: seq_of(&own) }, self.checked));
+        }
+        let was_bad = self.bad;
+        let mut seen = self.read_on(d, signer, chain)?;
+        if self.bad && !was_bad {
+            seen = self.read_on(d, signer, chain)?;
+        }
+        self.read = Some(Instant::now());
+        seen.good = seen.good.or(self.bad.then_some(false));
+        Ok((seen, self.checked))
+    }
+
+    fn read_on(&mut self, d: &Durable, signer: &Signer, chain: &str) -> Result<Seen, ApiError> {
         let mut seen = self.new.advance(d, signer, chain, CATCH_UP, &self.known)?;
-        let checked = self.new.at;
+        self.checked = self.new.at;
         if seen.good == Some(true) {
             if self.known.iter().all(|(c, (seq, _))| self.new.chains.get(c).is_some_and(|x| x.0 >= *seq)) {
                 self.known.clear();
@@ -357,12 +389,17 @@ impl Check {
                 }
             }
             self.again = Pass::default();
-            if !std::mem::replace(&mut self.bad, true) {
-                return self.run(d, signer, chain);
-            }
+            self.bad = true;
         }
-        seen.good = seen.good.or(self.bad.then_some(false));
-        Ok((seen, checked))
+        Ok(seen)
+    }
+}
+
+/// Test hook: the next GET /v2/audit reads a bad log again without waiting for [`RECHECK`].
+#[doc(hidden)]
+pub fn recheck_now(app: &Shared) {
+    if let Some(d) = store(&lock(&app.state)) {
+        lock(&d.audit.check).read = None;
     }
 }
 
@@ -394,7 +431,6 @@ impl Pass {
         let asked = last || self.due.is_empty();
         let due = self.due.iter().filter(|_| last).map(String::as_str);
         let args: Vec<&str> = [at.as_str(), &count, chain].into_iter().chain(due).collect();
-        type Reply = (u64, u64, usize, u8, String, Vec<String>, Vec<String>);
         let (n, stored, chains, indexed, own, found, heads): Reply = script(d, READ, &args).map_err(store_err)?;
         self.n = n;
         let seen = |good| Ok(Seen { good, n, have: seq_of(&own) });
@@ -513,7 +549,6 @@ mod tests {
         let seen = p.advance(&d, &signer, &desk.chain, CATCH_UP, &known).unwrap();
         assert_eq!((seen.good, p.at, seen.have), (Some(true), BATCH as u64 + 1, BATCH as u64 + 1));
         // the heads are sent with the last entries only, and every chain read on the way is compared then
-        type Reply = (u64, u64, usize, u8, String, Vec<String>, Vec<String>);
         let read = |after: &str| script::<Reply>(&d, READ, &[after, &BATCH.to_string(), "", &desk.chain]).unwrap().6.len();
         assert_eq!((read("0"), read(&BATCH.to_string())), (0, 1));
         let mut other = rusetect::review::ReviewDesk::new();

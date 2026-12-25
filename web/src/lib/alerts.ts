@@ -166,6 +166,12 @@ export async function verifyPack(id: string) {
   const r = await api("/v2/verify", {method: "POST", body: {signed_fields: {pack_hash: pack.pack_hash, alert_id: id}, signature: pack.signature?.signature || ""}});
   return {pack, valid: r?.valid === true};
 }
+/** One sentence when the server left audit entries out of a pack because they were changed or removed in the store. */
+export function refusedNote(pack: any): string | null {
+  const n = pack?.refused_audit_entries?.length || 0;
+  return !n ? null : n === 1 ? "1 audit log entry about this alert was changed or removed in the store and is not in the evidence pack."
+    : `${n} audit log entries about this alert were changed or removed in the store and are not in the evidence pack.`;
+}
 export const fetchDownload = (id: string, kind: "evidence" | "str") => api(`/v2/alerts/${enc(id)}/${kind}`);
 
 export const saveJson = (name: string, data: unknown) => saveBlob(name, new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}));
