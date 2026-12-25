@@ -62,6 +62,9 @@ rank the same payments and receive up to the same number of reviews. RuseTect ra
 descending risk, with missing risk after scored payments in the same action band. Both methods break ties by payment
 time and then event ID. The report counts confirmed cases once even when several of their payments are reviewed. Yield
 and recall are measured against outcomes confirmed by the snapshot. Unconfirmed payments do not count as hits.
+A payment RuseTect did not score (`shadow_review`) is never one of its reviews, but a confirmed case on it still counts in
+its recall. `payments_not_scored` in the report says how many there were. It leaves out payments that PRAMAAN raised: those
+have a decision.
 
 This is a retrospective ranking comparison. It uses the full day's scores to choose that day's reviews. Measure
 time to alert, queueing, and threshold behaviour separately in the live shadow run.
@@ -74,7 +77,8 @@ during the holdout. UTC midnight resets capacity. Equal timestamps are ordered b
 
 Prepare a payments CSV with `event_id,timestamp,review_group,served,cascade,amount_usd,velocity`. Export the
 served and cascade scores available at payment time, use a USD amount known at that time, and define a trailing
-velocity feature and review group before looking at outcomes. Use the same event universe for each method. The
+velocity feature and review group before looking at outcomes. Use the same event universe for each method. For a
+payment RuseTect did not score (`shadow_review`), write -1 in `served` and `cascade`, below every real score. The
 review group should come from payment-time data, such as an account identifier available to the analyst.
 The separate outcomes CSV has the same format as in the replay comparison above.
 

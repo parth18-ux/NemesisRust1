@@ -173,15 +173,20 @@ The webhook body is flat JSON. Map one record of your payment ledger or switch l
 | `to_bank` | yes | creditor agent | as `from_bank` |
 | `to_account` | yes | creditor account number, IBAN, or payee handle | as `from_account` |
 | `amount_paid` | yes | instructed amount | number above 0, in `payment_currency` |
-| `payment_currency` | no (default `US Dollar`) | instructed currency | one of the trained names: Australian Dollar, Bitcoin, Brazil Real, Canadian Dollar, Euro, Mexican Peso, Ruble, Rupee, Saudi Riyal, Shekel, Swiss Franc, UK Pound, US Dollar, Yen, Yuan (map ISO 4217 codes, e.g. `INR` to `Rupee`) |
+| `payment_currency` | no (default `US Dollar`) | instructed currency | one of the trained names: Australian Dollar, Bitcoin, Brazil Real, Canadian Dollar, Euro, Mexican Peso, Ruble, Rupee, Saudi Riyal, Shekel, Swiss Franc, UK Pound, US Dollar, Yen, Yuan (map ISO 4217 codes, e.g. `INR` to `Rupee`); send any other currency under its own name |
 | `receiving_currency` | no | settlement currency, if different | same names |
-| `payment_format` | yes | rail or channel | one of `ACH`, `Bitcoin`, `Cash`, `Cheque`, `Credit Card`, `Reinvestment`, `Wire` |
+| `payment_format` | yes | rail or channel | the trained names are `ACH`, `Bitcoin`, `Cash`, `Cheque`, `Credit Card`, `Reinvestment`, `Wire`; send any other rail under its own name, e.g. `UPI` |
 
 The format and currency lists are the ones the served models were trained on (`PAYMENT_FORMATS` and `CURRENCIES` in
-`crates/rusetect-server/src/inputs.rs`); anything else is refused with `422`. Rails that have no exact match (UPI, IMPS,
-Faster Payments, SEPA Instant) must be mapped to the nearest trained format, agreed with us and written down before the
-pilot, and kept fixed: the models lean heavily on the format, so a changed mapping shifts scores (and drift will show
-it). Mapping the same rail consistently matters more than the choice. Optional fields (`message`, `consent`,
+`crates/rusetect-server/src/inputs.rs`). Send the real name of every rail. **Do not map a rail such as UPI, IMPS, NEFT,
+Faster Payments or SEPA Instant to a trained name.** The models lean heavily on the format, so the score would be about
+a rail they do not know. Use the same spelling every time, 1 to 64 characters.
+
+For a rail or currency outside the lists, the webhook answers `200` with `action: "shadow_review"`,
+`final_decision: "Not scored"` and `risk: null`. This means RuseTect has no opinion: it is not an allow and not a hold.
+Your own process continues as if RuseTect were not there. The payment is stored and listed for review, but it opens no
+alert and does not enter account history ([live.md](live.md), section 3). Before the pilot, count how much of the
+channel's traffic uses untrained rails: RuseTect gives no score for that part. Optional fields (`message`, `consent`,
 `session`, `auth`) are described in [live.md](live.md) and [SESSION_AND_NETWORK.md](SESSION_AND_NETWORK.md); leave
 them out at first. Hash account numbers before export if your data terms require it; use one salt for the whole
 pilot so the same account always gets the same hash.
@@ -191,13 +196,14 @@ pilot so the same account always gets the same hash.
 | endpoint | key | read it for |
 |---|---|---|
 | `GET /api/health` | none | `ready` (engine loaded, store reachable), `durable` and `store`, `auth` (`configured keys` in a pilot), `drift` (`ok`, `warn`, `alert`; reported only, never changes `ready`) |
-| `GET /api/v2/live` | `X-Analyst-Key` | the latest 50 live decisions: event id, action, band, risk, reasons, alert id, ledger seq and hash, latency |
+| `GET /api/v2/live` | `X-Analyst-Key` | the latest 50 live decisions: event id, action, band, risk, reasons, alert id, ledger seq and hash, latency. `?action=shadow_review` lists the payments that were not scored |
 | `GET /api/v2/drift` | `X-Analyst-Key` | `status`, `warming_up`, `reasons` (which check fired), `window.size`, score and input PSI, band rates against the reference |
 | `GET /api/v2/alerts`, `/api/v2/audit` | `X-Analyst-Key` | the review queue; the hash-chained decision ledger and `chain_valid` |
 
 The workspace view **Pilot health** (`/app#/pilot`) puts the three daily checks on one page, from the endpoints above:
 drift (score and per-input PSI, band rates against the reference), flagged decisions per UTC day (to compare with the
-agreed review budget) and server latency over the latest 50 live decisions. The dashboard at `/app#/dashboard` shows the live
+agreed review budget) and server latency over the latest 50 live decisions. It also lists the payments that were not
+scored. The dashboard at `/app#/dashboard` shows the live
 feed and drift status. What to do on each signal is in
 [RUNBOOK.md](RUNBOOK.md) sections 0 and 7.
 

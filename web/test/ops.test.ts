@@ -7,6 +7,9 @@ import * as ops from "../src/lib/opsFacts";
 import type {Fact} from "../src/lib/facts";
 import {SECTIONS, sectionOf} from "../src/workspace/sections";
 import {searchHash} from "../src/workspace/Workspace";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
+import {Unscored} from "../src/workspace/Operations";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const read = (src: string) => JSON.parse(readFileSync(ROOT + src, "utf8"));
@@ -42,6 +45,7 @@ describe("live mapping", () => {
   });
   it("latency uses numeric latency_ms only", () => {
     expect(latencyStats([{latency_ms: 2}, {latency_ms: "x"}, {}, {latency_ms: 1}])).toEqual({n: 4, p50: 2, p95: 2});
+    expect(latencyStats([{latency_ms: 2}, {latency_ms: 0.1, unscored: "rail"}])).toEqual({n: 1, p50: 2, p95: 2}); // not scored: left out
     expect(latencyStats([])).toEqual({n: 0, p50: null, p95: null});
   });
   it("drift rows: score first, then inputs worst first, a missing psi last", () => {
@@ -64,6 +68,20 @@ describe("live mapping", () => {
     expect(exceptionState("2026-12-20", today).state).toBe("soon");
     expect(exceptionState("2026-12-05", today)).toEqual({days: -1, state: "expired"});
     expect(exceptionState("soon", today)).toEqual({days: null, state: "unknown"});
+  });
+});
+
+describe("payments not scored", () => {
+  const html = (r: any) => renderToStaticMarkup(createElement(Unscored, {r}));
+  it("lists each with a clear label and the reason, and says no decision was given", () => {
+    const out = html({ok: true, v: {events: [{event_id: "U1", received_at: "t", risk: null, action: "shadow_review", unscored: 'the payment model was not trained on payment_format "UPI"',
+      payment: {from_bank: "1", from_account: "A", to_bank: "2", to_account: "B", amount_paid: 5, payment_currency: "Rupee"}}]}});
+    for (const s of ["U1", "not scored", "payment_format &quot;UPI&quot;", "5 Rupee", "gives no decision"]) expect(out).toContain(s);
+    expect(out).not.toMatch(/p-(allow|ok|hold)/);
+  });
+  it("shows an empty list and a refused read", () => {
+    expect(html({ok: true, v: {events: []}})).toContain("No payment is waiting without a decision");
+    expect(html({ok: false, e: "needs a key"})).toContain("needs a key");
   });
 });
 

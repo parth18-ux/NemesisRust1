@@ -20,7 +20,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use rusetect::branding::VERSION;
 use rusetect::context_rules::RULESET_VERSION;
-use rusetect::engine::decision_rank;
 use rusetect::pyfmt::{parse_minutes, py_round, utc_now_z};
 use rusetect::review::hash_obj;
 use serde_json::{json, Map, Value};
@@ -40,8 +39,9 @@ fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn band_of(decision: &str) -> &'static str {
-    live::ACTIONS[decision_rank(decision)]
+/// Verify, hold or block. An unscored payment (shadow_review) is neither flagged nor allowed.
+fn flagged(t: &Value) -> bool {
+    t["band"] != "allow" && t["band"] != live::SHADOW_REVIEW
 }
 
 /// Every stored payment decision in one shape, newest payment first, with the minute of its timestamp.
@@ -63,13 +63,13 @@ fn txn(id: &str, source: &str, pay: &Value, risk: &Value, decision: &str, reason
      json!({"id": id, "source": source, "demo": source == "demo_stream", "timestamp": ts,
             "from_bank": pay["from_bank"], "from_account": pay["from_account"], "to_bank": pay["to_bank"], "to_account": pay["to_account"],
             "amount": pay["amount_paid"], "currency": pay["payment_currency"], "format": pay["payment_format"],
-            "risk": risk, "band": band_of(decision), "decision": decision, "typologies": typologies, "reasons": reasons, "alert_id": alert_id}))
+            "risk": risk, "band": live::action_of(decision), "decision": decision, "typologies": typologies, "reasons": reasons, "alert_id": alert_id}))
 }
 
 fn live_txn(r: &Value) -> (i64, Value) {
     let mut t = txn(r["event_id"].as_str().unwrap_or(""), "live", &r["payment"], &r["risk"], r["final_decision"].as_str().unwrap_or("Approve"),
                     &r["reasons"], &r["alert_id"]);
-    for k in ["event_id", "seq", "received_at", "payment_decision", "context_band", "pramaan", "ledger", "store"] {
+    for k in ["event_id", "seq", "received_at", "payment_decision", "context_band", "pramaan", "ledger", "store", "unscored"] {
         t.1[k] = r[k].clone();
     }
     t
@@ -97,6 +97,7 @@ pub(crate) fn corpus(app: &Shared) -> Result<Corpus, ApiError> {
         let (risk, reasons) = if asd["payment"].is_object() { (&asd["payment"]["risk"], &asd["payment"]["reasons"]) } else { (&asd["risk"], &Value::Null) };
         let mut t = txn(id, source, &a["payment"], risk, asd["final_decision"].as_str().unwrap_or("Approve"), reasons, &a["alert_id"]);
         t.1["event_id"] = a["event_id"].clone();
+        t.1["unscored"] = asd["unscored"].clone();
         txns.push(t);
     }
     for d in &demo {
@@ -155,7 +156,7 @@ fn q_str(q: &Q, k: &str, max: usize) -> Result<Option<String>, ApiError> {
     }
 }
 
-fn q_one_of(q: &Q, k: &str, allowed: &[&str]) -> Result<Option<String>, ApiError> {
+pub(crate) fn q_one_of(q: &Q, k: &str, allowed: &[&str]) -> Result<Option<String>, ApiError> {
     match q_str(q, k, 32)? {
         Some(v) if !allowed.contains(&v.as_str()) => Err(ApiError::new(422, format!("{k}: must be one of {}", allowed.join(", ")))),
         v => Ok(v),
@@ -193,7 +194,7 @@ struct Filter {
 
 impl Filter {
     fn parse(q: &Q) -> Result<Self, ApiError> {
-        let f = Filter { account: q_str(q, "account", 128)?, bank: q_str(q, "bank", 128)?, band: q_one_of(q, "band", &live::ACTIONS)?,
+        let f = Filter { account: q_str(q, "account", 128)?, bank: q_str(q, "bank", 128)?, band: q_one_of(q, "band", &live::EVENT_ACTIONS)?,
                          source: q_one_of(q, "source", &SOURCES)?, typology: q_str(q, "typology", 64)?, min: q_amount(q, "min_amount")?,
                          max: q_amount(q, "max_amount")?, from: q_time(q, "from", false)?, to: q_time(q, "to", true)? };
         if matches!((f.min, f.max), (Some(a), Some(b)) if a > b) {
@@ -225,7 +226,7 @@ impl Filter {
 }
 
 /// GET /api/v2/transactions: stored payment decisions, newest payment first. Filters: account, bank (either side),
-/// band (allow / verify / hold / block), source, typology (a motif name), min_amount, max_amount, from, to; limit
+/// band (allow / verify / hold / block / shadow_review), source, typology (a motif name), min_amount, max_amount, from, to; limit
 /// (default 50, at most 200) and offset.
 pub async fn v2_transactions(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Q>) -> ApiResult {
     require_reader(&h)?;
@@ -279,7 +280,7 @@ pub async fn v2_transaction(State(app): State<AppRef>, h: HeaderMap, Path(id): P
             let rel = if f == payer && to != payee { (to, "paid by the payer") } else if to == payer && f != payee { (f, "paid the payer") }
                 else if to == payee && f != payer { (f, "paid the payee") } else if f == payee && to != payer { (to, "paid by the payee") } else { continue };
             let e = related.entry(rel).or_default();
-            *e = (e.0 + 1, e.1 + v["amount"].as_f64().unwrap_or(0.0), e.2 + (v["band"] != "allow") as usize);
+            *e = (e.0 + 1, e.1 + v["amount"].as_f64().unwrap_or(0.0), e.2 + flagged(v) as usize);
         }
         let alert = t["alert_id"].as_str().and_then(|a| c.alerts.iter().find(|x| x["alert_id"] == a));
         let s = lock(&app.state);
@@ -298,6 +299,7 @@ pub async fn v2_transaction(State(app): State<AppRef>, h: HeaderMap, Path(id): P
                      "source": "the cascade's served risk for this payment; thresholds from service/models/cascade_config.json (fitted on validation)"},
             "explanations": {"model_reasons": model, "motif_reasons": motifs, "available": !none,
                 "note": if !none { "model_reasons are tree-SHAP contributions of the L2 XGBoost model; motif_reasons name the temporal motifs this payment completed" }
+                        else if t["unscored"].is_string() { "the payment model did not score this payment (see unscored)" }
                         else if t["band"] == "allow" { "an approved payment carries no reason codes" }
                         else if t["store"] == "redis" { "Redis mode scores on the bank-scale path, which returns no reason codes" }
                         else { "no reason codes were stored for this decision" }},
@@ -310,7 +312,7 @@ pub async fn v2_transaction(State(app): State<AppRef>, h: HeaderMap, Path(id): P
                 json!({"account": acct, "relation": rel, "payments": n, "total_amount": py_round(*amt, 2), "flagged_payments": flagged})).collect::<Vec<_>>(),
             "beneficiary_history": {"payee": payee, "payments": history.len(), "distinct_payers": payers.len(),
                 "total_amount": sum(history.iter().filter_map(|v| v["amount"].as_f64())),
-                "flagged_payments": history.iter().filter(|v| v["band"] != "allow").count(),
+                "flagged_payments": history.iter().filter(|v| flagged(v)).count(),
                 "first_seen": history.last().map(|v| &v["timestamp"]), "last_seen": history.first().map(|v| &v["timestamp"]),
                 "recent": history.iter().take(50).map(|v| brief(v)).collect::<Vec<_>>()},
             "timeline": timeline, "timeline_source": "ledger entries of this instance naming the event or its alert (GET /api/v2/audit)",
@@ -395,7 +397,7 @@ pub async fn v2_graph(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Q
             for (k, dir) in [(a, "sent"), (b, "received")] {
                 let n = &mut nodes[&format!("account:{k}")];
                 n[dir] = json!(n[dir].as_i64().unwrap_or(0) + 1);
-                if v["band"] != "allow" {
+                if flagged(v) {
                     n["flagged_payments"] = json!(n["flagged_payments"].as_i64().unwrap_or(0) + 1);
                 }
                 let al = n["alerts"].as_array_mut().unwrap();
@@ -460,7 +462,7 @@ pub async fn v2_dashboard(State(app): State<AppRef>, h: HeaderMap, Query(q): Que
         let (mut typ, mut why): (HashMap<String, usize>, HashMap<String, usize>) = Default::default();
         let mut series: BTreeMap<i64, Map<String, Value>> = BTreeMap::new();
         for (t, v) in &c.txns {
-            if v["band"] != "allow" {
+            if flagged(v) {
                 for x in v["typologies"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
                     *typ.entry(x.into()).or_default() += 1;
                 }
@@ -477,13 +479,13 @@ pub async fn v2_dashboard(State(app): State<AppRef>, h: HeaderMap, Query(q): Que
         }
         let series: Vec<Value> = series.into_iter().rev().take(72).rev().map(|(t, mut b)| {
             b.insert("t".into(), json!(chrono::DateTime::from_timestamp(t * 60, 0).map(|d| d.format("%Y-%m-%d %H:%M").to_string())));
-            for k in live::ACTIONS {
+            for k in live::EVENT_ACTIONS {
                 b.entry(k).or_insert(json!(0));
             }
             Value::Object(b)
         }).collect();
         let bands = count_by(&mut c.txns.iter().map(|t| &t.1["band"]));
-        let flagged = c.txns.iter().filter(|t| t.1["band"] != "allow").count();
+        let n_flagged = c.txns.iter().filter(|t| flagged(&t.1)).count();
         let closed = |a: &&Value| matches!(a["status"].as_str(), Some("released" | "blocked"));
         let payees: HashSet<String> = c.alerts.iter().map(|a| key_of(&a["payment"], "to")).collect();
         let now = utc_now_z();
@@ -504,7 +506,7 @@ pub async fn v2_dashboard(State(app): State<AppRef>, h: HeaderMap, Query(q): Que
                 "by_decision": m(json!(eng.map(|e| &e.decisions)), "engine counter, the model's own decision before context, lures or PRAMAAN"),
                 "live_events": m(json!(c.live_seq), "live store sequence (all instances with Redis)"),
                 "demo_replayed": m(json!(demo_n), "demo replay position on this instance"),
-                "stored": m(json!(c.txns.len()), stored), "flagged": m(json!(flagged), stored), "by_band": m(json!(bands), stored)},
+                "stored": m(json!(c.txns.len()), stored), "flagged": m(json!(n_flagged), stored), "by_band": m(json!(bands), stored)},
             "alerts": {
                 "total": m(json!(c.alerts.len()), desk),
                 "open": m(json!(c.alerts.iter().filter(|a| !closed(a)).count()), "alerts not yet released or blocked"),

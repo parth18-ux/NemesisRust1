@@ -105,7 +105,7 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 | `/v2/assess` | POST | channel+ | the payment fields (flat) + `message`, `consent`, `use_intent_model`, `session{on_call, video_call, call_minutes, screen_share, remote_access_app, payee_pasted, typing_anomaly, device_hash, sim_swap_hours, events[] ...}` | `payment, context, payment_decision, context_band, final_decision, raised_by_context, network, message_model, risk_score, intervention, alert_id, shown_decision, time_to_decision_ms, signature` |
 | `/v2/payments/batch` | POST | channel+ | JSON list of payments (up to 20,000; 2 MiB body limit) | per-payment results |
 | `/v2/events/payment` | POST | public route, HMAC header `X-RuseTect-Signature: v1=<hex>` + `X-RuseTect-Timestamp` | payment fields + `event_id` | decision, alert, ledger entry; replays return the stored result |
-| `/v2/live` | GET | any | none | `durable, store, events` |
+| `/v2/live` | GET | any | `?action` | `durable, store, events` |
 | `/v2/drift` | GET | any | none | `status, warming_up, reasons, window, score_psi, score, features, bands, top_psi, thresholds, reference, scope` |
 | `/v2/stats` | GET | any | none | `payments_seen, accounts_tracked, decisions, open_cases` |
 | `/v2/cases` | GET | reader | `?limit` | engine L4 case list |

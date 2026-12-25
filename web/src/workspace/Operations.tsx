@@ -1,4 +1,4 @@
-// Section J, Operations / pilot health. Live: GET /api/health, /api/v2/drift, /api/v2/live and /api/v2/dashboard?bucket=day.
+// Section J, Operations / pilot health. Live: GET /api/health, /api/v2/drift, /api/v2/live (also ?action=shadow_review) and /api/v2/dashboard?bucket=day.
 // From the committed results (imported at build time, each captioned with its file): the standalone restore, the model
 // rollback rehearsal, the shadow-pilot rehearsal, the load test and the live-path audit, plus the accepted audit exceptions.
 import {useEffect, useState, type ReactNode} from "react";
@@ -7,6 +7,7 @@ import {toast} from "../lib/toast";
 import {fmt} from "../lib/facts";
 import {driftRows, exceptionState, latencyStats, modelHashes, restoreGap} from "../lib/ops";
 import * as o from "../lib/opsFacts";
+import {money, txnHref} from "../lib/transactions";
 import {Src} from "../components/Src";
 
 type Res = {ok: true; v: any} | {ok: false; e: string} | null;
@@ -25,7 +26,27 @@ const copy = async (text: string, what: string) => {
   try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { toast(`Could not copy ${what}`); }
 };
 
-function Live({health, drift, live, day}: {health: Res; drift: Res; live: Res; day: Res}) {
+/** The shadow list: events whose rail or currency the payment model never saw, stored without a score or a decision. */
+export function Unscored({r}: {r: Res}) {
+  const rows: any[] = r?.ok ? r.v.events ?? [] : [];
+  return (
+    <Card id="pl-unscored" title="Payments not scored" aside={r?.ok ? <span className="pill">{num(rows.length)} listed</span> : undefined}>
+      <Err r={r} />
+      <p className="small">The payment model was not trained on the rail or currency of these payments, so RuseTect gives no decision on them: they are neither allowed nor held, and open no alert. The bank's own checks apply.</p>
+      {r?.ok && (rows.length ? <div className="table-wrap"><table>
+        <caption className="sr">Payments stored without a score, newest first</caption>
+        <thead><tr><th scope="col">Received (UTC)</th><th scope="col">Event</th><th scope="col">Payer</th><th scope="col">Payee</th><th scope="col" className="r">Amount</th><th scope="col">Why</th></tr></thead>
+        <tbody>{rows.map((e) => <tr key={e.event_id}><td className="mono">{e.received_at}</td>
+          <td><a className="mono" href={txnHref(e.event_id)}>{e.event_id}</a> <span className="pill">not scored</span></td>
+          <td className="mono">{e.payment?.from_bank}:{e.payment?.from_account}</td><td className="mono">{e.payment?.to_bank}:{e.payment?.to_account}</td>
+          <td className="num r">{money(e.payment?.amount_paid, e.payment?.payment_currency)}</td><td className="wrap">{e.unscored}</td></tr>)}</tbody>
+      </table></div> : <p className="empty">No payment is waiting without a decision.</p>)}
+      <p className="src">Source: GET /api/v2/live?action=shadow_review (the latest 200 of these events).</p>
+    </Card>
+  );
+}
+
+function Live({health, drift, live, day, unscored}: {health: Res; drift: Res; live: Res; day: Res; unscored: Res}) {
   const h = health?.ok ? health.v : null;
   const d = drift?.ok ? drift.v : null;
   const t = d?.thresholds ?? {};
@@ -74,23 +95,24 @@ function Live({health, drift, live, day}: {health: Res; drift: Res; live: Res; d
               {h && <Row label="Auth">{h.auth ?? "n/a"}</Row>}
             </ul>
             {live?.ok && !live.v.events?.length && <p className="empty">No live decision yet: payments arrive through the signed webhook (POST /api/v2/events/payment).</p>}
-            <p className="src">Source: GET /api/v2/live (the latest 50 webhook decisions; server time per payment, not the sender's round trip; needs an analyst key) and GET /api/health.</p>
+            <p className="src">Source: GET /api/v2/live (the latest 50 webhook events, without those the payment model did not score; server time per payment, not the sender's round trip; needs an analyst key) and GET /api/health.</p>
           </Card>
           <Card id="pl-volume" title="Alert volume per day">
             <Err r={day} />
             {day?.ok && <>
               <p className="small">Open alerts <b>{num(a.open?.value)}</b> · unassigned <b>{num(a.unassigned?.value)}</b> · total <b>{num(a.total?.value)}</b>. Compare each day's flagged count with the review budget agreed for the pilot (PILOT.md).</p>
               {series.length ? <div className="table-wrap"><table>
-                <caption className="sr">Stored decisions per UTC day by band; flagged is verify, hold and block</caption>
-                <thead><tr><th scope="col">Day (UTC)</th><th scope="col" className="r">Decisions</th><th scope="col" className="r">Flagged</th><th scope="col" className="r">Verify</th><th scope="col" className="r">Hold</th><th scope="col" className="r">Block</th></tr></thead>
+                <caption className="sr">Stored payments per UTC day by band; flagged is verify, hold and block; not scored has no decision</caption>
+                <thead><tr><th scope="col">Day (UTC)</th><th scope="col" className="r">Stored</th><th scope="col" className="r">Flagged</th><th scope="col" className="r">Verify</th><th scope="col" className="r">Hold</th><th scope="col" className="r">Block</th><th scope="col" className="r">Not scored</th></tr></thead>
                 <tbody>{series.map((p: any) => <tr key={p.t}><td className="mono">{String(p.t).slice(0, 10)}</td><td className="num r">{num(p.total)}</td>
-                  <td className="num r">{num((p.verify || 0) + (p.hold || 0) + (p.block || 0))}</td><td className="num r">{num(p.verify || 0)}</td><td className="num r">{num(p.hold || 0)}</td><td className="num r">{num(p.block || 0)}</td></tr>)}</tbody>
+                  <td className="num r">{num((p.verify || 0) + (p.hold || 0) + (p.block || 0))}</td><td className="num r">{num(p.verify || 0)}</td><td className="num r">{num(p.hold || 0)}</td><td className="num r">{num(p.block || 0)}</td><td className="num r">{num(p.shadow_review || 0)}</td></tr>)}</tbody>
               </table></div> : <p className="empty">No stored decisions yet.</p>}
               <p className="src">Source: GET /api/v2/dashboard?bucket=day ({day.v.activity?.source ?? "stored decisions"}). {day.v.window?.note ?? ""}</p>
             </>}
           </Card>
         </div>
       </div>
+      <Unscored r={unscored} />
       <Card id="ops-health" title="Build and served models">
         <Err r={health} />
         {h && <>
@@ -222,11 +244,11 @@ function Exceptions() {
 }
 
 export default function Operations() {
-  const [res, setRes] = useState<{health: Res; drift: Res; live: Res; day: Res}>({health: null, drift: null, live: null, day: null});
+  const [res, setRes] = useState<{health: Res; drift: Res; live: Res; day: Res; unscored: Res}>({health: null, drift: null, live: null, day: null, unscored: null});
   useEffect(() => {
     let live = true;
-    Promise.all([api("/health"), api("/v2/drift"), api("/v2/live"), api("/v2/dashboard?bucket=day")].map(settle))
-      .then(([health, drift, lv, day]) => { if (live) setRes({health, drift, live: lv, day}); });
+    Promise.all([api("/health"), api("/v2/drift"), api("/v2/live"), api("/v2/dashboard?bucket=day"), api("/v2/live?action=shadow_review")].map(settle))
+      .then(([health, drift, lv, day, unscored]) => { if (live) setRes({health, drift, live: lv, day, unscored}); });
     return () => { live = false; };
   }, []);
   const loading = !res.health;
