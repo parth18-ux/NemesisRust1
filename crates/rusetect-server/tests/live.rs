@@ -1953,7 +1953,7 @@ async fn never_answers() {
         let waited = t.await.unwrap();
         assert!(waited < 7.0, "one time limit at most: {waited}");
     }
-    // the store counts as down when the first attempt ends, a moment after the limit (it also loads the scoring engine)
+    // the store counts as down when the first attempt ends, a moment after the limit
     let t = std::time::Instant::now();
     while t.elapsed().as_secs() < 3 && get(&app, "/api/health").await["store"]["reachable"] != false {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

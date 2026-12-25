@@ -2,7 +2,7 @@
 //! `GET /api/v2/ai/status`, the supervisor's `GET/PUT /api/v2/ai/config`, the HTTP answer for a router error, and the
 //! `ai_output` ledger event a task appends for what a model produced.
 use crate::live::{Durable, Live};
-use crate::{ai, blocking, header, ok, refuse_with_demo_keys, with_state, ApiError, ApiResult, AppRef, PyJson};
+use crate::{ai, blocking, header, ok, refuse_with_demo_keys, use_nonce, with_state, ApiError, ApiResult, AppRef, PyJson};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -192,17 +192,11 @@ fn diff(old: &BTreeMap<Profile, Vec<Target>>, new: &BTreeMap<Profile, Vec<Target
 /// supervisor key.
 pub async fn config_put(State(app): State<AppRef>, h: HeaderMap, b: Bytes) -> ApiResult {
     refuse_with_demo_keys("changing the AI configuration")?;
-    let (key, nonce) = (header(&h, "x-analyst-key"), header(&h, "x-nonce"));
     blocking(move || {
-        let who = supervisor(key.as_deref())?;
+        let who = supervisor(header(&h, "x-analyst-key").as_deref())?;
         let (Some(r), redis) = handles(&app) else { return not_configured() };
         let body: ConfigIn = serde_json::from_slice(&b).map_err(|e| ApiError::new(422, format!("body: {e}")))?;
-        {
-            let mut s = app.state.lock().unwrap_or_else(|p| p.into_inner());
-            if !s.nonces.use_nonce(nonce.as_deref()) {
-                return Err(ApiError::new(409, "X-Nonce missing or already used"));
-            }
-        }
+        use_nonce(&app, &h)?;
         let routes = r.validate(body.routes).map_err(|e| ApiError::new(422, e.to_string()))?;
         let conflict = |cur: u64| ApiError::new(409, format!("revision {} is not the one in force ({cur}); read the configuration again", body.revision));
         let (old, persisted) = match &redis {

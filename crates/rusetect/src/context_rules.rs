@@ -68,7 +68,8 @@ static PAT: LazyLock<Patterns> = LazyLock::new(|| Patterns {
     code: PyRegex::new(r"(?<!\d)\d{4,8}(?!\d)", false),
 });
 
-fn entity_hash(kind: &str, value: &str) -> String {
+/// A salted hash (RUSETECT_HASH_SALT) that stands for `value` where the value itself must not be kept.
+pub fn entity_hash(kind: &str, value: &str) -> String {
     let h = Sha256::digest(format!("{}|{}|{}", *SALT, kind, value.to_lowercase()).as_bytes());
     format!("{}:{}", kind, &hex::encode(h)[..16])
 }
