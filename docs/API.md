@@ -18,7 +18,7 @@ review desk already hold, and each response says where it came from.
 | `POST /api/v2/ai/runs`, `/ai/runs/{id}/advance`, `/pause`, `/resume`, `/cancel`, `/checkpoints/{cid}/approve`, `/reject`, `/performed` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key and a fresh `X-Nonce`; viewer and channel `403`; reads during `advance` use the caller's key |
 | `GET /api/v2/ai/runs/{id}` | open | `X-Analyst-Key` of any role |
 | `POST /api/v2/ai/reports`, `PUT /api/v2/ai/reports/{id}`, `POST /ai/reports/{id}/request_approval`, `/approve`, `/reject` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key and a fresh `X-Nonce`; viewer and channel `403`; only the author requests approval and neither the author nor an editor may approve or reject (`409 same_analyst`) |
-| `GET /api/v2/ai/reports/{id}`, `/ai/reports/{id}/export` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key; viewer and channel `403` (a report quotes upload extractions and may be an STR draft) |
+| `GET /api/v2/ai/reports?case_id=`, `/ai/reports/{id}`, `/ai/reports/{id}/export` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key; viewer and channel `403` (a report quotes upload extractions and may be an STR draft) |
 | `POST /api/v2/evidence/uploads`, `GET /api/v2/evidence/uploads/{sha256}/content`, `POST /api/v2/ai/evidence/{sha256}/extract` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key (the POSTs also a fresh `X-Nonce`); viewer and channel `403` |
 | `GET /api/v2/evidence/uploads?case_id=`, `GET /api/v2/evidence/uploads/{sha256}` | a known demo key | `X-Analyst-Key` of any role |
 | `DELETE /api/v2/evidence/uploads/{sha256}` | the demo supervisor key (checked in the handler) | supervisor key and a fresh `X-Nonce`; other roles `403` |
@@ -340,11 +340,14 @@ even as proposals. Full contract: [AI.md](AI.md) section 5.
 extraction, only when `RUSETECT_AI_EVIDENCE_UPLOADS=1`), with the caller's key, and to draft sections of typed statements (`fact`, `model_output`,
 `interpretation`, `recommendation`) with sources; statements without a source read in that report are dropped, and
 contradictions and missing information are separate lists. The answer is the stored report, `status: "draft"`,
-`generated_by: "llm"`, with a `provenance` block (evidence pack hashes, case ledger seqs, ruleset, model hashes,
+`generated_by: "llm"`, with a `provenance` block (evidence pack hashes, case ledger seqs, ruleset, model hashes, `uploads` linked
+to the case and `uploads_read`, every upload whose details the model read, linked or not,
 provider, model, model_version, timestamps, the `ai_output` entry) and `banner: "AI-generated draft — not approved"`.
 `PUT .../{id}` edits statement text while a draft (flagged `edited_by_human`, ledgered); the author calls
 `.../request_approval`, and another analyst or a supervisor `.../approve` (status `approved`; nothing is filed) or
-`.../reject` (back to draft); the author and every editor get `409 same_analyst`. `GET .../{id}` and `GET .../{id}/export?format=json|md` (analyst or supervisor) read and download it
+`.../reject` (back to draft); the author and every editor get `409 same_analyst`. `approve` and `reject` require
+`{"expected_updated_at"}` (`422` without it) and `PUT` takes it optionally: when the report changed since, `409 stale_report` and nothing happens.
+`GET /api/v2/ai/reports?case_id=` lists a case's reports (kind, status, author, dates, approver; no text), newest first. `GET .../{id}` and `GET .../{id}/export?format=json|md` (analyst or supervisor) read and download it
 with the provenance and, until approved, the banner. Kept in Redis `ai:report:{id}` for `RUSETECT_AI_REPORT_TTL_DAYS`
 (default 90). The template narrative (`generated_by: "template v1"`) above is separate. Full contract: [AI.md](AI.md)
 section 8.

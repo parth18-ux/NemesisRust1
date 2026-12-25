@@ -1272,6 +1272,224 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await who("analyst");
   });
 
+  // AI report drafts. The demo server has no AI provider: the card says so with no console error, and drafts nothing
+  await check("AI reports: a server without AI says so and disables drafting", async () => {
+    await who("analyst");
+    errors.length = 0;
+    await ws(caseId);
+    await page.reload();
+    await page.waitForSelector("#air-off");
+    assert(/AI is not configured on this server.*administrator/.test(await page.textContent("#air-off")), await page.textContent("#air-off"));
+    assert(await page.locator("#air-form button").isDisabled() && await page.locator("#air-form select").isDisabled(), "the form is disabled");
+    await page.waitForSelector("#air-none");
+    assert(/Evidence files and their extractions are not sent.*pasted/s.test(await page.textContent("#air-sent")), await page.textContent("#air-sent"));
+    await page.waitForLoadState("networkidle");
+    assert(errors.length === 0, "console errors: " + errors.join(" | "));
+  });
+
+  // the reports routes as the server answers them, held in `st.r`; everything else goes to the server
+  const aiRoutes = /\/api\/v2\/ai\/(reports|status)/;
+  const mockReports = async (st) => {
+    const json = (rt, status, body) => rt.fulfill({status, contentType: "application/json", body: JSON.stringify(body)});
+    const step = (r, action, by) => { r.updated_at = `2026-12-25T10:00:0${++st.rev}.000001Z`; r.review.push({action, by, at: "2026-12-25T10:05:00Z"}); };
+    st.rev = 0; st.sent = [];
+    await page.route(aiRoutes, async (rt) => {
+      const q = rt.request(), u = new URL(q.url()), h = q.headers(), body = q.postData() ? JSON.parse(q.postData()) : null, r = st.r;
+      const by = st.names[h["x-analyst-key"]], m = q.method(), end = u.pathname.split("/").pop();
+      if (end === "status") return json(rt, 200, {configured: true, providers: ["mock"], routes: {reasoning: ["mock:mock-1"]}, errors: [], profiles: {}, registry: []});
+      st.sent.push({m, p: u.pathname + u.search, body, nonce: h["x-nonce"], by});
+      if (end === "reports") {
+        if (m === "GET") return json(rt, 200, {reports: st.stored ? [{report_id: r.report_id, kind: r.kind, status: r.status, created_by: r.created_by, created_at: r.created_at, updated_at: r.updated_at, approved_by: r.approved_by}] : [], more: false, ai_uploads: st.uploads});
+        if (st.fail) { st.stored = true; return json(rt, ...st.fail); }
+        st.stored = true;
+        return json(rt, 200, r);
+      }
+      if (end === "export") return rt.fulfill({status: 200, contentType: "text/markdown", body: "# AI report"});
+      if (m === "GET") return end === r.report_id ? json(rt, 200, r) : json(rt, 404, {detail: "unknown report"});
+      if (["approve", "reject"].includes(end) && !body?.expected_updated_at) return json(rt, 422, {detail: "body"});
+      if (body?.expected_updated_at && body.expected_updated_at !== r.updated_at) return json(rt, 409, {detail: {code: "stale_report", updated_at: r.updated_at, message: "changed"}});
+      if (m === "PUT") {
+        for (const e of body.edits) { const x = r.sections[0].statements.find((x) => x.id === e.id); x.text = e.text; x.edited_by_human = true; x.edits.push({by, at: "2026-12-25T10:04:00Z"}); }
+        r.editors = [...new Set([...r.editors, by])].sort(); r.updated_at = `2026-12-25T10:00:0${++st.rev}.000001Z`;
+        return json(rt, 200, r);
+      }
+      step(r, end, by);
+      if (end === "request_approval") r.status = "pending_approval";
+      if (end === "reject") r.status = "draft";
+      if (end === "approve") Object.assign(r, {status: "approved", banner: null, approved_by: by, approved_at: "2026-12-25T10:06:00Z"});
+      return json(rt, 200, r);
+    });
+  };
+  const readSha = "b2".repeat(32), linkedSha = "c3".repeat(32);
+  const aiReport = (author) => ({report_id: "rep1", case_id: caseId, kind: "case_summary", status: "draft", generated_by: "llm", banner: "AI-generated draft \u2014 not approved", created_by: author, created_at: "2026-12-25T10:00:00Z",
+    updated_at: "2026-12-25T10:00:00.000001Z", editors: [], approved_by: null, approved_at: null, review: [], ledger: [{seq: 3, action: "create", by: author, at: "t"}], statements_dropped: 2,
+    sections: [{title: "What <b>happened</b>", statements: [
+      {id: "s1", type: "fact", text: "Paid <img src=x onerror=alert(1)> 10.", sources: ["A00001", "GET /v2/alerts/A00001/evidence", `GET /v2/investigations/${caseId}`], edited_by_human: false, edits: []},
+      {id: "s2", type: "recommendation", text: "Call the payer.", sources: [`GET /v2/investigations/${caseId}`], edited_by_human: false, edits: []}]}],
+    contradictions: [{id: "c1", text: "The two amounts differ.", sources: ["A00001"]}], missing_information: [{id: "m1", text: "KYC record", model_stated: true}, {id: "m2", text: "not read: GET /v2/graph"}],
+    provenance: {provider: "mock", model: "mock-1", model_version: "mock-1", config_rev: 0, fallback_from: null, generated_at: "2026-12-25T10:00:00Z", ruleset: "ctx", evidence_packs: [{alert_id: "A00001", pack_hash: "d".repeat(64)}],
+      case_ledger_seqs: [1], models_sha256: {xgb: "e".repeat(64)}, sources_read: ["A00001"], uploads: [linkedSha], uploads_read: [], usage: {input_tokens: 10, output_tokens: 5, reads: 2}, ai_output: {ledger_seq: 2, output_sha256: "f".repeat(64)}}});
+  const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+  await check("AI reports (mocked API): draft from the case page, a stored draft after a timeout, unread files, edit within the byte limit, a stale save refused with the text kept, the author cannot approve", async () => {
+    const a = await who("analyst"), b = await who("supervisor");
+    await who("analyst");
+    errors.length = 0;
+    const st = {r: aiReport(a.name), names: {[a.key]: a.name, [b.key]: b.name}, uploads: false, fail: [504, "Gateway Timeout"]};
+    await mockReports(st);
+    try {
+      await ws(caseId);
+      await page.reload();
+      await page.waitForSelector("#air-none");
+      await page.fill('[data-act="comment"] textarea', "Half a comment");
+      await page.waitForFunction(() => document.querySelector("#air-sent").textContent.includes("mock:mock-1"));
+      const sentText = await page.textContent("#air-sent");
+      assert(/title, summary and comments.*alerts.*payments.*other cases with their comments/s.test(sentText) && /Evidence files and their extractions are not sent/.test(sentText), sentText);
+      // no answer in time, but the server stored the draft: the list is read again
+      await page.click("#air-form [type=submit]");
+      await page.waitForSelector('[data-ai-report="rep1"]');
+      assert(/may still have finished.*in the list/.test(await page.textContent("#air-msg")), await page.textContent("#air-msg"));
+      st.fail = null; st.uploads = true;
+      await page.selectOption("#air-form [name=kind]", "timeline");
+      await page.click("#air-form [type=submit]");
+      // the page stays, with what was typed on it; a link opens the report
+      await page.waitForSelector("#air-made");
+      assert((await page.evaluate(() => location.hash)).startsWith("#/investigations/") && await page.inputValue('[data-act="comment"] textarea') === "Half a comment", "the comment being written is kept");
+      await page.click("#air-made");
+      await page.waitForSelector("#air-report");
+      const post = st.sent.filter((x) => x.m === "POST").at(-1);
+      assert(JSON.stringify(post.body) === JSON.stringify({case_id: caseId, kind: "timeline"}) && post.nonce, "draft sent: " + JSON.stringify(post));
+      assert((await page.evaluate(() => location.hash)) === `#/reports/${caseId}?ai=rep1`, "the report opens");
+      const t = await page.textContent("#air-report");
+      for (const s of ["AI-generated draft \u2014 not approved", "What <b>happened</b>", "<img src=x", "The two amounts differ", "KYC record (stated by the AI, unverified)", "(recorded by the server)", "2 items were left out because they failed the server's checks (source, type or length)", "mock mock-1"]) assert(t.includes(s), "missing: " + s);
+      assert(await page.locator("#air-report img, #air-report h3 b").count() === 0, "markup rendered");
+      const src = page.locator('[data-st="s1"] .ar-refs a');
+      assert(JSON.stringify(await src.evaluateAll((x) => x.map((y) => y.getAttribute("href")))) === JSON.stringify(["#/alerts/A00001", `#/investigations/${caseId}`]), "sources as links, each once");
+      // a file only linked to the case is never shown as read
+      await page.click("#air-prov summary");
+      const f = await page.textContent("#air-files");
+      assert(/The AI read no evidence file/.test(f) && /Linked to the case, not read by the AI/.test(f) && f.includes(linkedSha) && !f.includes("Read by the AI"), f);
+      // edit: focus, the byte limit, no approval request while text is unsaved
+      await page.click('[data-st="s2"] [data-ai-edit]');
+      assert(await page.evaluate(() => document.activeElement.id) === "air-s2", "focus in the text box");
+      assert(await page.locator("#air-request").isDisabled(), "no approval request with unsaved text");
+      assert(/cannot approve or reject this report/.test(await page.textContent("#air-save")), "the warning");
+      await page.fill("#air-s2", "\u20b9".repeat(667));
+      assert(await page.locator("#air-save-yes").isDisabled() && /2001 of 2000 bytes: too long/.test(await page.textContent("#air-s2-n")), "byte limit");
+      await page.fill("#air-s2", "Call the payer today.");
+      await page.click('[data-st="s1"] [data-ai-edit]');
+      await page.fill("#air-s1", "Paid 10.");
+      // a link asks before unsaved text is lost
+      let asked = "";
+      page.once("dialog", (d) => { asked = d.message(); d.dismiss(); });
+      await page.click("#air-report .rp-bar a");
+      assert(/not saved/.test(asked) && await page.inputValue("#air-s1") === "Paid 10.", "leaving asks first: " + asked);
+      // someone else saves first: refused, the page shows their text, and mine is still in the box
+      st.r.sections[0].statements[1].text = "Visit the payer."; st.r.updated_at = "2026-12-25T10:00:09.000001Z";
+      await page.click("#air-save-yes");
+      await page.waitForSelector("#air-msg [role=alert]");
+      assert(/changed after you opened it.*nothing was changed/.test(await page.textContent("#air-msg")), await page.textContent("#air-msg"));
+      assert(/Visit the payer/.test(await page.textContent('[data-st="s2"] .cp-st-text')) && await page.inputValue("#air-s2") === "Call the payer today.", "their text shown, mine kept");
+      await page.click("#air-save-yes");
+      await page.waitForSelector("#air-msg .ok");
+      const put = st.sent.filter((x) => x.m === "PUT").at(-1);
+      assert(put.body.edits.length === 2 && put.body.expected_updated_at === "2026-12-25T10:00:09.000001Z" && put.nonce, "saved together: " + JSON.stringify(put));
+      assert(/Edited by a person: /.test(await page.textContent('[data-st="s2"]')) && (await page.textContent('[data-st="s2"]')).includes(a.name), "edited mark");
+      await page.click('[data-st="s2"] [data-ai-edit]');
+      await page.click("#air-cancel");
+      assert(await page.locator("#air-save").count() === 0, "cancel closes the edit");
+      await page.click("#air-request");
+      await page.waitForSelector('#air-report [data-ai-status="pending_approval"]');
+      assert(await page.locator("#air-approve").isDisabled() && await page.locator("#air-reject").isDisabled() && /You drafted this report, so you cannot approve/.test(await page.textContent("#air-why")), "the author cannot decide");
+      assert(await page.locator("[data-ai-edit]").count() === 0, "no edit while it waits");
+      assert(await sideways() <= 0, "page scrolls sideways");
+      assert(await page.locator("#air-report [style]").count() === 0 && (await page.evaluate(() => window.__csp)).length === 0, "style attribute or CSP violation");
+      const real = errors.filter((e) => !/status of (409|504)/.test(e)); // the refusals above
+      assert(real.length === 0, "console errors: " + real.join(" | "));
+    } finally { errors.length = 0; await page.unroute(aiRoutes); }
+  });
+
+  await check("AI reports (mocked API): a second person approves the text shown and the banner goes, print, export, a wrong case and an unknown report, a viewer asks for nothing", async () => {
+    const a = await who("analyst"), v = await who("viewer"), b = await who("supervisor");
+    errors.length = 0;
+    const r = {...aiReport(a.name), status: "pending_approval", review: [{action: "request_approval", by: a.name, at: "2026-12-25T10:01:00Z"}]};
+    r.provenance = {...r.provenance, uploads: [linkedSha, readSha], uploads_read: [readSha]};
+    const st = {r, names: {[a.key]: a.name, [b.key]: b.name, [v.key]: v.name}, uploads: true, stored: true};
+    await mockReports(st);
+    try {
+      await ws(caseId);
+      await page.reload();
+      await page.waitForSelector("#air-waiting");
+      assert(/1 waiting for approval/.test(await page.textContent("#air-waiting")) && /can also read the details and saved AI extractions of evidence files, also those of other cases/.test(await page.textContent("#air-sent")), "waiting, and what is sent with uploads on");
+      assert(await sideways() <= 0, "the case page scrolls sideways");
+      await page.click('[data-ai-report="rep1"] a');
+      await page.waitForSelector("#air-approve:not([disabled])");
+      await page.emulateMedia({media: "print"});
+      assert(await page.locator("#air-banner").isVisible() && !(await page.locator("#air-approve").isVisible()) && !(await page.locator("#air-print").isVisible()) && await page.locator("#air-files").isVisible(), "print: the banner and the provenance, no controls");
+      await page.emulateMedia({media: "screen"});
+      await page.click("#air-prov summary");
+      const f = await page.textContent("#air-files");
+      assert(f.indexOf("Read by the AI") < f.indexOf(readSha) && f.indexOf(readSha) < f.indexOf("not read by the AI") && f.indexOf("not read by the AI") < f.indexOf(linkedSha), f);
+      // approve asks again; a report changed meanwhile is refused and shown afresh
+      await page.click("#air-approve");
+      assert(await page.evaluate(() => document.activeElement.getAttribute("role") === "group"), "focus moves to the confirmation");
+      assert(/You approve the text shown on this page.*Nothing is filed or sent/s.test(await page.textContent(".air-confirm")), await page.textContent(".air-confirm"));
+      await page.click(".air-confirm button >> text=Back");
+      await page.waitForFunction(() => document.activeElement.id === "air-approve");
+      r.sections[0].statements[1].text = "Changed under you."; r.updated_at = "2026-12-25T10:00:08.000001Z";
+      await page.click("#air-approve");
+      await page.click("#air-approve-yes");
+      await page.waitForSelector("#air-msg [role=alert]");
+      assert(/changed after you opened it/.test(await page.textContent("#air-msg")) && (await page.textContent("#air-report")).includes("Changed under you."), "stale approval refused, the new text shown");
+      assert(await page.locator("#air-banner").count() === 1 && r.status === "pending_approval", "still not approved");
+      await page.click("#air-approve");
+      await page.click("#air-approve-yes");
+      await page.waitForSelector('#air-report [data-ai-status="approved"]');
+      assert(st.sent.at(-1).body.expected_updated_at === "2026-12-25T10:00:08.000001Z", "the version approved is named");
+      assert(await page.locator("#air-banner").count() === 0 && !(await page.textContent("#air-report")).includes("not approved"), "the banner is gone");
+      assert((await page.textContent("#air-history")).includes(`${b.name} approved`) && /nothing was filed or sent/i.test(await page.textContent("#air-why")), "history and what approval means");
+      const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#air-md")]);
+      assert(dl.suggestedFilename() === "ai-report-rep1.md" && require("fs").readFileSync(await dl.path(), "utf8") === "# AI report" && st.sent.at(-1).p.endsWith("/rep1/export?format=md") && st.sent.at(-1).by === b.name, "export with the key");
+      await page.goto(BASE + "/app#/reports/INV-99999?ai=rep1");
+      await page.waitForSelector("#air-err");
+      assert((await page.textContent("#air-err")).includes(`belongs to case ${caseId}, not to case INV-99999`), await page.textContent("#air-err"));
+      await page.goto(BASE + `/app#/reports/${caseId}?ai=nope`);
+      await page.waitForFunction(() => /not found.*expired/.test(document.querySelector("#air-err")?.textContent || ""));
+      // a viewer sees one sentence and no request leaves the page
+      await who("viewer");
+      await page.waitForSelector("#air-role");
+      const n = st.sent.length;
+      await ws(caseId);
+      await page.waitForSelector("#air #air-role");
+      assert(/for analysts and supervisors/.test(await page.textContent("#air-role")) && await page.locator("#air-form").count() === 0, "viewer");
+      await page.waitForLoadState("networkidle");
+      assert(st.sent.length === n, "a viewer's page asked for reports: " + JSON.stringify(st.sent.slice(n)));
+      const real = errors.filter((e) => !/status of (409|404)/.test(e));
+      assert(real.length === 0, "console errors: " + real.join(" | "));
+    } finally { errors.length = 0; await page.emulateMedia({media: "screen"}); await page.unroute(aiRoutes); await who("analyst"); }
+  });
+
+  await check("header: the links, Ask Copilot, the search and the demo pill never overlap from 900 to 1920 px", async () => {
+    const bad = [];
+    await page.goto(BASE + "/app#/dashboard");
+    await page.waitForSelector('[data-pill="demo"]');
+    for (const docked of [false, true]) {
+      if (docked) { await page.click("#ask-copilot"); await page.waitForSelector("#copilot"); }
+      for (const w of [900, 1024, 1180, 1280, 1366, 1440, 1536, 1600, 1920]) {
+        await page.setViewportSize({width: w, height: vh});
+        const hit = await page.evaluate(() => {
+          const b = [...document.querySelectorAll(".top .brand, .top .links a, .top-end > *")].map((e) => [e.textContent.trim() || e.className, e.getBoundingClientRect()]);
+          const out = b.flatMap(([n, x], i) => b.slice(i + 1).filter(([, y]) => x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom).map(([m]) => `${n} on ${m}`));
+          return document.documentElement.scrollWidth > document.documentElement.clientWidth ? [...out, "scrolls sideways"] : out;
+        });
+        if (hit.length) bad.push(`${w}${docked ? " docked" : ""}: ${hit.join(", ")}`);
+      }
+    }
+    await page.click("#cp-close");
+    await page.setViewportSize({width: vw, height: vh});
+    assert(bad.length === 0, bad.join(" | "));
+  });
+
   await check("investigations: list tabs, SLA and progress", async () => {
     await page.goto(BASE + "/app#/investigations");
     await page.waitForSelector(".tabs");
