@@ -30,7 +30,8 @@ Signals: the webhook answers `503` with `detail` starting `durable store unavail
 Behaviour (`crates/rusetect-server/src/live.rs`, `ingest_redis`): the webhook fails closed. An event whose claim, scoring or
 commit fails is not reported as committed; its claim is released (or expires after `CLAIM_TTL_S` when the commit's
 outcome is unknown), so the sender's retry is scored and committed once Redis is back. Nothing falls back to memory
-while Redis is configured. Each request tries to reconnect, so recovery needs no restart. Test:
+while Redis is configured. Analyst actions also answer `503`, because their nonce cannot be checked. The request limit goes on
+with a count in each instance. Each request tries to reconnect, so recovery needs no restart. Test:
 `redis_outage_fails_closed_and_recovers` and, with concurrent senders, `concurrent_outage_fails_closed`
 (`crates/rusetect-server/tests/live.rs`).
 
@@ -211,14 +212,15 @@ Steps:
 Signals: the webhook answers `429` to one sender while `/api/health` is `ready`.
 
 The per-client rate limit (`RUSETECT_RATE_LIMIT`, requests per 10 s per client, default in `lib.rs`) applies to the
-webhook like every other route, and the default is far below what one node's webhook can take
+webhook too, with a count of its own, so other traffic from the same address does not use it up. The default is far below what one node's webhook can take
 (`results/e2e_bench_s1.json`, `docs/SCALING.md` section 3c). The webhook is deliberately not exempt.
 
 Steps:
 1. Confirm the `429` comes from one known sender (its source address or the right-most `X-Forwarded-For` entry behind
    a trusted proxy, `docs/THREAT_MODEL.md`).
-2. Set `RUSETECT_RATE_LIMIT` above that sender's peak requests per second times 10, with headroom, and redeploy. On
-   Vercel each instance counts separately, so the limit is per instance.
+2. Set `RUSETECT_RATE_LIMIT` above that sender's peak requests per second times 10, with headroom, and redeploy. Each
+   instance counts the webhook separately, so this limit is per instance. The same value is also the limit of every other
+   client; with Redis that one is counted over all instances.
 3. Under a self-hosted deploy, `RUSETECT_LIVE_POOL` sets how many webhook requests do Redis work at once (default
    2 x logical CPUs). Leave the tokio worker count alone.
 
@@ -244,7 +246,7 @@ copied here. `check_config` (`crates/rusetect-server/src/lib.rs`) refuses to sta
 | `RUSETECT_SIGNING_KEY` | per-process key, health reports `ephemeral`; required with analyst keys | base64 32-byte Ed25519 seed for signed verdicts, evidence packs and the end of each audit chain (`Signer::from_env`, `security.rs`) |
 | `RUSETECT_SIGNING_PUBLIC_KEYS_PREVIOUS` | none | public keys (base64, comma separated) of earlier signing keys; what they signed still verifies (section 4; `Signer::from_env`, `security.rs`). A malformed value stops the start-up |
 | `RUSETECT_CONSORTIUM_SECRET` | published demo secret; required with analyst keys | consortium ledger secret (`Consortium::new`, `consortium.rs`) |
-| `RUSETECT_HASH_SALT` | published demo salt; required with analyst keys | salts hashed identifiers (`SALT`, `context_rules.rs`) |
+| `RUSETECT_HASH_SALT` | published demo salt; required with analyst keys | salts hashed identifiers (`SALT`, `context_rules.rs`), the client address in the shared request count too, so every instance needs the same value |
 | `RUSETECT_WEBHOOK_SECRET` | none: the ingest webhook answers `503` | HMAC secret for `/api/v2/events/payment`, 16+ characters (`events_payment`, `live.rs`) |
 | `RUSETECT_WEBHOOK_SECRET_PREVIOUS` | none | old webhook secret still accepted during rotation (section 4; `events_payment`, `live.rs`) |
 | `REDIS_URL` | memory store | `redis://` or `rediss://` URL of the durable store; used first (`Live::from_env`, `live.rs`); also the workers' Redis (`bin/worker.rs`, `bin/replay.rs`, default there in code) |
@@ -255,7 +257,7 @@ copied here. `check_config` (`crates/rusetect-server/src/lib.rs`) refuses to sta
 | `RUSETECT_LIVE_POOL` | in code (`live.rs`, from the CPU count) | how many webhook requests do Redis work at once (section 8) |
 | `RUSETECT_MAX_EVENTS` | in code (`MEM_EVENTS`, `live.rs`) | events the memory-mode idempotency store holds before it refuses (`503`) |
 | `RUSETECT_MAX_ACCOUNTS` | in code (`MAX_ACCOUNTS`, `lib.rs`) | in-memory account cap; new accounts get `503` past it |
-| `RUSETECT_RATE_LIMIT` | in code (`new_shared`, `lib.rs`) | requests per 10 s per client (section 8) |
+| `RUSETECT_RATE_LIMIT` | in code (`Shared::new`, `lib.rs`) | requests per 10 s per client: one count for the webhook in each instance, and one for all other routes, over all instances with Redis (section 8) |
 | `RUSETECT_TRUST_PROXY` | off (on under Vercel, `VERCEL`) | `1` trusts `X-Forwarded-For` for client identity (`TRUST_PROXY`, `lib.rs`) |
 | `RUSETECT_DRIFT_WINDOW` | `WINDOW`, clamped to `MIN_N`..`MAX_WINDOW` (`drift.rs`) | payments in the drift window (section 7) |
 | `RUSETECT_COORDINATION` | off | `1` turns on the local flagged-sender network rule; consortium flags stay on (`coordination.rs`) |

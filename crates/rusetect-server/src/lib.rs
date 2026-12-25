@@ -61,15 +61,15 @@ use rusetect::payment::{read_demo_rows, DemoRow, Payment};
 use rusetect::pyfmt::{dumps, jf, py_round, RESPONSE_STYLE};
 use rusetect::review::{ReviewDesk, ReviewError};
 use rusetect::scam_text::MessageModel;
-use rusetect::security::{allowed, analyst_for, parse_public_keys, NonceCache, RateLimiter, Signer, KEYS, PREVIOUS_KEYS};
+use rusetect::security::{allowed, analyst_for, gate, nonce_ok, parse_public_keys, NonceCache, RateLimiter, Signer, KEYS, PREVIOUS_KEYS, PUBLIC_API};
 use rusetect::session_signals::{assess_session, identity_check};
 use rusetect::{paths, Engine};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use validate::{Errors, Obj};
 
 pub const THIS_BANK: &str = "BANK-A";
@@ -137,8 +137,20 @@ pub struct AppState {
 pub struct Shared {
     pub state: Mutex<AppState>,
     pub rate: Mutex<RateLimiter>,
-    /// repository root (pages, fixtures), fixed at start-up and read without taking the state lock
+    /// the count of the payment webhook alone, so other requests from a sender's address do not use it up
+    pub webhook_rate: Mutex<RateLimiter>,
+    /// the store that counts requests for every instance, and the repository root (pages, fixtures): fixed at start-up and
+    /// read without taking the state lock
+    store: Option<Arc<live::Durable>>,
     pub root: PathBuf,
+}
+
+impl Shared {
+    pub fn new(state: AppState) -> Self {
+        let limit = std::env::var("RUSETECT_RATE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(240);
+        let rate = || Mutex::new(RateLimiter::new(limit, RATE_WINDOW_S as f64));
+        Shared { rate: rate(), webhook_rate: rate(), store: state.live.redis.clone(), root: state.root.clone(), state: Mutex::new(state) }
+    }
 }
 
 pub type AppRef = Arc<Shared>;
@@ -426,9 +438,10 @@ where
 }
 
 /// Run a handler body on the blocking pool (it takes the state lock itself, e.g. around Redis I/O done without it).
-pub(crate) async fn blocking<F>(f: F) -> ApiResult
+pub(crate) async fn blocking<T, F>(f: F) -> Result<T, ApiError>
 where
-    F: FnOnce() -> ApiResult + Send + 'static,
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, ApiError> + Send + 'static,
 {
     tokio::task::spawn_blocking(f).await.unwrap_or_else(|e| Err(ApiError::new(500, format!("internal error: {e}"))))
 }
@@ -444,10 +457,10 @@ pub(crate) async fn blocking_read<F>(f: F) -> ApiResult
 where
     F: FnOnce() -> ApiResult + Send + 'static,
 {
-    blocking_read_with_limit(&HEAVY_READS, f).await
+    blocking_with_limit(&HEAVY_READS, f).await
 }
 
-async fn blocking_read_with_limit<F>(limit: &'static tokio::sync::Semaphore, f: F) -> ApiResult
+async fn blocking_with_limit<F>(limit: &'static tokio::sync::Semaphore, f: F) -> ApiResult
 where
     F: FnOnce() -> ApiResult + Send + 'static,
 {
@@ -457,6 +470,36 @@ where
         let _permit = permit;
         f()
     }).await
+}
+
+/// The batch upload and the demo replay and reset: one at a time, the others wait their turn. They score under the one
+/// state lock, so two at once would not end sooner, only leave less time to other requests.
+static COSTLY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// Batch bodies this server holds at once (bytes), waiting ones included; a further batch is refused.
+const BATCH_BYTES: usize = 4 * MAX_BODY_BYTES;
+static BATCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(BATCH_BYTES);
+
+/// The longest a costly job holds the state lock before it lets waiting requests in, and how long it then stays away: the
+/// lock is not fair, and without the pause the job would take it again before a waiting request wakes up.
+const TURN: Duration = Duration::from_millis(5);
+const PAUSE: Duration = Duration::from_millis(1);
+
+/// `step` for each of `items` in order with the state locked, letting waiting requests in every [`TURN`].
+fn in_turns<T>(app: &Shared, items: &[T], mut step: impl FnMut(&mut AppState, &T)) {
+    let mut items = items.iter().peekable();
+    while items.peek().is_some() {
+        let mut s = app.state.lock().unwrap_or_else(|p| p.into_inner());
+        let start = Instant::now();
+        for x in items.by_ref() {
+            step(&mut s, x);
+            if start.elapsed() >= TURN {
+                break;
+            }
+        }
+        drop(s);
+        std::thread::sleep(PAUSE);
+    }
 }
 
 // ---------------------------------------------------------------- router
@@ -685,11 +728,11 @@ pub fn ensure_root() -> std::io::Result<()> {
 }
 
 pub fn new_shared() -> AppRef {
-    let limit = std::env::var("RUSETECT_RATE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(240);
-    let state = AppState::load();
-    let root = state.root.clone();
-    let app = Arc::new(Shared { state: Mutex::new(state), rate: Mutex::new(RateLimiter::new(limit, 10.0)), root });
+    let app = Arc::new(Shared::new(AppState::load()));
     audit::sweep(&app);
+    if let Some(d) = &app.store {
+        d.preload();
+    }
     app
 }
 
@@ -718,7 +761,7 @@ pub fn auth_failure_line(code: u16, method: &str, path: &str, client: &str, key:
 async fn require_key(req: Request, next: Next) -> Response {
     if let Some(path) = req.uri().path().strip_prefix("/api") {
         let key = req.headers().get("x-analyst-key").and_then(|v| v.to_str().ok());
-        if let Err((code, msg)) = rusetect::security::gate(&KEYS, req.method().as_str(), path, key) {
+        if let Err((code, msg)) = gate(&KEYS, req.method().as_str(), path, key) {
             let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()).unwrap_or_else(|| "?".into());
             let client = client_key(req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()), peer, *TRUST_PROXY);
             eprintln!("{}", auth_failure_line(code, req.method().as_str(), path, &client, key));
@@ -748,13 +791,48 @@ fn client_key(forwarded: Option<&str>, peer: String, trust_proxy: bool) -> Strin
     }
 }
 
+/// The window of the per-client request limit (seconds).
+pub const RATE_WINDOW_S: u64 = 10;
+/// Bytes of a batch upload that count as one more request.
+const BATCH_UNIT: u64 = 16 * 1024;
+
+/// What the request limit counts apart: an address, and for IPv6 its whole /64, since one customer has that many addresses.
+fn rate_key(client: String) -> String {
+    match client.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V6(ip)) => format!("{}/64", Ipv6Addr::from_bits(ip.to_bits() >> 64 << 64)),
+        Ok(ip) => ip.to_string(),
+        Err(_) => client,
+    }
+}
+
 /// Requests per 10 s per client on every /api method (GETs such as /v2/consortium and /v2/audit do work that grows
-/// with stored state).
+/// with stored state). This instance's own count comes first; with Redis the client's requests to every instance count
+/// too, unless Redis is down or slow. The webhook has a count of its own in this instance. It never asks Redis, and neither
+/// do the other public routes nor a request without a good key: a stranger must not spend the store's command quota.
 async fn rate_limit(State(app): State<AppRef>, req: Request, next: Next) -> Response {
-    if req.uri().path().starts_with("/api/") {
+    let path = req.uri().path();
+    if path.starts_with("/api/") {
         let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()).unwrap_or_else(|| "?".into());
-        let client = client_key(req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()), peer, *TRUST_PROXY);
-        if !app.rate.lock().unwrap_or_else(|p| p.into_inner()).allow(&client) {
+        let client = rate_key(client_key(req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()), peer, *TRUST_PROXY));
+        let ok = if path == "/api/v2/events/payment" {
+            app.webhook_rate.lock().unwrap_or_else(|p| p.into_inner()).allow(&client, 1)
+        } else {
+            // a body of unknown length counts as the largest
+            let size = axum::body::HttpBody::size_hint(req.body()).upper().unwrap_or(u64::MAX).min(MAX_BODY_BYTES as u64);
+            let cost = if path == "/api/v2/payments/batch" { 1 + (size / BATCH_UNIT) as usize } else { 1 };
+            let (ok, limit) = {
+                let mut r = app.rate.lock().unwrap_or_else(|p| p.into_inner());
+                (r.allow(&client, cost), r.limit)
+            };
+            let key = req.headers().get("x-analyst-key").and_then(|v| v.to_str().ok());
+            let known = path.strip_prefix("/api").is_some_and(|p| !PUBLIC_API.contains(&p) && gate(&KEYS, req.method().as_str(), p, key).is_ok());
+            match &app.store {
+                // as `allow`: a client with room left gets one through, however much it costs
+                Some(d) if ok && known => live::shared_count(d, &client, cost).await.is_none_or(|n| n < limit + cost),
+                _ => ok,
+            }
+        };
+        if !ok {
             return PyJson(StatusCode::TOO_MANY_REQUESTS, json!({"detail": "rate limit: too many requests, slow down"})).into_response();
         }
     }
@@ -846,7 +924,12 @@ fn score_with_context(s: &mut AppState, p: &Payment) -> Result<Map<String, Value
     if eng.n_accounts() >= *MAX_ACCOUNTS && !(eng.knows(&p.from_bank, &p.from_account) && eng.knows(&p.to_bank, &p.to_account)) {
         return Err(ApiError::new(503, "account state is full; reset the demo or raise RUSETECT_MAX_ACCOUNTS"));
     }
-    let mut res = eng.score_payment(p);
+    Ok(score_admitted(s, p))
+}
+
+/// [`score_with_context`] after its checks: the engine is loaded and there is room for the payment's accounts.
+fn score_admitted(s: &mut AppState, p: &Payment) -> Map<String, Value> {
+    let mut res = s.engine.as_mut().unwrap().score_payment(p);
     if let Some(d) = s.drift.as_mut() {
         d.observe_result(&res); // the model's own decision, before lures can raise it
     }
@@ -854,7 +937,7 @@ fn score_with_context(s: &mut AppState, p: &Payment) -> Result<Map<String, Value
     if res["decision"] != "Approve" {
         s.engine.as_ref().unwrap().add_motif_reason(p, &mut res); // a lure may have raised an approved payment
     }
-    Ok(res)
+    res
 }
 
 fn payment_of(p: &PaymentIn) -> Result<Payment, ApiError> {
@@ -1119,6 +1202,32 @@ fn header(h: &HeaderMap, k: &str) -> Option<String> {
     h.get(k).and_then(|v| v.to_str().ok()).map(String::from)
 }
 
+/// Use up the request's `X-Nonce`: 409 when it is missing or was used in the last 10 minutes. With Redis it is taken there,
+/// for every instance, and a request that cannot be checked is refused (503). It can wait for Redis, so call it on the
+/// blocking pool, without the state lock.
+pub(crate) fn use_nonce(app: &Shared, h: &HeaderMap) -> Result<(), ApiError> {
+    let nonce = header(h, "x-nonce");
+    let refused = || ApiError::new(409, "X-Nonce missing or already used");
+    let store = {
+        let mut s = app.state.lock().unwrap_or_else(|p| p.into_inner());
+        match s.live.redis.clone() {
+            Some(d) => d,
+            None if s.nonces.use_nonce(nonce.as_deref()) => return Ok(()),
+            None if s.nonces.full() => return Err(ApiError::new(503, "too many nonces in use; nothing was done, retry")),
+            None => return Err(refused()),
+        }
+    };
+    let nonce = nonce.filter(|n| nonce_ok(n)).ok_or_else(refused)?;
+    let who = analyst_for(header(h, "x-analyst-key").as_deref()).map(|a| a.analyst).unwrap_or_default();
+    if store.claim_nonce(&who, &nonce).map_err(live::store_err)? { Ok(()) } else { Err(refused()) }
+}
+
+/// [`use_nonce`] for an async handler.
+pub(crate) async fn use_nonce_async(app: &AppRef, h: &HeaderMap) -> Result<(), ApiError> {
+    let (app, h) = (app.clone(), h.clone());
+    blocking(move || use_nonce(&app, &h)).await
+}
+
 pub(crate) fn review_err(e: ReviewError) -> ApiError {
     match e {
         ReviewError::NotFound => ApiError::new(404, "unknown alert"),
@@ -1141,15 +1250,14 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
         }
         (action, note, expected.map(|v| v.max(0) as usize))
     })?;
-    let (key, nonce) = (header(&h, "x-analyst-key"), header(&h, "x-nonce"));
     blocking(move || {
-        let who = analyst_for(key.as_deref()).ok_or_else(|| ApiError::new(401, "missing or unknown X-Analyst-Key"))?;
+        let who = analyst_for(header(&h, "x-analyst-key").as_deref()).ok_or_else(|| ApiError::new(401, "missing or unknown X-Analyst-Key"))?;
         if !allowed(&who.role, &action) {
             return Err(ApiError::new(403, format!("role {} cannot {}", who.role, validate::clip(&action, 64))));
         }
-        let nonce_ok = |s: &mut AppState| if s.nonces.use_nonce(nonce.as_deref()) { Ok(()) } else { Err(ApiError::new(409, "X-Nonce missing or already used")) };
+        use_nonce(&app, &h)?;
         // the block reaches other banks only once it stands: publish after the compare-and-set, never inside `act`
-        let ((alert, publish), stored) = live::act_on_alert_stored(&app, &alert_id, expected, nonce_ok, |s| {
+        let ((alert, publish), stored) = live::act_on_alert_stored(&app, &alert_id, expected, |s| {
             let a = s.desk.act(&alert_id, &who.analyst, &action, &note).map_err(review_err)?;
             let unpublished = a.get("published").map(|p| p.is_null() || p == &json!(false) || p == &json!(0)).unwrap_or(true);
             let p = &a["payment"];
@@ -1168,7 +1276,7 @@ async fn v2_review(State(app): State<AppRef>, Path(alert_id): Path<String>, h: H
         let mut tries = 0;
         loop {
             tries += 1;
-            let r = live::act_on_alert_stored(&app, &alert_id, None, |_| Ok(()), |s| {
+            let r = live::act_on_alert_stored(&app, &alert_id, None, |s| {
                 // the block stands even when the ledger refuses the entry (e.g. full); the alert records why it was not shared
                 match &res {
                     Ok(e) => {
@@ -1632,8 +1740,8 @@ async fn v2_message_model(State(app): State<AppRef>) -> ApiResult {
     }).await
 }
 
-async fn v2_batch(State(app): State<AppRef>, b: Bytes) -> ApiResult {
-    refuse_in_demo("the batch upload")?;
+/// The payments of a batch in time order. The body and what was parsed from it are gone when this returns.
+fn batch_payments(b: Bytes) -> Result<Vec<Payment>, ApiError> {
     let v = body_json(&b)?;
     let mut e = Errors::default();
     let Some(arr) = v.as_array() else {
@@ -1650,23 +1758,36 @@ async fn v2_batch(State(app): State<AppRef>, b: Bytes) -> ApiResult {
     // in time order by the parsed minute (sorting the raw strings misorders mixed separators or unpadded months)
     let mut pays: Vec<Payment> = items.iter().map(payment_of).collect::<Result<_, _>>()?;
     pays.sort_by_key(|p| p.tmin);
-    with_state(app, move |s| {
-        s.need_engine()?;
-        // all or nothing: refuse up front rather than fail half way (a retry would then count the first half twice)
-        if s.engine.as_ref().unwrap().n_accounts() + 2 * pays.len() > *MAX_ACCOUNTS {
+    Ok(pays)
+}
+
+/// Score up to 20,000 payments in time order. All or nothing: a batch that starts is scored to its end. Other requests
+/// are answered in between ([`in_turns`]), so their payments can enter account history between two of the batch.
+async fn v2_batch(State(app): State<AppRef>, b: Bytes) -> ApiResult {
+    refuse_in_demo("the batch upload")?;
+    let _place = BATCHES.try_acquire_many(b.len() as u32).map_err(|_| ApiError::new(503, "too many batches are waiting; nothing was scored, retry"))?;
+    let pays = batch_payments(b)?;
+    blocking_with_limit(&COSTLY, move || {
+        // all or nothing: refuse up front rather than fail half way (a retry would then count the first half twice), so
+        // accounts that others add meanwhile can take the total past the cap by at most this batch's own
+        if app.state.lock().unwrap_or_else(|p| p.into_inner()).need_engine()?.n_accounts() + 2 * pays.len() > *MAX_ACCOUNTS {
             return Err(ApiError::new(503, "account state is too full for this batch; reset the demo or raise RUSETECT_MAX_ACCOUNTS"));
         }
-        let mut out = Vec::with_capacity(pays.len());
-        for p in &pays {
-            out.push(score_with_context(s, p)?);
-        }
-        let mut flagged: Vec<Value> = out.iter().enumerate().filter(|(_, r)| r["band"] != "safe")
-            .map(|(i, r)| json!({"i": i, "risk": r["risk"], "decision": r["decision"], "case_id": r["case_id"], "reasons": r["reasons"]})).collect();
+        // a result is several KB: keep only what the answer needs of each
+        let (mut i, mut l1, mut l2, mut flagged) = (0, 0, 0, vec![]);
+        in_turns(&app, &pays, |s, p| {
+            let r = score_admitted(s, p);
+            l1 += (r["layer_exit"] == "L1") as usize;
+            l2 += (r["layer_exit"] == "L2") as usize;
+            if r["band"] != "safe" {
+                flagged.push(json!({"i": i, "risk": r["risk"], "decision": r["decision"], "case_id": r["case_id"], "reasons": r["reasons"]}));
+            }
+            i += 1;
+        });
         flagged.sort_by(|a, b| b["risk"].as_f64().partial_cmp(&a["risk"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
         flagged.truncate(500);
-        let l1 = out.iter().filter(|r| r["layer_exit"] == "L1").count();
-        let l2 = out.iter().filter(|r| r["layer_exit"] == "L2").count();
-        ok(json!({"scored": out.len(), "layer_exit": {"L1": l1, "L2": l2}, "flagged": flagged, "cases": s.engine.as_ref().unwrap().cases(20)}))
+        let cases = app.state.lock().unwrap_or_else(|p| p.into_inner()).need_engine()?.cases(20);
+        ok(json!({"scored": pays.len(), "layer_exit": {"L1": l1, "L2": l2}, "flagged": flagged, "cases": cases}))
     }).await
 }
 
@@ -1804,7 +1925,9 @@ async fn demo_reset(State(app): State<AppRef>, Query(q): Query<WarmQ>) -> ApiRes
             ApiError::validation("query", "bool_parsing", &["warm"], "Input should be a valid boolean, unable to interpret input", &echo(v), None)
         })?,
     };
-    with_state(app, move |s| {
+    // a turn of its own: never in the middle of a replay
+    blocking_with_limit(&COSTLY, move || {
+        let s = &mut *app.state.lock().unwrap_or_else(|p| p.into_inner());
         // live events are real data: wiping the desk would leave their records pointing at missing alerts
         if s.desk.log.iter().any(|e| e["type"] == "live_decision") {
             return Err(ApiError::new(409, "live events have been ingested on this server; the demo reset is disabled so they are kept"));
@@ -1861,26 +1984,31 @@ struct NQ {
     n: Option<String>,
 }
 
-/// Score the next n demo payments. Labels are only used to report accuracy, never by the model.
+/// Score the next n demo payments, letting other requests in between ([`in_turns`]). Labels are only used to report
+/// accuracy, never by the model.
 async fn demo_next(State(app): State<AppRef>, Query(q): Query<NQ>) -> ApiResult {
     refuse_outside_demo("the demo replay")?;
     let n = int_query(&q.n, "n", 2000)?.clamp(1, 20000) as usize;
-    with_state(app, move |s| {
-        s.need_engine()?;
-        let rows = s.demo_rows()?;
-        if s.demo.ptr < DEMO_WARM {
-            return Err(ApiError::new(409, "Load account history first (POST /api/v2/demo/reset)"));
-        }
-        let start = s.demo.ptr.min(rows.len());
-        let end = (start + n).min(rows.len());
+    blocking_with_limit(&COSTLY, move || {
+        let (rows, start, end) = {
+            let mut s = app.state.lock().unwrap_or_else(|p| p.into_inner());
+            s.need_engine()?;
+            let rows = s.demo_rows()?;
+            if s.demo.ptr < DEMO_WARM {
+                return Err(ApiError::new(409, "Load account history first (POST /api/v2/demo/reset)"));
+            }
+            let start = s.demo.ptr.min(rows.len());
+            let end = (start + n).min(rows.len());
+            s.demo.ptr += end - start;
+            (rows, start, end)
+        };
         let batch = &rows[start..end];
-        s.demo.ptr += batch.len();
         let mut exits: IndexMap<&str, i64> = [("L1", 0), ("L2", 0)].into_iter().collect();
         let mut bands: IndexMap<&str, i64> = [("safe", 0), ("med", 0), ("high", 0)].into_iter().collect();
         let mut lat = Vec::with_capacity(batch.len());
         let mut rng = rand::thread_rng();
-        for r in batch {
-            let Some(p) = Payment::from_demo_row(r) else { continue };
+        in_turns(&app, batch, |s, r| {
+            let Some(p) = Payment::from_demo_row(r) else { return };
             let res = s.engine.as_mut().unwrap().score_payment(&p);
             if let Some(d) = s.drift.as_mut() {
                 d.observe_demo_result(&res); // its own window: replay never enters the real one (K3)
@@ -1902,10 +2030,11 @@ async fn demo_next(State(app): State<AppRef>, Query(q): Query<NQ>) -> ApiResult 
                 s.demo.feed.insert(0, json!({"ts": r.ts, "from": format!("{}·{}", r.fb, r.fa), "to": format!("{}·{}", r.tb, r.ta),
                     "amount": py_round(p.amount_paid, 2), "currency": r.cur_paid, "format": r.fmt, "risk": res["risk"], "decision": res["decision"],
                     "reasons": reasons, "case_id": res["case_id"], "truth": y}));
+                s.demo.feed.truncate(60);
             }
-        }
-        s.demo.feed.truncate(60);
+        });
         lat.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let s = app.state.lock().unwrap_or_else(|p| p.into_inner());
         let e = s.engine.as_ref().unwrap();
         ok(json!({"scored": batch.len(), "position": s.demo.ptr as i64 - s.demo.warm as i64, "total": rows.len() as i64 - s.demo.warm as i64,
                   "done": s.demo.ptr >= rows.len(), "exits": exits, "bands": bands, "truth": s.demo.truth,
@@ -1922,7 +2051,7 @@ pub fn description() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{auth_failure_line, blocking_read, blocking_read_with_limit, client_key, ok, read_json, HEAVY_READS};
+    use super::{auth_failure_line, blocking_read, blocking_with_limit, client_key, ok, read_json, HEAVY_READS};
 
     #[test]
     fn auth_failure_line_never_holds_the_key() {
@@ -1966,7 +2095,7 @@ mod tests {
         let wait = Duration::from_secs(5);
         let (started, running) = oneshot::channel();
         let (release, finish) = std::sync::mpsc::channel();
-        let request = tokio::spawn(blocking_read_with_limit(&LIMIT, move || {
+        let request = tokio::spawn(blocking_with_limit(&LIMIT, move || {
             started.send(()).unwrap();
             finish.recv().unwrap();
             ok(serde_json::json!({}))
@@ -1979,6 +2108,64 @@ mod tests {
         release.send(()).unwrap();
         assert!(slot_was_held);
         assert!(timeout(wait, LIMIT.acquire()).await.unwrap().is_ok());
+    }
+
+    /// Batches that wait keep their payments only, not the body, and the bodies let in are at most four of the largest.
+    #[tokio::test]
+    async fn waiting_batches_are_bounded_and_do_not_keep_their_body() {
+        use super::{v2_batch, AppState, Shared, BATCHES, COSTLY, MAX_BODY_BYTES};
+        use axum::{body::Bytes, extract::State};
+        use std::{sync::Arc, time::Duration};
+        struct Body(Vec<u8>, #[allow(dead_code)] Arc<()>);
+        impl AsRef<[u8]> for Body {
+            fn as_ref(&self) -> &[u8] {
+                &self.0
+            }
+        }
+        let (app, held) = (Arc::new(Shared::new(AppState::load())), Arc::new(()));
+        let batch = |size: usize| {
+            let body = Bytes::from_owner(Body(format!("[{}]", " ".repeat(size - 2)).into_bytes(), held.clone()));
+            let app = app.clone();
+            tokio::spawn(async move { v2_batch(State(app), body).await.map(|r| r.0).map_err(|e| e.status) })
+        };
+        let turn = COSTLY.acquire().await.unwrap();
+        let waiting: Vec<_> = (0..4).map(|_| batch(MAX_BODY_BYTES)).collect();
+        let settled = async {
+            while BATCHES.available_permits() > 0 || Arc::strong_count(&held) > 1 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), settled).await.expect("four full batches wait, without their bodies");
+        assert_eq!(batch(2).await.unwrap(), Err(503));
+        drop(turn);
+        for b in waiting {
+            assert_eq!(b.await.unwrap(), Ok(axum::http::StatusCode::OK));
+        }
+        assert_eq!(batch(2).await.unwrap(), Ok(axum::http::StatusCode::OK), "room again");
+    }
+
+    /// A long job lets the others in after 5 ms: no more than five steps of a millisecond or more without a pause.
+    #[test]
+    fn a_long_job_lets_the_others_in_every_few_milliseconds() {
+        use std::time::{Duration, Instant};
+        let app = super::Shared::new(super::AppState::load());
+        let (mut last, mut run, mut longest) = (Instant::now(), 0, 0);
+        super::in_turns(&app, &[(); 40], |_, _| {
+            run = if last.elapsed() >= super::PAUSE { 1 } else { run + 1 };
+            longest = longest.max(run);
+            std::thread::sleep(Duration::from_millis(1));
+            last = Instant::now();
+        });
+        assert!(longest <= 5, "{longest} steps in one turn");
+    }
+
+    #[test]
+    fn an_ipv6_client_is_counted_by_its_64() {
+        let key = |a: &str| super::rate_key(a.into());
+        assert_eq!(key("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(key("2001:db8:1:2:ffff:ffff:ffff:ffff"), key("2001:db8:1:2::1"));
+        assert_ne!(key("2001:db8:1:3::1"), key("2001:db8:1:2::1"));
+        assert_eq!([key("203.0.113.7"), key("::ffff:203.0.113.7"), key("?")], ["203.0.113.7", "203.0.113.7", "?"]);
     }
 
     #[test]

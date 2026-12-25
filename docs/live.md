@@ -211,9 +211,13 @@ Without a store, decisions live in the memory of one function instance and are l
 What is written, under the prefix `RUSETECT_REDIS_PREFIX` (default `rusetect:`): `live:ev:{event_id}` (result, 7 days),
 `live:feed` (latest 200), `live:shadow` (latest 200 unscored events), `live:alerts` (alert by id), `live:ledger` (ledger entries, latest 100,000 kept), `live:seq`,
 and the per-account state of `scale/redis_state.rs` (`a:`, `p:`, `wo:`, `wi:`, `pr:`, `seen:` keys, 24 to 48 hour
-windows). The audit log has its own keys, `audit:log`, `audit:n`, `audit:by` and `audit:heads` (next section). `live:alerts` has no expiry: it holds one entry per verify/hold/block alert until you delete it, so archive
+windows). The audit log has its own keys, `audit:log`, `audit:n`, `audit:by` and `audit:heads` (next section). `nonce:{hash}`
+(10 minutes) marks a used `X-Nonce`, and `rate:{hash}` (10 seconds) counts a client's requests to all instances. Neither holds the
+nonce, the key or the address itself, and neither needs a backup. `live:alerts` has no expiry: it holds one entry per verify/hold/block alert until you delete it, so archive
 and `HDEL` final (released or blocked) alerts when it grows. Watch the free plan's daily command and storage limits; each
-event costs a few tens of commands, and each console poll one.
+event costs a few tens of commands, and each console poll one. Every API request with a good key costs one more command for the count of
+its client, and an analyst action one for its nonce. The payment webhook, `/api/health` and the other public routes, and requests
+without a good key, are not counted in Redis. In demo mode every request to a route that is not public costs the command.
 
 Any instance can review a live alert: `GET /api/v2/alerts`, the review action, the evidence pack and the STR draft read
 the alert from `live:alerts`, and a review action writes the updated alert back.
@@ -349,5 +353,12 @@ full page, the API rebuilds the response from one authoritative snapshot.
   ingest holds its claim (covered by the claim expiry above). The audit log over a restart, an outage, a lost reply and
   a changed store has its own tests in the same file (`the_audit_log_survives_a_restart_and_is_shared_by_every_instance`
   and the audit tests after it, with a Redis that never answers, a stop signal and a failover), and `tools/standalone_restore.py` checks it over a restore.
-- The per-client rate limit (`RUSETECT_RATE_LIMIT`, requests per 10 s) applies to the webhook too and the webhook is not
-  exempt; a high-volume sender needs it raised (`docs/RUNBOOK.md` section 8).
+- The per-client rate limit (`RUSETECT_RATE_LIMIT`, requests per 10 s) applies to the webhook too; a high-volume sender needs
+  it raised (`docs/RUNBOOK.md` section 8). The webhook has its own count in each instance. All other routes share one count
+  per client, over all instances with Redis. When Redis is down or slow, each instance uses its own count.
+- With Redis an analyst action needs Redis to check its `X-Nonce`. When Redis does not answer within a second (`NONCE_LIMIT`), the action
+  is refused with `503`, also an action that needs nothing else from Redis. Reads go on.
+- A batch upload (`POST /api/v2/payments/batch`) lets other requests in while it runs, but many senders at once get fewer events
+  through than without it (`webhook_50_senders` in `results/security_repro.json`). Send large batches when few events arrive. Payments of others can enter account history
+  between two payments of the batch. The batch itself is still all or nothing: once it has started, it is scored to its end.
+- The drift window is not shared: each instance watches the payments it scored itself (`docs/DRIFT.md`).

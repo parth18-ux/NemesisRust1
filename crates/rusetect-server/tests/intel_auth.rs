@@ -20,6 +20,43 @@ async fn call(app: &axum::Router, method: &str, path: &str, key: Option<&str>, b
     (st, serde_json::from_slice(&r.into_body().collect().await.unwrap().to_bytes()).unwrap_or(Value::Null))
 }
 
+/// The shared request count is asked only for requests with a good key: a stranger must not spend the store's commands.
+/// Skipped when redis-server is not installed.
+#[tokio::test]
+async fn a_request_without_a_good_key_costs_no_redis_command() {
+    std::env::set_var("RUSETECT_ANALYST_KEYS", KEYS);
+    std::env::set_var("RUSETECT_RATE_LIMIT", "1000000");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    struct Server(std::process::Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+        }
+    }
+    let Ok(child) = std::process::Command::new("redis-server").args(["--port", &port.to_string(), "--save", "", "--appendonly", "no"])
+        .stdout(std::process::Stdio::null()).spawn() else { return eprintln!("redis-server not installed: skipping") };
+    let _server = Server(child);
+    let url = format!("redis://127.0.0.1:{port}/0");
+    let mut con = (0..100).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        redis::Client::open(url.as_str()).unwrap().get_connection().ok()
+    }).unwrap();
+    let mut state = rusetect_server::AppState::load();
+    state.live = rusetect_server::live::Live::redis(&url, "g:").unwrap();
+    let app = rusetect_server::build_app(std::sync::Arc::new(rusetect_server::Shared::new(state)));
+    let mut counted = || redis::cmd("KEYS").arg("g:rate:*").query::<Vec<String>>(&mut con).unwrap().len();
+    for (method, path, key, want) in [
+        ("GET", "/api/v2/stats", None, StatusCode::UNAUTHORIZED),
+        ("GET", "/api/v2/stats", Some("wrong-key-0123456789"), StatusCode::UNAUTHORIZED),
+        ("POST", "/api/v2/payments/batch", Some("viewer-key-0123456789"), StatusCode::FORBIDDEN),
+        ("GET", "/api/v2/model-card", None, StatusCode::OK),
+        ("GET", "/api/health", None, StatusCode::OK),
+    ] {
+        assert_eq!((call(&app, method, path, key, None).await.0, counted()), (want, 0), "{path}");
+    }
+    assert_eq!((call(&app, "GET", "/api/v2/stats", Some("viewer-key-0123456789"), None).await.0, counted()), (StatusCode::OK, 1));
+}
+
 #[tokio::test]
 async fn configured_keys_gate_reads_and_case_work_by_role() {
     std::env::set_var("RUSETECT_ANALYST_KEYS", KEYS);

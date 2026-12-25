@@ -10,7 +10,7 @@
 //! the query appends one `ai_output` ledger entry (hashes and ids).
 use crate::ai_ops::{self, AiOutput};
 use crate::copilot::{api_get_on, bucket, caller_of, check_statements, handles, id_segment, new_id, plain, redact_for, tools, Redactor, Slot, TURN_TOKENS};
-use crate::{header, ApiError, ApiResult, AppRef, PyJson};
+use crate::{use_nonce_async, ApiError, ApiResult, AppRef, PyJson};
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use rusetect::pyfmt::parse_minutes;
@@ -390,9 +390,7 @@ pub async fn query(State(app): State<AppRef>, req: Request) -> ApiResult {
     // the slot first: a busy 429 must not burn the caller's nonce, so a retry with it works
     let _slot = Slot::take(&bucket(caller.key.as_deref(), caller.peer.as_ref(), forwarded, *crate::TRUST_PROXY)).ok_or_else(|| ApiError {
         status: 429, detail: json!({"code": "copilot_busy", "detail": "at most 2 copilot turns or intel queries at once per analyst key; wait for one to finish"}) })?;
-    if !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(&parts.headers, "x-nonce").as_deref()) {
-        return Err(ApiError::new(409, "X-Nonce missing or already used"));
-    }
+    use_nonce_async(&app, &parts.headers).await?;
     let analyst = analyst_for(caller.key.as_deref()).map(|a| a.analyst).unwrap_or_else(|| "demo".into());
 
     // 1. the plan: the question and scope are the analyst's data, so they go in the user message

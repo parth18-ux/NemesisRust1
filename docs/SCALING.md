@@ -190,7 +190,8 @@ machines for Redis and the load generator, or fewer round trips per event (group
 built). It also needs a measurement made under a rule written first.
 
 High-volume senders must raise `RUSETECT_RATE_LIMIT` (requests per 10 s per client): at its default the per-client
-limit sits far below these rates. The webhook is deliberately not exempt from the limiter (`docs/RUNBOOK.md` section 8).
+limit sits far below these rates. The webhook has its own count in each instance, but it is deliberately not exempt
+(`docs/RUNBOOK.md` section 8).
 
 ## 3d. F1/F2: webhook and read endpoints after step 1 (pre-registered)
 
