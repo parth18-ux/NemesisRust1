@@ -1412,6 +1412,42 @@ when every entry seen before is still there, so this cannot hide a cut. Requests
 names what it refused instead of failing, because the rest of it is still needed. Linked alerts are found by an index of accounts
 instead of reading every stored alert. The Redis of `deploy/docker-compose.yml` now writes to disk.
 
+**8az. Limits and replay protection hold over all instances, and a batch no longer stops the others (S-04, G-09, F9, 2026-12-25).**
+Before, each instance had its own list of used nonces and its own request count, so a captured action could be sent once more to
+another instance, and a client had the limit once per instance. A batch upload or a demo replay held the state lock until it ended, and
+payment events waited for it. Now a nonce and a client's count are kept in Redis for all instances, and long jobs let other requests in.
+`results/security_repro.json` has the same tests on the old server (`before_pr90`) and the new one (`after_pr90`), and again with Redis
+(`before_pr90_redis`, `after_pr90_redis`). `webhook_during_4_batches_of_8000`: payment events sent one after another while four
+batches run; compare `event_slowest_seconds` and the number of events answered. The old median says little, because only the events
+before and after the wait were quick. `webhook_50_senders`: how many events a second 50 senders get through, alone and during a batch.
+`batches_16_at_once`: 16 large batches at the same moment, with the memory before and after.
+Choices. (1) A nonce that Redis cannot check in a second refuses the action (`503`). An action accepted unchecked could be a replay, and
+the analyst can press the button again. If Redis took the nonce but its answer was lost, the same nonce gets `409`; the website makes a new
+one for each call. (2) The request count decides the other way: when Redis is down or slow, the count of the instance is enough, because a
+broken store must not stop the reads. A request waits a quarter of a second at most, then Redis is left alone for five seconds.
+Redis is asked only for requests with a good key: otherwise a stranger could use up the store's daily commands, and every action and
+event would get `503`. For IPv6 the client is the whole /64, or one customer could fill the list of clients alone.
+`Durable::down()` is not used for this: it feeds `/api/health`, and one slow count does not mean that the store is down. (3) The
+payment webhook has its own count, in each instance only. It pays no extra round trip, and other traffic from the bank's address cannot use
+up its allowance. (4) A batch counts by its size, but a client with room left always gets one through. Without this, a full batch could never pass
+at the default limit. (5) Batches, demo replays and demo resets run one at a time, and a job gives the lock back after 5 ms. The lock is not
+fair, so the job also stays away for 1 ms; without that it would take the lock again before a waiting request wakes up. The first version
+held it for 20 ms: one sender did not notice, but with Redis 50 senders got only a small part of their events through. A batch takes
+a little longer now. Many senders still get fewer events through while a batch runs. At most four of the largest batches are let in, the running
+one included, and they wait without their bodies; a further one gets `503`, because the last of 16 would wait for minutes. A running batch
+keeps of each result only what its answer needs; before, it kept every full result until its end, and that was most of the memory. (6) What changes for
+a batch: payments of other callers can enter account history between two of its payments, and accounts that others add
+meanwhile can take the total past `RUSETECT_MAX_ACCOUNTS` by at most the accounts of the batch. For one caller the answer is byte for byte the same as
+before. (7) A full nonce list refuses actions and does not forget an old nonce. Clients that do not fit in the request count share one count.
+(8) PRAMAAN had a cap on users, devices and IP addresses, but not on what it keeps for each one, and it copied that for every request. Now
+at most 300 entries are kept for each. When a list is full, the entry not used for the longest time goes, a trusted device last. A list that
+took nothing new would challenge a customer's new phone for ever. The model's highest split on these counts is far below 300. Of the
+failed challenges only the latest one decides, so the oldest go. Payments of the last 24 h are kept one by one up to 1,500 for a user;
+beyond that the payments of one minute become one entry with their sum. The spend stays right, but a payment can count up to a
+minute longer than 24 h. Only a user with more than 1,500 payments a day can notice this.
+Not done: the drift window stays per instance. The engine's set of payer and payee pairs has no cap. Its features ask whether the two ever paid each other, with no
+time limit, so forgetting a pair after 24 h would turn a known payee into a new one and change scores. A demo reset still holds the lock until it ends. No model, map or threshold changed.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).

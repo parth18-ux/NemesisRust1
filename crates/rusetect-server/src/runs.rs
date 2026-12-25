@@ -14,11 +14,11 @@ use crate::ai_ops::{self, AiOutput};
 use crate::copilot::{api_get, caller_of, check_statements, cut, handles, id_segment, new_id, plain, redact_for, tools as copilot_tools, Redactor,
                      TOOL_RESULT_BYTES};
 use crate::live::Durable;
-use crate::{blocking, header, ok, require_reader, ApiError, ApiResult, AppRef, PyJson};
+use crate::{blocking, ok, require_reader, ApiError, ApiResult, AppRef, PyJson};
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use rusetect::pyfmt::utc_now_z;
-use rusetect::security::{allowed, analyst_for, Analyst};
+use rusetect::security::Analyst;
 use rusetect_ai::{CallMeta, ChatReq, Message, Part, Profile, Role, StopReason, Tool, Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -339,15 +339,8 @@ impl Drop for Lease {
 // ---------------------------------------------------------------- access
 
 /// An analyst or supervisor key (checked here too, so demo mode is covered) and a fresh `X-Nonce`.
-pub(crate) fn analyst_plus(app: &AppRef, h: &HeaderMap) -> Result<Analyst, ApiError> {
-    let who = analyst_for(header(h, "x-analyst-key").as_deref()).ok_or_else(|| ApiError::new(401, "missing or unknown X-Analyst-Key"))?;
-    if !allowed(&who.role, "hold") {
-        return Err(ApiError::new(403, "AI runs and reports need an analyst or supervisor key"));
-    }
-    if !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(h, "x-nonce").as_deref()) {
-        return Err(ApiError::new(409, "X-Nonce missing or already used"));
-    }
-    Ok(who)
+pub(crate) async fn analyst_plus(app: &AppRef, h: &HeaderMap) -> Result<Analyst, ApiError> {
+    crate::evidence::caller(app, h, crate::evidence::analyst_plus, "AI runs and reports need an analyst or supervisor key", true).await
 }
 
 /// The per-run token budget in force on this server.
@@ -382,7 +375,7 @@ struct RunIn {
 /// once; the answer is the run (`status` `planned`, or `failed` when no valid plan came back).
 pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
     let (parts, body) = req.into_parts();
-    let who = analyst_plus(&app, &parts.headers)?;
+    let who = analyst_plus(&app, &parts.headers).await?;
     let b = axum::body::to_bytes(body, crate::MAX_BODY_BYTES).await.map_err(|_| ApiError::new(413, "body too large"))?;
     let input: RunIn = serde_json::from_slice(&b).map_err(|e| ApiError::new(422, format!("body: {e}")))?;
     let objective = input.objective.trim().to_string();
@@ -441,7 +434,7 @@ pub async fn read(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMa
 /// calls or [`ADVANCE_SECONDS`], then the run is saved and returned. Tool calls use the caller's key.
 pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Request) -> ApiResult {
     let (parts, _) = req.into_parts();
-    let who = analyst_plus(&app, &parts.headers)?;
+    let who = analyst_plus(&app, &parts.headers).await?;
     let Some((router, redis, chain)) = router(&app, PROFILE).await? else { return not_configured() };
     let caller = caller_of(&parts);
     let budget = app.state.lock().unwrap().run_tokens;
@@ -586,8 +579,8 @@ pub async fn advance(State(app): State<AppRef>, Path(id): Path<String>, req: Req
 /// `pause`, `resume` or `cancel` (analyst or supervisor, `X-Nonce`); `409` when the run's status does not allow it or a
 /// call is working on it.
 async fn control(app: AppRef, id: String, h: HeaderMap, action: &'static str) -> ApiResult {
+    let who = analyst_plus(&app, &h).await?;
     blocking(move || {
-        let who = analyst_plus(&app, &h)?;
         let redis = handles(&app).1;
         let _lease = lease(redis.clone(), &run_key(&id))?;
         let mut run = load(&app, redis.as_deref(), &id)?;
@@ -621,8 +614,8 @@ pub async fn cancel(State(app): State<AppRef>, Path(id): Path<String>, h: Header
 /// `approve_close`). Approval only marks it: the answer carries the exact request for the analyst
 /// to send through the normal API with their own key and a fresh nonce; the server never replays it.
 async fn decide(app: AppRef, id: String, cid: String, h: HeaderMap, approve: bool) -> ApiResult {
+    let who = analyst_plus(&app, &h).await?;
     blocking(move || {
-        let who = analyst_plus(&app, &h)?;
         let redis = handles(&app).1;
         let _lease = lease(redis.clone(), &run_key(&id))?;
         let mut run = load(&app, redis.as_deref(), &id)?;
@@ -660,8 +653,8 @@ async fn decide(app: AppRef, id: String, cid: String, h: HeaderMap, approve: boo
 /// `POST /api/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed` (analyst or supervisor, `X-Nonce`): the analyst
 /// reports that they sent an approved request. Records who and when and appends an `ai_run` entry; executes nothing.
 pub async fn performed(State(app): State<AppRef>, Path((id, cid)): Path<(String, String)>, h: HeaderMap) -> ApiResult {
+    let who = analyst_plus(&app, &h).await?;
     blocking(move || {
-        let who = analyst_plus(&app, &h)?;
         let redis = handles(&app).1;
         let _lease = lease(redis.clone(), &run_key(&id))?;
         let mut run = load(&app, redis.as_deref(), &id)?;

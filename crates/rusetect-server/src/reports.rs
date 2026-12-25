@@ -382,7 +382,7 @@ struct ReportIn {
 /// this request; the answer is the stored draft. `503 {"ai": "not_configured"}` without a reasoning route.
 pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
     let (parts, body) = req.into_parts();
-    let who = analyst_plus(&app, &parts.headers)?;
+    let who = analyst_plus(&app, &parts.headers).await?;
     let b = axum::body::to_bytes(body, crate::MAX_BODY_BYTES).await.map_err(|_| ApiError::new(413, "body too large"))?;
     let input: ReportIn = serde_json::from_slice(&b).map_err(|e| ApiError::new(422, format!("body: {e}")))?;
     if !KINDS.contains(&input.kind.as_str()) {
@@ -514,7 +514,7 @@ const READERS: &str = "AI reports need an analyst or supervisor key";
 /// [`LIST_MAX`]: `{reports, more, ai_uploads}`. As for evidence files, reports older than the case this server holds under
 /// that number belong to an earlier case and are left out.
 pub async fn list(State(app): State<AppRef>, uri: axum::http::Uri, h: HeaderMap) -> ApiResult {
-    crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false)?;
+    crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false).await?;
     let case = crate::evidence::case_param(&uri).filter(|c| id_segment(c)).ok_or_else(|| ApiError::new(422, "case_id: a plain case id"))?;
     blocking(move || {
         let mut found = for_case(&app, crate::copilot::handles(&app).1.as_deref(), &case, crate::evidence::opened_ms(&app, &case)?)?;
@@ -528,14 +528,14 @@ pub async fn list(State(app): State<AppRef>, uri: axum::http::Uri, h: HeaderMap)
 
 /// `GET /api/v2/ai/reports/{report_id}` (analyst or supervisor): the report, with the draft banner until it is approved.
 pub async fn read(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMap) -> ApiResult {
-    crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false)?;
+    crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false).await?;
     blocking(move || ok(load(&app, crate::copilot::handles(&app).1.as_deref(), &id)?.view())).await
 }
 
 /// Load a report under its lease, apply `f` (which may refuse), save it and answer with it.
 async fn change(app: AppRef, id: String, h: HeaderMap, f: impl FnOnce(&str, &mut Report) -> Result<(), ApiError> + Send + 'static) -> ApiResult {
+    let who = analyst_plus(&app, &h).await?;
     blocking(move || {
-        let who = analyst_plus(&app, &h)?;
         let redis = crate::copilot::handles(&app).1;
         if !id_segment(&id) {
             return Err(ApiError::new(404, "unknown report"));
@@ -727,7 +727,7 @@ fn markdown(r: &Report) -> String {
 /// and, until approved, the "AI-generated draft — not approved" banner. PDF stays the browser's print.
 pub async fn export(State(app): State<AppRef>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap) -> Response {
     let run = async {
-        crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false)?;
+        crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false).await?;
         let format = q.get("format").map(String::as_str).unwrap_or("json").to_string();
         if !["json", "md"].contains(&format.as_str()) {
             return Err(ApiError::new(422, "format: json or md"));

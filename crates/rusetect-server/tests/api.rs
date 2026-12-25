@@ -1110,8 +1110,7 @@ async fn payment_files_follow_config() {
     }
     let health = || async {
         let state = rusetect_server::AppState::load_from(root.0.clone());
-        let shared = rusetect_server::Shared { state: std::sync::Mutex::new(state), rate: std::sync::Mutex::new(rusetect::security::RateLimiter::new(1_000_000, 10.0)), root: root.0.clone() };
-        T { app: rusetect_server::build_app(std::sync::Arc::new(shared)) }.get("/api/health").await
+        T { app: rusetect_server::build_app(std::sync::Arc::new(rusetect_server::Shared::new(state))) }.get("/api/health").await
     };
     let keys = |h: &Value| h["models_sha256"].as_object().unwrap().keys().map(|k| k.trim_start_matches("service/models/").to_string()).collect::<Vec<_>>();
     // hardening.json names hardening_xgb.json, absent here: the engine does not load, and health lists only the drift reference
