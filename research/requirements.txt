@@ -1,0 +1,11 @@
+# Packages of the Python scripts in research/ (the ones in tools/ need none). Python 3.11, as in the runs these versions come from:
+#   python3.11 -m venv ~/rusetect-venv && ~/rusetect-venv/bin/pip install -r research/requirements.txt
+# Versions recorded with a committed result (results/model_comparison_tabular.json, "environment"):
+numpy==2.4.4
+scikit-learn==1.8.0
+lightgbm==4.7.0
+# xgboost 3.2.0 there. This is the same library without the GPU part: the "xgboost" wheel also installs nvidia-nccl-cu12, which is proprietary.
+xgboost-cpu==3.2.0
+# Version not recorded by any result (docs/decision.md 8ae says only "pandas 3"); installed and import checked with the ones above on 25 December 2026:
+pandas==3.0.3
+scipy==1.17.1

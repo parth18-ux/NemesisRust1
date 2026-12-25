@@ -247,6 +247,11 @@ pub(crate) fn generate_signing_key() -> SigningKey {
     SigningKey::from_bytes(&rand::Rng::gen(&mut rand::rngs::OsRng))
 }
 
+/// RUSETECT_SIGNING_KEY: a 32 byte seed in base64. Checked at start-up (check_config); the error never holds the value.
+pub fn parse_seed(raw: &str) -> Result<[u8; 32], &'static str> {
+    B64.decode(raw.trim()).ok().and_then(|b| b.try_into().ok()).ok_or("not 32 bytes of base64")
+}
+
 pub struct Signer {
     key: SigningKey,
     pub ephemeral: bool,
@@ -264,9 +269,8 @@ impl Signer {
     pub fn from_env() -> Self {
         match std::env::var("RUSETECT_SIGNING_KEY") {
             Ok(seed) if !seed.is_empty() => {
-                let b = B64.decode(seed.trim()).expect("RUSETECT_SIGNING_KEY must be base64");
-                let arr: [u8; 32] = b.try_into().expect("RUSETECT_SIGNING_KEY must be a 32 byte seed");
-                Self::from_key(SigningKey::from_bytes(&arr), false)
+                let seed = parse_seed(&seed).expect("RUSETECT_SIGNING_KEY is checked by check_config at start-up");
+                Self::from_key(SigningKey::from_bytes(&seed), false)
             }
             _ => Self::from_key(generate_signing_key(), true),
         }

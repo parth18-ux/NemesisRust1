@@ -100,7 +100,7 @@ every hashed identifier, so do it only with every party at once.
 
 ## 5. Deploy rollback on Vercel
 
-Release rule: deploy or promote to production only the exact commit SHA on which every CI job (`rust` and `website`
+Release rule: deploy or promote to production only the exact commit SHA on which every CI job (`rust`, `ui`, `image` and `website`
 in `.github/workflows/ci.yml`) is green. A failing or missing check blocks the release; check with
 `gh api repos/parth18-ux/NemesisRust1/commits/<sha>/check-runs` and compare the deployment's commit (`vercel inspect
 <deployment-url>`). Advisory exceptions are only the dated rows in `docs/SECURITY_REVIEW.md` section 6.
