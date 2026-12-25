@@ -6,10 +6,11 @@ import sys
 import subprocess
 import tempfile
 import unittest
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pilot_evaluate import read_csv
+from pilot_evaluate import evaluate, read_csv, read_replay
 from pilot_queue import METHODS, read_policy
 
 
@@ -37,6 +38,16 @@ class PilotEvaluationInputs(unittest.TestCase):
         policy["reviews_per_utc_day"] = 1
         self.path.write_text(json.dumps(policy), encoding="utf-8")
         self.assertEqual(read_policy(self.path)[-1], 1)
+
+    def test_a_payment_without_a_score_is_never_a_rusetect_review(self):
+        rows = [("known", "allow", None), ("upi", "shadow_review", None)]
+        self.path.write_text("".join(json.dumps({"event_id": e, "status": 200, "replayed": False, "risk": r, "action": a,
+                                                 "timestamp": "2026-08-01 10:00"}) + "\n" for e, a, r in rows), encoding="utf-8")
+        day, end = date(2026, 8, 1), datetime(2026, 8, 2, tzinfo=timezone.utc)
+        report = evaluate(read_replay(self.path), {"known": 0.0, "upi": 1.0}, {"upi": ("case", end)}, day, end.date(), end, 2)
+        self.assertEqual((report["payments"], report["payments_not_scored"]), (2, 1))
+        self.assertEqual((report["rusetect"]["reviews"], report["rusetect"]["confirmed_case_recall"]), (1, 0.0))
+        self.assertEqual((report["incumbent"]["reviews"], report["incumbent"]["confirmed_case_recall"]), (2, 1.0))
 
     def test_csv_rejects_duplicate_headers(self):
         columns = ("event_id", "served")

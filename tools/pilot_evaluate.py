@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import date, datetime, timezone
 
 
-ACTION_PRIORITY = {"allow": 0, "verify": 1, "hold": 2, "block": 3}
+ACTION_PRIORITY = {"allow": 0, "verify": 1, "hold": 2, "block": 3, "shadow_review": None}  # None: RuseTect gave no decision
 
 
 def timestamp(value):
@@ -132,7 +132,9 @@ def evaluate(replay, incumbent, outcomes, start, end, as_of, budget):
     current, comparison = [], []
     for day in sorted(days):
         events = days[day]
-        current.extend(heapq.nsmallest(budget, events, key=lambda eid: (
+        # a payment RuseTect did not score is never one of its reviews; its confirmed case still counts against its recall
+        decided = [eid for eid in events if replay[eid][1] is not None]
+        current.extend(heapq.nsmallest(budget, decided, key=lambda eid: (
             -replay[eid][1], -replay[eid][2], replay[eid][0], eid)))
         comparison.extend(heapq.nsmallest(budget, events, key=lambda eid: (
             -incumbent[eid], replay[eid][0], eid)))
@@ -147,6 +149,7 @@ def evaluate(replay, incumbent, outcomes, start, end, as_of, budget):
         "reviews_per_utc_day": budget,
         "days_with_payments": len(days),
         "payments": len(holdout),
+        "payments_not_scored": sum(replay[eid][1] is None for eid in holdout),
         "confirmed_cases": case_count,
         "events_confirmed_after_snapshot": pending,
         "rusetect": rusetect,

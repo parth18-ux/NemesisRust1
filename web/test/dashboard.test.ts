@@ -3,7 +3,7 @@ import {describe, it, expect, beforeEach} from "vitest";
 import {createElement as h} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {reply, reset, calls} from "./setup";
-import {EMPTY_REPLAY, addBatch, afterReset, cascade, entries, lureLine, muleSummary, resetReplay, ring, seriesOf, flaggedIn, share, spark, stream} from "../src/lib/dashboard";
+import {EMPTY_REPLAY, addBatch, afterReset, cascade, entries, lureLine, muleSummary, resetReplay, ring, seriesOf, flaggedIn, scoredIn, share, spark, stream} from "../src/lib/dashboard";
 import {DashboardView, DemoControls} from "../src/workspace/Dashboard";
 import {SECTIONS, sectionOf} from "../src/workspace/sections";
 import {funnel} from "../src/lib/facts";
@@ -30,6 +30,8 @@ describe("dashboard mapping", () => {
     expect(spark([1])).toBeNull();
     expect(spark([0, 5, 10])!.points.split(" ")).toHaveLength(3);
     expect(seriesOf(dash.activity.series as any, flaggedIn)).toEqual([2, 1]);
+    const mixed = {t: "t", total: 5, allow: 1, hold: 1, shadow_review: 3};
+    expect([flaggedIn(mixed), scoredIn(mixed)]).toEqual([1, 2]); // not scored is neither flagged nor scored
     expect(lureLine({messages: 4, suppressed_caution: 1, suppressed_daily_cap: 2})).toMatchObject({messages: 4, held: 3});
     expect(entries({a: 1, b: 3})[0].name).toBe("b");
     expect(share(5, 0)).toBe(0);

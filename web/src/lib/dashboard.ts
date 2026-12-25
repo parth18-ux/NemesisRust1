@@ -2,7 +2,7 @@
 // Nothing here holds a metric: every value is read from an API response or a results file.
 import {api, ApiError} from "./api";
 
-export const BANDS = ["allow", "verify", "hold", "block"] as const;
+export const BANDS = ["allow", "verify", "hold", "block", "shadow_review"] as const;
 
 export const sum = (o: Record<string, unknown> | null | undefined) => Object.values(o ?? {}).reduce<number>((a, b) => a + (typeof b === "number" ? b : 0), 0);
 export const entries = (o: Record<string, number> | null | undefined) => Object.entries(o ?? {}).map(([name, count]) => ({name, count})).sort((a, b) => b.count - a.count);
@@ -16,6 +16,8 @@ type Bucket = {t: string; total: number} & Partial<Record<(typeof BANDS)[number]
 /** One value per activity bucket, oldest first, for a KPI sparkline. */
 export const seriesOf = (series: Bucket[] | undefined, pick: (b: Bucket) => number) => (series ?? []).map(pick);
 export const flaggedIn = (b: Bucket) => (b.verify || 0) + (b.hold || 0) + (b.block || 0);
+/** Buckets count every stored event; those the payment model did not score are left out here. */
+export const scoredIn = (b: Bucket) => b.total - (b.shadow_review || 0);
 export const highIn = (b: Bucket) => (b.hold || 0) + (b.block || 0);
 
 /** Polyline points (viewBox w x h) for a sparkline and its last point; null with fewer than 2 values. */

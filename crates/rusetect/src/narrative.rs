@@ -240,6 +240,8 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
     for (n, (e, a)) in &ledger {
         let at = py_str(&e["at"]);
         let text = match (e["type"].as_str().unwrap_or(""), a) {
+            ("alert_opened", Some(a)) if e["context_band"].is_null() && e["ruleset"].is_null() =>
+                format!("{at}: alert {} opened with decision \"{}\".", a.id, py_str(&e["decision"])), // not scored: no context to name
             ("alert_opened", Some(a)) => format!("{at}: alert {} opened with decision \"{}\" (context band {}, ruleset {}).", a.id, py_str(&e["decision"]),
                                                  py_str(&e["context_band"]), py_str(&e["ruleset"])),
             ("live_decision", Some(a)) => format!("{at}: live event {} decided \"{}\" (alert {}).", py_str(&e["event_id"]), py_str(&e["final_decision"]), a.id),
@@ -533,6 +535,7 @@ mod tests {
             assert!(TYPES.contains(&s["type"].as_str().unwrap()), "{s}");
             assert!(!s["text"].as_str().unwrap().to_lowercase().contains("is fraud"), "{s}");
         }
+        assert!(st.iter().any(|s| s["text"] == "t: alert A2 opened with decision \"Step-up verification\"."), "no context, no bracket: {st:?}");
         let kinds = |t: &str| st.iter().filter(|s| s["type"] == t).map(|s| s["template_id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert!(kinds("interpretation").contains(&"interp.pass_through".to_string()) && kinds("interpretation").contains(&"interp.lure".to_string()));
         assert_eq!(kinds("analyst_conclusion"), ["analyst.comment"], "only the analyst's comment is a conclusion");

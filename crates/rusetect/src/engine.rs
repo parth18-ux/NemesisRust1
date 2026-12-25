@@ -478,6 +478,9 @@ pub fn case_id(root: &str) -> String {
 }
 
 pub const DECISIONS: [&str; 4] = ["Approve", "Step-up verification", "Hold for analyst", "Block + STR draft"];
+/// The final decision of a payment the model must not score (inputs::unscored in rusetect-server): no decision, so not in
+/// DECISIONS. decision_rank gives it 0, so check for it before reading a rank as an approval.
+pub const NOT_SCORED: &str = "Not scored";
 
 pub fn decision_rank(d: &str) -> usize {
     DECISIONS.iter().position(|x| *x == d).unwrap_or(0)

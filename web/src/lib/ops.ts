@@ -19,8 +19,10 @@ export function driftRows(d: Drift) {
   return [["score", d.score ?? {}] as const, ...feats].map(([name, v]) => ({name, psi: v.psi ?? null, n: v.n ?? null, status: v.status ?? null}));
 }
 
-/** Server latency of the latest live decisions (POST /api/v2/events/payment), p50 and p95 in ms; null when there are none. */
-export function latencyStats(events: Array<{latency_ms?: unknown}>) {
+/** Server latency of the latest live decisions (POST /api/v2/events/payment), p50 and p95 in ms; null when there are none.
+ * Events the payment model did not score are left out: they skip the scoring work. */
+export function latencyStats(all: Array<{latency_ms?: unknown; unscored?: unknown}>) {
+  const events = all.filter((e) => !e.unscored);
   const lat = events.map((e) => e.latency_ms).filter((x): x is number => typeof x === "number");
   return {n: events.length, p50: quantile(lat, 0.5), p95: quantile(lat, 0.95)};
 }

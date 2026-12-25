@@ -1,9 +1,9 @@
 //! Stateless scoring worker: reads payments from one Redis Stream partition, keeps account state in Redis, scores the
 //! payment cascade and the context layer per payment, and writes decisions to the "decisions" stream.
 use super::redis_state::{decode_features, RedisState};
-use crate::inputs::{CURRENCIES, PAYMENT_FORMATS};
+use crate::inputs::{is_name, unscored};
 use rusetect::context_rules::{assess, combine, from_engine_features};
-use rusetect::engine::DECISIONS;
+use rusetect::engine::{DECISIONS, NOT_SCORED};
 use rusetect::payment::Payment;
 use rusetect::pyfmt::{dumps, py_round, DEFAULT_STYLE};
 use rusetect::{paths, Engine};
@@ -26,11 +26,21 @@ impl Scorer {
     }
 }
 
+/// The abstaining result of `score_one`: no decision, no risk, and `why` (inputs::unscored).
+pub fn abstain(eid: Option<i64>, why: String) -> Value {
+    json!({"eid": eid, "payment_decision": NOT_SCORED, "risk": null, "context_band": null, "final_decision": NOT_SCORED,
+           "raised_by_context": false, "unscored": why})
+}
+
 /// One payment through the cascade with account state in Redis: same structuring window and format hardening as
 /// Engine::finish_risk (the window applies with or without the hardening file, as there), then the context layer.
 /// A payment with an eid (live or from the stream) is scored with the pair score saved by its first scoring, so a retry
-/// or redelivery decides as its first attempt did.
+/// or redelivery decides as its first attempt did. A rail or currency the models never saw gets `abstain`, with no
+/// account state read or written.
 pub fn score_one(eng: &Engine, state: &mut RedisState, p: &Payment) -> redis::RedisResult<Value> {
+    if let Some(why) = unscored(p) {
+        return Ok(abstain(p.eid, why));
+    }
     let m = eng.models.as_ref().unwrap();
     let cfg = &eng.cfg;
     let (mut f, write) = state.features_read(p)?;
@@ -87,7 +97,7 @@ pub fn score_one(eng: &Engine, state: &mut RedisState, p: &Payment) -> redis::Re
               "context_band": ctx.band, "final_decision": c["final_decision"], "raised_by_context": c["raised_by_context"]}))
 }
 
-/// Consume one partition until a stop marker arrives; returns how many payments were scored.
+/// Consume one partition until a stop marker arrives; returns how many payments got a decision (abstentions included).
 pub fn run(redis_url: &str, partition: u32, batch: usize, group: &str, prefix: &str) -> anyhow::Result<usize> {
     let client = redis::Client::open(redis_url)?;
     let mut con = client.get_connection()?;
@@ -116,11 +126,11 @@ pub fn run(redis_url: &str, partition: u32, batch: usize, group: &str, prefix: &
             let Some(pj) = fields.iter().find(|(k, _)| k == "p").map(|x| x.1.clone()) else { continue };
             // a malformed message goes to a dead-letter stream (and is acknowledged) instead of stopping the worker
             match serde_json::from_str::<Payment>(&pj) {
-                Ok(p) if p.amount_paid.is_finite() && p.amount_paid > 0.0 && PAYMENT_FORMATS.contains(&p.payment_format.as_str())
-                    && CURRENCIES.contains(&p.payment_currency.as_str()) && CURRENCIES.contains(&p.receiving_currency.as_str()) => pays.push(p),
+                Ok(p) if p.amount_paid.is_finite() && p.amount_paid > 0.0
+                    && [&p.payment_format, &p.payment_currency, &p.receiving_currency].into_iter().all(|s| is_name(s)) => pays.push(p),
                 bad => {
                     let why = bad.err().map(|e| e.to_string())
-                        .unwrap_or_else(|| "amount_paid must be finite and positive; payment_format and currencies must be known".into());
+                        .unwrap_or_else(|| "amount_paid must be finite and positive; payment_format and currencies must be 1 to 64 characters, no control characters".into());
                     redis::cmd("XADD").arg(format!("{prefix}deadletter")).arg("*").arg("id").arg(&id).arg("reason").arg(why).arg("p").arg(&pj).query::<()>(&mut con)?;
                     continue;
                 }

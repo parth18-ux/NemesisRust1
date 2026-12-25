@@ -47,7 +47,7 @@ export function TransactionDetail({id}: {id: string}) {
             <dt>Amount</dt><dd className="num">{money(t.amount, t.currency)} · {t.format ?? ""}</dd>
             <dt>Payment time</dt><dd className="mono">{t.timestamp} UTC</dd>
             <dt>Source</dt><dd>{words(t.source)}{t.event_id && <> · event <span className="mono">{t.event_id}</span></>}{t.synthetic_label != null && <> · synthetic label: {String(t.synthetic_label)}</>}</dd>
-            <dt>Decision</dt><dd>{t.decision ?? "n/a"}</dd>
+            <dt>Decision</dt><dd>{t.decision ?? "n/a"}{t.unscored && <span className="small muted"> No payment score: {t.unscored}.</span>}</dd>
             <dt>Typology</dt><dd>{(t.typologies ?? []).map(words).join(", ") || <None />}</dd>
           </dl>
           <div className="risk-box">

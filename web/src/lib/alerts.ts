@@ -37,6 +37,11 @@ export function bandOf(decision: unknown): string {
   return "";
 }
 
+/** A stored payment's band as shown: shadow_review means the payment model did not score it, so there is no decision. */
+export const bandLabel = (band: string) => (band === "shadow_review" ? "not scored" : band);
+/** Verify, hold or block; a payment without a score is neither flagged nor allowed. */
+export const isFlagged = (band?: string) => !!band && band !== "allow" && band !== "shadow_review";
+
 export function toRow(a: Alert, caseOf: Record<string, string> = {}): Row {
   const as = a.assessed || {}, p = a.payment || {}, wf = a.workflow || {};
   const motifs = [...new Set<string>((as.payment?.reasons || []).flatMap((r: any) => r.motifs || []))];

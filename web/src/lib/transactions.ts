@@ -7,7 +7,7 @@ import cascade from "../../../service/models/cascade_config.json";
 export const PAGE = 50;
 export const FILTERS = ["account", "bank", "band", "source", "typology", "min_amount", "max_amount", "from", "to"] as const;
 export type Filters = Partial<Record<(typeof FILTERS)[number], string>>;
-export const BANDS = ["allow", "verify", "hold", "block"];
+export const BANDS = ["allow", "verify", "hold", "block", "shadow_review"];
 export const SOURCES = ["live", "assess", "demo_stream"];
 export const MOTIFS = ["cycle", "scatter_gather", "pass_through", "fan_in", "fan_out"];
 export const CFG_FILE = "service/models/cascade_config.json";

@@ -55,7 +55,7 @@ Steps:
    move the database to a paid plan in the Upstash console; no code change.
 3. Storage full: `live:alerts` has no expiry. Export, then `HDEL` final alerts (status `released` or `blocked`):
    `redis-cli -u "$KV_URL" HGETALL rusetect:live:alerts > alerts-$(date +%F).jsonl`, then
-   `redis-cli -u "$KV_URL" HDEL rusetect:live:alerts <alert_id> ...`. `live:ledger` and `live:feed` are already trimmed;
+   `redis-cli -u "$KV_URL" HDEL rusetect:live:alerts <alert_id> ...`. `live:ledger`, `live:feed` and `live:shadow` are already trimmed;
    `live:ev:*` and account keys expire on their own.
 4. Keep the eviction policy `noeviction` (as in `deploy/docker-compose.yml`): evicting `live:ev:*` keys would break
    idempotency and could commit an event twice.
