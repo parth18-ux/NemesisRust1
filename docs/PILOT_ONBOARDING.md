@@ -21,7 +21,8 @@ during the pilot.
 
 Self-hosted, **no data leaves the bank**: the server, its models and its state run on a host in your network. The
 server makes no outbound calls of its own (no telemetry, no model downloads; the models ship in the repository and the
-binary); its only connection out is to the Redis you configure, if any. In the analyst's browser, the `/app` workspace
+binary); its only connections out are to what you configure, if anything: Redis and, both off by default, AI providers
+(`docs/AI.md`) and Cloudflare R2 for evidence uploads (`docs/EVIDENCE_UPLOADS.md`). In the analyst's browser, the `/app` workspace
 loads web fonts from Google Fonts and `/docs` loads Swagger UI from jsDelivr; no payment data is in those requests, and
 your proxy can block them (the pages still work, with fallback fonts).
 The hosted demo at nemesis-rust1.vercel.app is for the walkthrough only; do not send real payments to it.

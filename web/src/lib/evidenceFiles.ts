@@ -12,6 +12,9 @@ export type FileList = {configured: boolean; limit_bytes?: number; ai_extraction
 
 export const QUESTION_MAX = 2000;
 
+/** A bigger file travels in parts of this size: Vercel caps request and response bodies at 4.5 MB. PART_MAX in evidence.rs. */
+export const PART = 4 * 1024 * 1024;
+
 const KINDS: Record<string, [string, string]> = {"application/pdf": ["PDF", "pdf"], "image/png": ["PNG", "png"], "image/jpeg": ["JPEG", "jpg"], "text/csv": ["CSV", "csv"], "text/plain": ["Text", "txt"]};
 export const kindOf = (mediaType: string) => KINDS[mediaType]?.[0] ?? mediaType;
 export const fileName = (f: {sha256: string; media_type: string}) => `evidence-${f.sha256.slice(0, 16)}.${KINDS[f.media_type]?.[1] ?? "bin"}`;
@@ -20,7 +23,7 @@ export const sizeText = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 102
 /** The type to declare: the browser's own, but Windows calls a .csv application/vnd.ms-excel, which the server refuses as a mismatch. */
 export const declaredType = (f: {name: string; type: string}) => (/\.csv$/i.test(f.name) ? "text/csv" : f.type || "application/octet-stream");
 
-export const NOT_CONFIGURED = "Evidence uploads are not configured on this server. An administrator turns them on with RUSETECT_UPLOAD_DIR (or RUSETECT_UPLOAD_STORE=redis) and RUSETECT_UPLOAD_KEY; see docs/EVIDENCE_UPLOADS.md.";
+export const NOT_CONFIGURED = "Evidence uploads are not configured on this server. An administrator turns them on with RUSETECT_UPLOAD_DIR (or RUSETECT_UPLOAD_STORE=redis or r2) and RUSETECT_UPLOAD_KEY; see docs/EVIDENCE_UPLOADS.md.";
 
 export const AI_OFF = "Files are not sent to AI providers here: this awaits the bank's legal and privacy approval. After that approval, an administrator enables it with RUSETECT_AI_EVIDENCE_UPLOADS=1; see docs/EVIDENCE_UPLOADS.md.";
 
@@ -33,6 +36,8 @@ export function evidenceError(e: unknown): {kind: "off" | "policy" | "gone" | "e
     case "upload_key_missing": return {kind: "off", text: "Evidence storage is set up but its encryption key is missing or invalid, so the server refuses files. An administrator must set RUSETECT_UPLOAD_KEY; see docs/EVIDENCE_UPLOADS.md."};
     case "unsupported_type": return err("This file was refused: only PDF, PNG, JPEG and UTF-8 text or CSV files are accepted, judged by their content. Save a spreadsheet as \"CSV UTF-8\".");
     case "type_mismatch": return err("This file was refused: its content is not the type its name says.");
+    case "part_missing": case "hash_mismatch": return err("The server did not receive the whole file as it is here, so nothing was attached. Upload it again.");
+    case "ai_file_too_large": return {kind: "policy", text: "This file is too large to send to an AI provider. Nothing was sent."};
     case "not_configured": return {kind: "policy", text: "AI is not configured on this server, so nothing was extracted. An administrator must add a provider for the multimodal route."};
     case "ai_uploads_off": return {kind: "policy", text: `Nothing was sent. ${AI_OFF}`};
     case "pii_unredactable": return {kind: "policy", text: "PDFs and images are not sent to AI providers here: personal details in them cannot be redacted, and the bank has not allowed it. Nothing was sent. Text and CSV files are redacted first and can be used."};
@@ -45,9 +50,50 @@ export function evidenceError(e: unknown): {kind: "off" | "policy" | "gone" | "e
 }
 
 const base = (sha: string) => `/v2/evidence/uploads/${enc(sha)}`;
-export const uploadFile = (f: File, caseId: string) =>
-  api<Meta>(`/v2/evidence/uploads?case_id=${enc(caseId)}`, {method: "POST", body: f.slice(0, f.size, declaredType(f))});
+
+/** Where the page shows how far a file is, in words. */
+type Say = (text: string) => void;
+
+const sha256 = async (b: Blob) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await b.arrayBuffer())), (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** In one request: small enough, or this page has no SHA-256 (plain http), where the server's own limit for one request decides. */
+const whole = (size: number) => size <= PART || !crypto.subtle;
+
+/**
+ * Runs `step` for each part of a file, bytes `from` up to `to`, one after the other. A part the server could not be reached for or
+ * could not store is tried once more, which is harmless, and then named in the error.
+ */
+async function eachPart<T>(size: number, [doing, done]: [string, string], say: Say, step: (from: number, to: number, n: number) => Promise<T>): Promise<T[]> {
+  const out: T[] = [], count = Math.ceil(size / PART);
+  for (let n = 1; n <= count; n++) {
+    say(`${doing} part ${n} of ${count}…`);
+    const go = () => step((n - 1) * PART, Math.min(n * PART, size), n);
+    try {
+      out.push(await go().catch((e) => { if (e instanceof ApiError && !e.code && (e.status === 0 || e.status >= 500)) return go(); throw e; }));
+    } catch (e) {
+      const r = evidenceError(e);
+      if (r.kind !== "error") throw e;
+      throw new Error(`Part ${n} of ${count} could not be ${done}. ${r.text}`);
+    }
+  }
+  return out;
+}
+
+export async function uploadFile(f: File, caseId: string, say: Say = () => {}): Promise<Meta> {
+  const type = declaredType(f);
+  if (whole(f.size)) return api<Meta>(`/v2/evidence/uploads?case_id=${enc(caseId)}`, {method: "POST", body: f.slice(0, f.size, type)});
+  const sha = await sha256(f);
+  const parts = await eachPart(f.size, ["Uploading", "sent, so nothing was attached: try again"], say, (from, to, n) => api(`${base(sha)}/parts/${n}`, {method: "POST", body: f.slice(from, to)}));
+  say("Putting the parts together…");
+  return api<Meta>(`${base(sha)}/complete`, {method: "POST", body: {parts: parts.length, case_id: caseId, content_type: type}});
+}
 export const listFiles = (caseId: string) => api<FileList>(`/v2/evidence/uploads?case_id=${enc(caseId)}`);
-export const getContent = (sha: string) => api<Blob>(`${base(sha)}/content`, {blob: true});
+export async function getContent(f: {sha256: string; size: number}, say: Say = () => {}): Promise<Blob> {
+  const path = `${base(f.sha256)}/content`;
+  if (whole(f.size)) return api<Blob>(path, {blob: true});
+  const file = new Blob(await eachPart(f.size, ["Downloading", "downloaded, so nothing was saved: try again"], say, (from, to) => api<Blob>(path, {blob: true, range: [from, to - 1]})));
+  if (await sha256(file) !== f.sha256) throw new Error("The downloaded parts are not the stored file (its SHA-256 differs), so nothing was saved. Try again.");
+  return file;
+}
 export const deleteFile = (sha: string) => api(base(sha), {method: "DELETE"});
 export const extract = (sha: string, question: string) => api<Extraction>(`/v2/ai/evidence/${enc(sha)}/extract`, {method: "POST", body: {question}});

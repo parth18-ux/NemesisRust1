@@ -1,10 +1,12 @@
 //! Evidence uploads (docs/EVIDENCE_UPLOADS.md): an analyst uploads a PDF, PNG, JPEG or UTF-8 text/CSV file; the server
 //! decides its type from magic bytes only, names it by the SHA-256 of its content, encrypts it at rest (AES-256-GCM,
 //! RUSETECT_UPLOAD_KEY) and deletes it after RUSETECT_UPLOAD_TTL_DAYS. Storage is a [`BlobStore`]: a directory
-//! (RUSETECT_UPLOAD_DIR, standalone or Docker) or Redis with a TTL (RUSETECT_UPLOAD_STORE=redis, files up to 4 MB, for
-//! Vercel). With neither, uploads answer `503 {"evidence": "not_configured"}`; with storage but no valid key they are
+//! (RUSETECT_UPLOAD_DIR, standalone or Docker), Cloudflare R2 (RUSETECT_UPLOAD_STORE=r2, files up to 25 MB) or Redis with
+//! a TTL (RUSETECT_UPLOAD_STORE=redis, files up to 4 MB). A file over 4 MB is sent in parts and read back in ranges,
+//! because Vercel caps request and response bodies at 4.5 MB. With no storage, uploads answer `503 {"evidence": "not_configured"}`; with storage but no valid key they are
 //! refused. The server never renders or parses an upload here; only extraction (`evidence_extract.rs`) reads PDF text.
 use crate::live::Durable;
+use crate::s3::S3;
 use crate::{header, ApiError, AppRef, PyJson};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::Aes256Gcm;
@@ -14,30 +16,42 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use rusetect::security::{analyst_for, allowed, Analyst};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const UPLOAD_DIR: &str = "RUSETECT_UPLOAD_DIR";
 pub const UPLOAD_STORE: &str = "RUSETECT_UPLOAD_STORE";
 pub const UPLOAD_KEY: &str = "RUSETECT_UPLOAD_KEY";
 pub const UPLOAD_TTL_DAYS: &str = "RUSETECT_UPLOAD_TTL_DAYS";
 pub const DEFAULT_TTL_DAYS: u64 = 90;
+/// Endpoint, bucket, access key id and secret of [`R2Store`], all needed.
+pub const R2_VARS: [&str; 4] = ["RUSETECT_R2_ENDPOINT", "RUSETECT_R2_BUCKET", "RUSETECT_R2_ACCESS_KEY_ID", "RUSETECT_R2_SECRET_ACCESS_KEY"];
 /// `1` lets uploaded content reach AI providers; anything else keeps it here (see [`ai_uploads`]).
 pub const AI_UPLOADS: &str = "RUSETECT_AI_EVIDENCE_UPLOADS";
 /// Largest upload on the filesystem backend.
 pub const FS_MAX: usize = 8 * 1024 * 1024;
 /// Largest upload on the Redis backend (Vercel caps a request body at 4.5 MB).
 pub const REDIS_MAX: usize = 4 * 1024 * 1024;
-/// The upload route's body limit: the largest file plus room for multipart headers; the handler applies the backend's.
+/// Largest upload on Cloudflare R2.
+pub const R2_MAX: usize = 25 * 1024 * 1024;
+/// Largest part of a file sent in parts, and largest answer on Vercel, which caps both bodies at 4.5 MB.
+pub const PART_MAX: usize = 4 * 1024 * 1024;
+/// How long the parts of an unfinished upload are kept.
+pub const PART_TTL: Duration = Duration::from_secs(86_400);
+/// The upload route's body limit: the largest file sent in one request plus room for multipart headers; the handler
+/// applies the backend's.
 pub const ROUTE_LIMIT: usize = FS_MAX + 64 * 1024;
 /// What every upload and extraction is labelled: never a verified record.
 pub const LABEL: &str = "extracted_unverified";
 
-/// Where encrypted blobs live. Names are `{sha256}.bin` and `{sha256}.meta`, checked before they reach a backend.
+/// Where encrypted blobs live. Names are `{sha256}.bin`, `{sha256}.meta` and, for a part of an unfinished upload,
+/// `{sha256}.{uploader hash}.{number}.part`, checked before they reach a backend and kept for [`life`].
 pub trait BlobStore: Send + Sync {
     fn put(&self, name: &str, data: &[u8]) -> io::Result<()>;
     /// None when absent or expired
@@ -59,8 +73,18 @@ pub trait BlobStore: Send + Sync {
     }
 }
 
+/// How long a blob is kept: a part a day, everything else the retention.
+fn life(name: &str, ttl: Duration) -> Duration {
+    if name.ends_with(".part") { ttl.min(PART_TTL) } else { ttl }
+}
+
+/// The hash stands for the uploader, so nobody's parts are completed by or mixed with another's.
+fn part_name(sha: &str, uploader: &str, n: usize) -> String {
+    format!("{sha}.{}.{n}.part", hex::encode(Sha256::digest(uploader.as_bytes())))
+}
+
 /// A directory; a file older than the TTL (by modification time) is deleted on access and by [`BlobStore::sweep`], which
-/// runs at start-up and on every upload and touches only the store's own names (`{sha256}.bin`, `{sha256}.meta`, the
+/// runs at start-up and on every upload and touches only the store's own names (`{sha256}.bin`, `{sha256}.meta`, parts, the
 /// case links `{sha256}.{case hash}.link` holding the link time, and their `.{sha256}.*` temporary files). A missing directory is created 0700; an existing one keeps its permissions.
 pub struct FsStore {
     dir: PathBuf,
@@ -80,7 +104,7 @@ impl FsStore {
 
     fn expired(&self, p: &std::path::Path) -> bool {
         let age = std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
-        age.is_some_and(|a| a >= self.ttl)
+        age.is_some_and(|a| a >= life(&p.to_string_lossy(), self.ttl))
     }
 }
 
@@ -89,11 +113,12 @@ fn link_name(n: &str) -> Option<(&str, &str)> {
     n.strip_suffix(".link")?.split_once('.').filter(|(sha, case)| is_sha(sha) && is_sha(case))
 }
 
-/// Whether a directory entry is one the store wrote: `{sha256}.bin`, `{sha256}.meta`, a case link or a `.{sha256}.*`
-/// temporary file.
+/// Whether a directory entry is one the store wrote: `{sha256}.bin`, `{sha256}.meta`, a case link, a part or a
+/// `.{sha256}.*` temporary file.
 fn ours(n: &str) -> bool {
     let tmp = n.strip_prefix('.').and_then(|r| r.split_once('.')).is_some_and(|(s, _)| is_sha(s));
-    tmp || link_name(n).is_some() || n.strip_suffix(".bin").or_else(|| n.strip_suffix(".meta")).is_some_and(is_sha)
+    let part = matches!(n.split('.').collect::<Vec<_>>()[..], [s, u, i, "part"] if is_sha(s) && is_sha(u) && i.parse::<usize>().is_ok());
+    tmp || part || link_name(n).is_some() || n.strip_suffix(".bin").or_else(|| n.strip_suffix(".meta")).is_some_and(is_sha)
 }
 
 impl BlobStore for FsStore {
@@ -210,7 +235,7 @@ impl RedisStore {
 
 impl BlobStore for RedisStore {
     fn put(&self, name: &str, data: &[u8]) -> io::Result<()> {
-        let (k, ttl) = (self.key(name), self.ttl.as_secs().max(1));
+        let (k, ttl) = (self.key(name), life(name, self.ttl).as_secs().max(1));
         self.d.with_con(|c| redis::cmd("SET").arg(&k).arg(data).arg("EX").arg(ttl).query::<()>(c)).map_err(io::Error::other)
     }
 
@@ -260,6 +285,198 @@ impl BlobStore for RedisStore {
     }
 }
 
+/// Least time between two sweeps of the bucket by one process, pages (of at most 1,000 names) one sweep lists and
+/// objects it deletes: it runs during an upload.
+const SWEEP_EVERY: Duration = Duration::from_secs(3600);
+const SWEEP_PAGES: usize = 5;
+const SWEEP_DELETES: usize = 100;
+
+/// Calls to a store that run at the same time where one request needs many.
+const AT_ONCE: usize = 16;
+
+/// `f` of every item, all at the same time, in the items' order.
+fn at_once<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|s| {
+        let running: Vec<_> = items.iter().map(|x| s.spawn(|| f(x))).collect();
+        running.into_iter().map(|t| t.join().unwrap_or_else(|p| std::panic::resume_unwind(p))).collect()
+    })
+}
+
+/// Cloudflare R2. Objects are `{prefix}evidence/{name}`, parts under `{prefix}evidence/parts/`, and their age is the
+/// Last-Modified R2 reports: past the retention an object is refused and deleted on access, and [`BlobStore::sweep`]
+/// deletes the rest. A link is two empty objects whose names hold the link time: `case/{case hash}/{sha256}.{ms}`,
+/// which lists a case's files, and `{sha256}.{case hash}.{ms}.link`, which finds a file's links.
+pub struct R2Store {
+    s3: S3,
+    root: String,
+    ttl: Duration,
+    swept: Mutex<Option<Instant>>,
+}
+
+impl R2Store {
+    pub fn new(s3: S3, prefix: &str, ttl: Duration) -> R2Store {
+        R2Store { s3, root: format!("{prefix}evidence/"), ttl, swept: Mutex::new(None) }
+    }
+
+    fn key(&self, name: &str) -> String {
+        format!("{}{}{name}", self.root, if name.ends_with(".part") { "parts/" } else { "" })
+    }
+
+    fn expired(&self, name: &str, written: chrono::DateTime<chrono::Utc>) -> bool {
+        (chrono::Utc::now() - written).to_std().is_ok_and(|age| age >= life(name, self.ttl))
+    }
+
+    /// The names under the root that start with `prefix` and have not expired.
+    fn names(&self, prefix: &str) -> io::Result<Vec<String>> {
+        let (prefix, mut after, mut out) = (format!("{}{prefix}", self.root), String::new(), vec![]);
+        loop {
+            let (page, more) = self.s3.list(&prefix, &after)?;
+            after = page.last().map(|o| o.0.clone()).unwrap_or_default();
+            out.extend(page.into_iter().filter(|(k, at)| !self.expired(k, *at)).filter_map(|(k, _)| k.strip_prefix(&self.root).map(String::from)));
+            if !more || after.is_empty() {
+                return Ok(out);
+            }
+        }
+    }
+
+    /// (case hash, link time) of a file's links.
+    fn links_of(&self, sha: &str) -> io::Result<Vec<(String, i64)>> {
+        Ok(self.names(&format!("{sha}."))?.iter().filter_map(|n| match n.split('.').collect::<Vec<_>>()[..] {
+            [_, case, at, "link"] => Some((case.to_string(), at.parse().ok()?)),
+            _ => None,
+        }).collect())
+    }
+
+    /// The two objects of a link, the one that finds it from the file first: written in this order and deleted in the
+    /// other, so that a link that is listed can always be found and deleted.
+    fn link_keys(&self, sha: &str, case: &str, at: i64) -> [String; 2] {
+        [format!("{}{sha}.{case}.{at}.link", self.root), format!("{}case/{case}/{sha}.{at}", self.root)]
+    }
+
+    fn put_link(&self, sha: &str, case: &str, at: i64) -> io::Result<()> {
+        self.link_keys(sha, case, at).iter().try_for_each(|k| self.s3.put(k, b""))
+    }
+
+    fn delete_link(&self, sha: &str, case: &str, at: i64) -> io::Result<()> {
+        self.link_keys(sha, case, at).iter().rev().try_for_each(|k| self.s3.delete(k))
+    }
+
+    /// Delete expired objects: the parts, then from a random place round to the start, so that in a bucket too big for
+    /// one sweep everything gets its turn.
+    fn sweep_now(&self) -> io::Result<usize> {
+        let mut seen: BTreeMap<_, _> = self.s3.list(&format!("{}parts/", self.root), "")?.0.into_iter().collect();
+        let (mut after, mut wrapped) = (format!("{}{:02x}", self.root, rand::random::<u8>()), false);
+        for _ in 0..SWEEP_PAGES {
+            let (page, more) = self.s3.list(&self.root, &after)?;
+            after = page.last().filter(|_| more).map(|o| o.0.clone()).unwrap_or_default();
+            seen.extend(page);
+            if !more && std::mem::replace(&mut wrapped, true) {
+                break;
+            }
+        }
+        let old = seen.iter().filter(|(k, at)| self.expired(k, **at) && k.strip_prefix(&self.root).is_some_and(r2_name));
+        let old: Vec<&String> = old.map(|(k, _)| k).take(SWEEP_DELETES).collect();
+        // an upload may have written one again since it was listed: ask right before the delete
+        let delete = |k: &&String| Ok(if self.s3.head(k)?.is_some_and(|at| self.expired(k, at)) { self.s3.delete(k).map(|_| 1)? } else { 0 });
+        old.chunks(AT_ONCE).flat_map(|c| at_once(c, delete)).sum()
+    }
+}
+
+/// Whether a name under the root is one [`R2Store`] wrote.
+fn r2_name(n: &str) -> bool {
+    match n.split(['/', '.']).collect::<Vec<_>>()[..] {
+        [sha, "bin" | "meta"] => is_sha(sha),
+        [sha, case, at, "link"] | ["case", case, sha, at] => is_sha(sha) && is_sha(case) && at.parse::<i64>().is_ok(),
+        ["parts", sha, uploader, i, "part"] => is_sha(sha) && is_sha(uploader) && i.parse::<usize>().is_ok(),
+        _ => false,
+    }
+}
+
+impl BlobStore for R2Store {
+    fn put(&self, name: &str, data: &[u8]) -> io::Result<()> {
+        self.s3.put(&self.key(name), data)
+    }
+
+    fn get(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        let k = self.key(name);
+        Ok(self.s3.get(&k)?.and_then(|(b, at)| if self.expired(name, at) {
+            let _ = self.s3.delete(&k);
+            None
+        } else {
+            Some(b)
+        }))
+    }
+
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        let k = self.key(name);
+        Ok(self.s3.head(&k)?.is_some_and(|at| {
+            let old = self.expired(name, at);
+            if old {
+                let _ = self.s3.delete(&k);
+            }
+            !old
+        }))
+    }
+
+    fn delete(&self, name: &str) -> io::Result<bool> {
+        // S3 answers the same whether there was an object or not
+        let there = self.exists(name)?;
+        if there {
+            self.s3.delete(&self.key(name))?;
+        }
+        Ok(there)
+    }
+
+    fn link(&self, sha: &str, case: Option<&str>, at: i64) -> io::Result<()> {
+        let old = self.links_of(sha)?;
+        if let Some(case) = case {
+            self.put_link(sha, case, at)?;
+        }
+        for (c, t) in old {
+            if case != Some(c.as_str()) {
+                self.put_link(sha, &c, t)?; // written again, so that it lives as long as the file does from now
+            } else if t != at {
+                self.delete_link(sha, &c, t)?; // the new link replaces it
+            }
+        }
+        Ok(())
+    }
+
+    fn links(&self, case: &str) -> io::Result<Vec<(String, i64)>> {
+        let mut out = BTreeMap::new();
+        for n in self.names(&format!("case/{case}/"))? {
+            let link = n.rsplit('/').next().and_then(|l| l.split_once('.')).and_then(|(sha, at)| Some((sha.to_string(), at.parse::<i64>().ok()?)));
+            if let Some((sha, at)) = link {
+                let newest = out.entry(sha).or_insert(at);
+                *newest = at.max(*newest);
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
+    fn unlink(&self, sha: &str) -> io::Result<()> {
+        self.links_of(sha)?.iter().try_for_each(|(case, at)| self.delete_link(sha, case, *at))
+    }
+
+    /// At most once an hour in one process, or on the next upload while there is more to delete.
+    fn sweep(&self) -> usize {
+        let set = |t| std::mem::replace(&mut *self.swept.lock().unwrap_or_else(|p| p.into_inner()), t);
+        let last = set(Some(Instant::now()));
+        if last.is_some_and(|t| t.elapsed() < SWEEP_EVERY) {
+            set(last);
+            return 0;
+        }
+        let n = self.sweep_now().unwrap_or_else(|e| {
+            eprintln!("{} evidence store: sweep not finished ({e})", rusetect::branding::NAME);
+            0
+        });
+        if n == SWEEP_DELETES {
+            set(None);
+        }
+        n
+    }
+}
+
 /// The configured upload store: a backend, the cipher (None when RUSETECT_UPLOAD_KEY is missing or invalid, which
 /// refuses every upload and read), the backend's size limit and the retention.
 pub struct Uploads {
@@ -292,28 +509,48 @@ pub fn ttl_days(raw: Option<&str>) -> u64 {
     }
 }
 
-/// The store the environment configures: RUSETECT_UPLOAD_DIR (filesystem) first, else RUSETECT_UPLOAD_STORE=redis
-/// with the live store's Redis; None (uploads off) otherwise.
+/// The R2 client that `env` configures ([`R2_VARS`]), or what is wrong, naming variables and never their values.
+fn r2_client(env: impl Fn(&str) -> Option<String>) -> Result<S3, String> {
+    let v = R2_VARS.map(|k| env(k).map(|v| v.trim().to_string()).unwrap_or_default());
+    let missing: Vec<_> = R2_VARS.into_iter().zip(&v).filter(|(_, v)| v.is_empty()).map(|(k, _)| k).collect();
+    if !missing.is_empty() {
+        return Err(format!("needs {}", missing.join(", ")));
+    }
+    S3::new(&v[0], &v[1], &v[2], &v[3])
+}
+
+/// The backend `env` configures, with its name and size limit: RUSETECT_UPLOAD_DIR (filesystem) first, else
+/// RUSETECT_UPLOAD_STORE=r2, or =redis with the live store's Redis. None when neither is set, or why it cannot be used,
+/// without a value. A demo gets no R2: its keys are published, so anybody could fill a bucket that is paid by use.
+fn backend(env: impl Fn(&str) -> Option<String>, demo: bool, redis: Option<Arc<Durable>>, ttl: Duration) -> Result<Option<(Arc<dyn BlobStore>, &'static str, usize)>, String> {
+    if let Some(dir) = env(UPLOAD_DIR) {
+        let s = FsStore::new(dir.into(), ttl).map_err(|e| format!("{UPLOAD_DIR} cannot be used ({e})"))?;
+        return Ok(Some((Arc::new(s), "filesystem", FS_MAX)));
+    }
+    Ok(Some(match env(UPLOAD_STORE).as_deref() {
+        None => return Ok(None),
+        Some("redis") => {
+            let d = redis.ok_or_else(|| format!("{UPLOAD_STORE}=redis needs REDIS_URL"))?;
+            (Arc::new(RedisStore::new(d, ttl)), "redis", REDIS_MAX)
+        }
+        Some("r2") if demo => return Err(format!("{UPLOAD_STORE}=r2 is not allowed with RUSETECT_DEMO=1 (the demo's keys are public)")),
+        Some("r2") => {
+            let s3 = r2_client(env).map_err(|e| format!("{UPLOAD_STORE}=r2 {e}"))?;
+            (Arc::new(R2Store::new(s3, &crate::live::key_prefix(), ttl)), "r2", R2_MAX)
+        }
+        Some(_) => return Err(format!("{UPLOAD_STORE} is neither redis nor r2")),
+    }))
+}
+
+/// The upload store the environment configures ([`backend`]); None (uploads off) without one, or with one stderr line
+/// when it cannot be used.
 pub fn from_env(redis: Option<Arc<Durable>>) -> Option<Arc<Uploads>> {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let ttl = Duration::from_secs(ttl_days(env(UPLOAD_TTL_DAYS).as_deref()) * 86_400);
-    let (blobs, backend, max): (Arc<dyn BlobStore>, _, _) = if let Some(dir) = env(UPLOAD_DIR) {
-        match FsStore::new(dir.into(), ttl) {
-            Ok(s) => (Arc::new(s), "filesystem", FS_MAX),
-            Err(e) => {
-                eprintln!("{} {UPLOAD_DIR} cannot be used ({e}): evidence uploads are off", rusetect::branding::NAME);
-                return None;
-            }
-        }
-    } else if env(UPLOAD_STORE).as_deref() == Some("redis") {
-        let Some(d) = redis else {
-            eprintln!("{} {UPLOAD_STORE}=redis needs REDIS_URL: evidence uploads are off", rusetect::branding::NAME);
-            return None;
-        };
-        (Arc::new(RedisStore::new(d, ttl)), "redis", REDIS_MAX)
-    } else {
-        return None;
-    };
+    let (blobs, backend, max) = backend(env, crate::demo_declared(), redis, ttl).unwrap_or_else(|e| {
+        eprintln!("{} {e}: evidence uploads are off", rusetect::branding::NAME);
+        None
+    })?;
     let key = parse_key(env(UPLOAD_KEY).as_deref());
     if key.is_none() {
         eprintln!("{} {UPLOAD_KEY} is missing or not 32 bytes of base64: evidence uploads are refused", rusetect::branding::NAME);
@@ -400,6 +637,29 @@ impl Uploads {
         Ok(Some((meta, self.open(&bin, &c)?)))
     }
 
+    /// Parts a file of the largest size needs, and so the highest part number.
+    fn max_parts(&self) -> usize {
+        self.max.div_ceil(PART_MAX)
+    }
+
+    /// The file of an uploader's parts 1 to `parts`, once its SHA-256 is the id it was sent under.
+    fn assemble(&self, sha: &str, uploader: &str, parts: usize) -> Result<Vec<u8>, ApiError> {
+        let mut out = vec![];
+        for n in 1..=parts {
+            let name = part_name(sha, uploader, n);
+            let sealed = self.blobs.get(&name).map_err(io_err)?.ok_or_else(|| ApiError { status: 409, detail: json!({"code": "part_missing", "part": n,
+                "detail": format!("part {n} was not sent by this analyst, or is older than a day: send it, then complete the upload again")}) })?;
+            out.extend(self.open(&name, &sealed)?);
+            if out.len() > self.max {
+                return Err(too_large(self.max));
+            }
+        }
+        if hex::encode(Sha256::digest(&out)) != sha {
+            return Err(refused(422, "hash_mismatch", "the parts together do not have the declared SHA-256: nothing was stored"));
+        }
+        Ok(out)
+    }
+
     pub fn remove(&self, sha: &str) -> Result<bool, ApiError> {
         let a = self.blobs.delete(&format!("{sha}.meta")).map_err(io_err)?;
         let gone = self.blobs.delete(&format!("{sha}.bin")).map_err(io_err)? || a;
@@ -424,18 +684,20 @@ impl Uploads {
         links.retain(|(_, at)| *at >= since);
         links.sort_by(|a, b| (b.1, &b.0).cmp(&(a.1, &a.0)));
         let mut out = CaseFiles::default();
-        for (sha, at) in links {
-            match self.meta(&sha) {
-                Ok(Some(m)) if at >= uploaded_ms(&m) => {
-                    if out.files.len() == limit {
-                        out.more = true;
-                        break;
+        for some in links.chunks(AT_ONCE) {
+            for ((_, at), m) in some.iter().zip(at_once(some, |(sha, _)| self.meta(sha))) {
+                match m {
+                    Ok(Some(m)) if *at >= uploaded_ms(&m) => {
+                        if out.files.len() == limit {
+                            out.more = true;
+                            return Ok(out);
+                        }
+                        out.files.push(m);
                     }
-                    out.files.push(m);
+                    Ok(_) => {} // gone, or deleted and stored anew without this case
+                    Err(e) if e.status == 500 => out.unreadable += 1, // another key or damaged: the other files still list
+                    Err(e) => return Err(e),
                 }
-                Ok(_) => {} // gone, or deleted and stored anew without this case
-                Err(e) if e.status == 500 => out.unreadable += 1, // another key or damaged: the other files still list
-                Err(e) => return Err(e),
             }
         }
         Ok(out)
@@ -549,9 +811,13 @@ pub(crate) fn case_param(uri: &axum::http::Uri) -> Option<String> {
     uri.query().into_iter().flat_map(|q| q.split('&')).find_map(|kv| kv.strip_prefix("case_id=")).map(String::from)
 }
 
+fn too_large(limit: usize) -> ApiError {
+    ApiError { status: 413, detail: json!({"code": "upload_too_large", "limit_bytes": limit}) }
+}
+
 /// (file bytes, declared type, case id) from a multipart form (`file`, optional `case_id`) or a raw body.
 async fn read_upload(req: Request, max: usize) -> Result<(Vec<u8>, Option<String>, Option<String>), ApiError> {
-    let too_big = || ApiError { status: 413, detail: json!({"code": "upload_too_large", "limit_bytes": max}) };
+    let too_big = || too_large(max);
     let mut case = case_param(req.uri());
     let declared = header(req.headers(), "content-type");
     if !declared.as_deref().is_some_and(|c| c.to_ascii_lowercase().starts_with("multipart/form-data")) {
@@ -577,7 +843,7 @@ async fn read_upload(req: Request, max: usize) -> Result<(Vec<u8>, Option<String
 
 /// `POST /api/v2/evidence/uploads` (analyst or supervisor, `X-Nonce`): the file as a multipart `file` field (with an
 /// optional `case_id` field) or as the raw body with `?case_id=`. `201` with the metadata; `413` over the backend's
-/// limit; `415` for a type the magic bytes do not show as PDF, PNG, JPEG or UTF-8 text/CSV, or one that contradicts the
+/// limit, or over 8 MB: a larger file is sent in parts ([`part`]); `415` for a type the magic bytes do not show as PDF, PNG, JPEG or UTF-8 text/CSV, or one that contradicts the
 /// declared Content-Type. With a case the file is linked to it (`503` when that fails). Appends `evidence_upload` (uploader, sha256, size, type, case; no content) to the ledger.
 pub async fn upload(State(app): State<AppRef>, req: Request) -> Response {
     match upload_inner(app, req).await {
@@ -590,54 +856,134 @@ async fn upload_inner(app: AppRef, req: Request) -> Result<Response, Response> {
     let e = |e: ApiError| e.into_response();
     st.cipher().map_err(e)?;
     let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).map_err(e)?;
+    let max = st.max.min(FS_MAX);
     if req.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<usize>().ok()).is_some_and(|n| n > ROUTE_LIMIT) {
-        return Err(e(ApiError { status: 413, detail: json!({"code": "upload_too_large", "limit_bytes": st.max}) }));
+        return Err(e(too_large(max)));
     }
-    let (content, declared, case) = read_upload(req, st.max).await.map_err(e)?;
-    if content.len() > st.max {
-        return Err(e(ApiError { status: 413, detail: json!({"code": "upload_too_large", "limit_bytes": st.max}) }));
+    let (content, declared, case) = read_upload(req, max).await.map_err(e)?;
+    if content.len() > max {
+        return Err(e(too_large(max)));
     }
+    let kept = tokio::task::spawn_blocking(move || {
+        let sha = hex::encode(Sha256::digest(&content));
+        keep(&app, &st, &who.analyst, &sha, &content, declared.as_deref(), case.as_deref())
+    });
+    let meta = kept.await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
+    Ok(PyJson(StatusCode::CREATED, meta).into_response())
+}
+
+fn plain_case(case: Option<&str>) -> Result<(), ApiError> {
+    if case.is_some_and(|c| !crate::copilot::id_segment(c)) { Err(ApiError::new(422, "case_id: a plain case id")) } else { Ok(()) }
+}
+
+/// Check and store a whole file, however it arrived: its type, its case link and its ledger entry. It blocks, and does all
+/// of it in the caller's one blocking task, which goes on when the client disconnects: a file that is stored is ledgered.
+fn keep(app: &AppRef, st: &Uploads, who: &str, sha: &str, content: &[u8], declared: Option<&str>, case: Option<&str>) -> Result<Value, ApiError> {
     if content.is_empty() {
-        return Err(e(ApiError::new(422, "the file is empty")));
+        return Err(ApiError::new(422, "the file is empty"));
     }
-    if case.as_deref().is_some_and(|c| !crate::copilot::id_segment(c)) {
-        return Err(e(ApiError::new(422, "case_id: a plain case id")));
+    plain_case(case)?;
+    let media_type = sniff(content).ok_or_else(|| refused(415, "unsupported_type", "only PDF, PNG, JPEG and UTF-8 text or CSV files are accepted (decided from the content)"))?;
+    if !declared_ok(declared, media_type) {
+        return Err(ApiError { status: 415, detail: json!({"code": "type_mismatch", "declared": declared.map(|d| crate::copilot::cut(d, 64)),
+            "detected": media_type, "detail": "the declared Content-Type does not match the file's content"}) });
     }
-    let media_type = sniff(&content).ok_or_else(|| e(refused(415, "unsupported_type", "only PDF, PNG, JPEG and UTF-8 text or CSV files are accepted (decided from the content)")))?;
-    if !declared_ok(declared.as_deref(), media_type) {
-        return Err(e(ApiError { status: 415, detail: json!({"code": "type_mismatch", "declared": declared.as_deref().map(|d| crate::copilot::cut(d, 64)),
-            "detected": media_type, "detail": "the declared Content-Type does not match the file's content"}) }));
-    }
-    let sha = hex::encode(Sha256::digest(&content));
     let now = chrono::Utc::now();
     let expires = now + chrono::Duration::seconds(st.ttl.as_secs() as i64);
-    let meta = json!({"sha256": sha, "size": content.len(), "media_type": media_type, "case_id": case, "uploaded_by": who.analyst,
-                      "uploaded_at": now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true), "expires_at": expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                      "backend": st.backend, "label": LABEL});
-    let (st2, sha2, case2) = (st.clone(), sha.clone(), case.clone());
+    let mut meta = json!({"sha256": sha, "size": content.len(), "media_type": media_type, "case_id": case, "uploaded_by": who,
+                          "uploaded_at": now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true), "expires_at": expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                          "backend": st.backend, "label": LABEL});
     // identical content already stored: its first uploader, case, time and last extraction stay; the TTL restarts from now
-    let meta = tokio::task::spawn_blocking(move || {
-        let mut meta = meta;
-        if let Some(old) = st2.meta(&sha2).ok().flatten() {
-            for k in ["uploaded_by", "case_id", "uploaded_at"] {
-                meta[k] = old[k].clone();
-            }
-            if !old["extraction"].is_null() {
-                meta["extraction"] = old["extraction"].clone();
-            }
-        }
-        st2.save(&meta, &content)?;
-        st2.link(&meta, case2.as_deref())?;
-        st2.blobs.sweep();
-        Ok::<_, ApiError>(meta)
-    }).await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
-    let entry = {
-        let mut s = app.state.lock().unwrap_or_else(|p| p.into_inner());
-        s.desk.append(json!({"type": "evidence_upload", "uploader": who.analyst, "sha256": sha, "size": meta["size"], "media_type": media_type, "case_id": case}))
+    let old = match st.meta(sha) {
+        Err(e) if e.status == 500 => None, // under another key, or damaged: this upload replaces it
+        old => old?,
     };
-    let mut out = meta;
-    out["ledger_seq"] = entry["seq"].clone();
-    Ok(PyJson(StatusCode::CREATED, out).into_response())
+    if let Some(old) = old {
+        for k in ["uploaded_by", "case_id", "uploaded_at"] {
+            meta[k] = old[k].clone();
+        }
+        if !old["extraction"].is_null() {
+            meta["extraction"] = old["extraction"].clone();
+        }
+    }
+    st.save(&meta, content)?;
+    st.link(&meta, case)?;
+    let entry = app.state.lock().unwrap_or_else(|p| p.into_inner()).desk.append(json!({"type": "evidence_upload", "uploader": who, "sha256": sha,
+        "size": meta["size"], "media_type": media_type, "case_id": case}));
+    st.blobs.sweep();
+    meta["ledger_seq"] = entry["seq"].clone();
+    Ok(meta)
+}
+
+/// `POST /api/v2/evidence/uploads/{sha256}/parts/{n}` (analyst or supervisor, `X-Nonce`): part `n`, from 1, of a file too
+/// large for one request, as the raw body, at most [`PART_MAX`]. `sha256` is the whole file's. The part is encrypted and
+/// kept a day for this analyst alone; sending it again replaces it. `201`; nothing is listed until [`complete`].
+pub async fn part(State(app): State<AppRef>, Path((sha, n)): Path<(String, String)>, req: Request) -> Response {
+    let run = async {
+        let e = |e: ApiError| e.into_response();
+        let st = checked(&app, &sha).await?;
+        let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).map_err(e)?;
+        let last = st.max_parts();
+        let n = n.parse().ok().filter(|n| (1..=last).contains(n)).ok_or_else(|| e(refused(422, "bad_part", format!("a part number from 1 to {last}"))))?;
+        let b = axum::body::to_bytes(req.into_body(), PART_MAX).await.map_err(|_| e(too_large(PART_MAX)))?;
+        if b.is_empty() {
+            return Err(e(ApiError::new(422, "the part is empty")));
+        }
+        let out = json!({"sha256": sha, "part": n, "size": b.len()});
+        tokio::task::spawn_blocking(move || {
+            let name = part_name(&sha, &who.analyst, n);
+            st.blobs.put(&name, &st.seal(&name, &b)?).map_err(io_err)
+        }).await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
+        Ok(PyJson(StatusCode::CREATED, out).into_response())
+    };
+    run.await.unwrap_or_else(|r| r)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompleteIn {
+    parts: usize,
+    case_id: Option<String>,
+    content_type: Option<String>,
+}
+
+/// Whole large files in memory at once, each with its encrypted copy; the other requests wait their turn.
+static WHOLE_FILES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+/// `POST /api/v2/evidence/uploads/{sha256}/complete` (analyst or supervisor, `X-Nonce`), body `{parts, case_id?,
+/// content_type?}`: joins the caller's own parts 1 to `parts` and stores the file as [`upload`] does, with the same
+/// checks, answer and ledger entry. `409 part_missing`, `422 hash_mismatch`, `413` over the backend's limit. The parts
+/// are deleted once the file is stored or its content refused, and kept when the same parts can still be completed: after
+/// a missing part, a mistyped case or content type, or a `503`.
+pub async fn complete(State(app): State<AppRef>, Path(sha): Path<String>, req: Request) -> Response {
+    let run = async {
+        let e = |e: ApiError| e.into_response();
+        let st = checked(&app, &sha).await?;
+        let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).map_err(e)?;
+        let b = axum::body::to_bytes(req.into_body(), 64 * 1024).await.map_err(|_| e(ApiError::new(413, "body too large")))?;
+        let input: CompleteIn = serde_json::from_slice(&b).map_err(|x| e(ApiError::new(422, format!("body: {x}"))))?;
+        if !(1..=st.max_parts()).contains(&input.parts) {
+            return Err(e(refused(422, "bad_part", format!("parts: 1 to {}", st.max_parts()))));
+        }
+        plain_case(input.case_id.as_deref()).map_err(e)?;
+        let turn = WHOLE_FILES.acquire().await.map_err(|_| e(ApiError::new(500, "internal error")))?;
+        let done = tokio::task::spawn_blocking(move || {
+            let _turn = turn; // this task outlives a request whose client disconnected
+            let done = st.assemble(&sha, &who.analyst, input.parts)
+                .and_then(|c| keep(&app, &st, &who.analyst, &sha, &c, input.content_type.as_deref(), input.case_id.as_deref()));
+            let again = done.as_ref().is_err_and(|x| x.status == 409 || x.status >= 500 || x.detail["code"] == "type_mismatch");
+            if !again {
+                // one that cannot be deleted now is swept within a day or so
+                (1..=input.parts).for_each(|n| {
+                    let _ = st.blobs.delete(&part_name(&sha, &who.analyst, n));
+                });
+            }
+            done
+        });
+        let meta = done.await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
+        Ok(PyJson(StatusCode::CREATED, meta).into_response())
+    };
+    run.await.unwrap_or_else(|r| r)
 }
 
 async fn checked(app: &AppRef, sha: &str) -> Result<Arc<Uploads>, Response> {
@@ -657,7 +1003,7 @@ fn visible(mut m: Value, role: &str) -> Value {
     m
 }
 
-/// Most files one list answers.
+/// Most files one list answers, and most an AI report names.
 pub const LIST_MAX: usize = 200;
 
 /// `GET /api/v2/evidence/uploads?case_id=` (any known key): the metadata of the files stored for a case, from the store's
@@ -689,19 +1035,51 @@ pub async fn meta(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderM
     run.await.unwrap_or_else(|r| r)
 }
 
+/// The bytes a `Range` header asks for: None without one, `Err` when it is not one range of bytes inside the file.
+fn range(header: Option<&str>, size: usize) -> Result<Option<std::ops::Range<usize>>, ()> {
+    let Some(h) = header else { return Ok(None) };
+    let (last, num) = (size.checked_sub(1).ok_or(())?, |s: &str| s.parse::<usize>().map_err(|_| ()));
+    let (from, to) = match h.trim().strip_prefix("bytes=").and_then(|r| r.split_once('-')).ok_or(())? {
+        ("", n) => (size - num(n)?.min(size), last),
+        (a, "") => (num(a)?, last),
+        (a, b) => (num(a)?, num(b)?.min(last)),
+    };
+    if from > to { Err(()) } else { Ok(Some(from..to + 1)) }
+}
+
 /// `GET /api/v2/evidence/uploads/{sha256}/content` (analyst or supervisor): the file, as an attachment with its
-/// detected type, `nosniff` and a sandbox policy, never rendered inline.
+/// detected type, `nosniff` and a sandbox policy, never rendered inline. With `Range: bytes=...` (one range) `206` and
+/// that part of it, else `416`. On Vercel an answer over [`PART_MAX`] is `422 range_required`, since the platform would
+/// replace it with an error of its own.
 pub async fn content(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderMap) -> Response {
     let run = async {
         let st = checked(&app, &sha).await?;
         caller(&app, &h, analyst_plus, ANALYST_ONLY, false).map_err(IntoResponse::into_response)?;
         let s2 = sha.clone();
-        let got = tokio::task::spawn_blocking(move || st.load(&s2)).await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
+        let turn = WHOLE_FILES.acquire().await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
+        let got = tokio::task::spawn_blocking(move || {
+            let _turn = turn; // the blocking task can outlive a cancelled request
+            st.load(&s2)
+        }).await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
         let (meta, bytes) = got.map_err(IntoResponse::into_response)?.ok_or_else(|| not_found().into_response())?;
-        let mt = sniff(&bytes).unwrap_or("application/octet-stream");
+        let (mt, size) = (sniff(&bytes).unwrap_or("application/octet-stream"), bytes.len());
         let disp = format!("attachment; filename=\"{sha}.{}\"", ext(meta["media_type"].as_str().unwrap_or(mt)));
-        let mut r = Response::new(Body::from(bytes));
+        let part = range(header(&h, "range").as_deref(), size).map_err(|_| {
+            let mut r = refused(416, "bad_range", format!("Range: one range of bytes inside the file's {size}")).into_response();
+            r.headers_mut().insert("content-range", HeaderValue::from_str(&format!("bytes */{size}")).expect("ASCII"));
+            r
+        })?;
+        if part.as_ref().map_or(size, |p| p.len()) > PART_MAX && std::env::var_os("VERCEL").is_some() {
+            return Err(ApiError { status: 422, detail: json!({"code": "range_required", "limit_bytes": PART_MAX, "size": size,
+                "detail": format!("this deployment answers at most {PART_MAX} bytes at a time: ask for the file in pieces, the first with Range: bytes=0-{}", PART_MAX - 1)}) }.into_response());
+        }
+        let mut r = Response::new(Body::from(part.as_ref().map(|p| bytes[p.clone()].to_vec()).unwrap_or(bytes)));
+        if let Some(p) = part {
+            *r.status_mut() = StatusCode::PARTIAL_CONTENT;
+            r.headers_mut().insert("content-range", HeaderValue::from_str(&format!("bytes {}-{}/{size}", p.start, p.end - 1)).expect("ASCII"));
+        }
         let hs = r.headers_mut();
+        hs.insert("accept-ranges", HeaderValue::from_static("bytes"));
         hs.insert("content-type", HeaderValue::from_static(mt));
         hs.insert("content-disposition", HeaderValue::from_str(&disp).unwrap_or(HeaderValue::from_static("attachment")));
         hs.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
@@ -855,6 +1233,57 @@ mod tests {
     }
 
     #[test]
+    fn a_part_lives_a_day_and_belongs_to_its_uploader() {
+        let dir = tmp();
+        let s = FsStore::new(dir.clone(), Duration::from_secs(90 * 86_400)).unwrap();
+        let sha = "a".repeat(64);
+        let (old, new, file) = (part_name(&sha, "asha", 1), part_name(&sha, "ravi", 1), format!("{sha}.bin"));
+        assert_ne!(old, new);
+        for n in [&old, &new, &file] {
+            s.put(n, b"x").unwrap();
+        }
+        for n in [&old, &file] {
+            std::fs::File::options().write(true).open(dir.join(n)).unwrap().set_modified(SystemTime::now() - Duration::from_secs(2 * 86_400)).unwrap();
+        }
+        assert_eq!(s.sweep(), 1);
+        assert!(!s.exists(&old).unwrap() && s.exists(&new).unwrap() && s.exists(&file).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_range_is_one_span_inside_the_file() {
+        for (h, want) in [("bytes=0-3", 0..4), ("bytes=8-", 8..10), ("bytes=9-99", 9..10), ("bytes=-4", 6..10), ("bytes=-99", 0..10), ("bytes=0-18446744073709551615", 0..10)] {
+            assert_eq!(range(Some(h), 10), Ok(Some(want)), "{h}");
+        }
+        assert_eq!(range(None, 10), Ok(None));
+        for h in ["bytes=10-", "bytes=5-4", "bytes=0-1,3-4", "bytes=-0", "bytes=-", "bytes=x-1", "items=0-1", ""] {
+            assert_eq!(range(Some(h), 10), Err(()), "{h}");
+        }
+    }
+
+    #[test]
+    fn r2_needs_all_its_variables_and_an_error_shows_no_value() {
+        let with = |given: &'static [(&str, &str)]| r2_client(|k| given.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())).map(|_| ());
+        let e = with(&[("RUSETECT_R2_ENDPOINT", "https://acc.r2.cloudflarestorage.com"), ("RUSETECT_R2_SECRET_ACCESS_KEY", "hush")]).unwrap_err();
+        assert_eq!(e, "needs RUSETECT_R2_BUCKET, RUSETECT_R2_ACCESS_KEY_ID");
+        let all: &'static [_] = &[("RUSETECT_R2_ENDPOINT", "http://hush.example"), ("RUSETECT_R2_BUCKET", "b"), ("RUSETECT_R2_ACCESS_KEY_ID", "hush"), ("RUSETECT_R2_SECRET_ACCESS_KEY", "hush")];
+        assert!(!with(all).unwrap_err().contains("hush"));
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_used_says_why_and_a_demo_gets_no_r2() {
+        let with = |store: &'static str, demo: bool| backend(|k| match k {
+            "RUSETECT_UPLOAD_STORE" => Some(store.to_string()).filter(|s| !s.is_empty()),
+            "RUSETECT_R2_ENDPOINT" => Some("https://acc.r2.cloudflarestorage.com".into()),
+            k => k.starts_with("RUSETECT_R2_").then(|| "x".into()),
+        }, demo, None, Duration::from_secs(1)).map(|b| b.map(|b| b.1));
+        assert_eq!((with("", true), with("r2", false)), (Ok(None), Ok(Some("r2"))));
+        assert!(with("r2", true).unwrap_err().contains("RUSETECT_DEMO"));
+        assert!(with("redis", false).unwrap_err().contains("REDIS_URL"));
+        assert_eq!(with("R2 hush", false).unwrap_err(), "RUSETECT_UPLOAD_STORE is neither redis nor r2", "no value in it");
+    }
+
+    #[test]
     fn the_redis_backend_sets_a_ttl() {
         let Some(srv) = crate::live::tests::server() else { return };
         let live = crate::live::Live::redis(&srv.1, "ev:").unwrap();
@@ -865,6 +1294,10 @@ mod tests {
         let ttl: i64 = d.with_con(|c| redis::cmd("TTL").arg("ev:evidence:x.bin").query(c)).unwrap();
         assert!(ttl > 2 * 86_400 && ttl <= 3 * 86_400, "{ttl}");
         // expiry: a short TTL passes and the key is gone
+        let part = part_name(&"a".repeat(64), "asha", 1);
+        s.put(&part, b"p").unwrap();
+        let ttl: i64 = d.with_con(|c| redis::cmd("TTL").arg(format!("ev:evidence:{part}")).query(c)).unwrap();
+        assert!(ttl > 0 && ttl <= PART_TTL.as_secs() as i64, "a part lives a day: {ttl}");
         let short = RedisStore::new(d, Duration::from_secs(1));
         short.put("y.bin", b"z").unwrap();
         std::thread::sleep(Duration::from_millis(2100));

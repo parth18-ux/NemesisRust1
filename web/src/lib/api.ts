@@ -81,11 +81,13 @@ export const nonce = () => (crypto.randomUUID ? crypto.randomUUID()
 /**
  * `path` is below /api, e.g. "/health". A Blob `body` (a file) is sent as it is, under its own type; any other body as JSON.
  * With `blob` the answer comes back as a Blob (a download) instead of parsed JSON; errors read the same either way.
+ * `range` asks for these bytes of it, both ends included.
  */
-export async function api<T = any>(path: string, {method = "GET", body, blob = false}: {method?: string; body?: unknown; blob?: boolean} = {}): Promise<T> {
+export async function api<T = any>(path: string, {method = "GET", body, blob = false, range}: {method?: string; body?: unknown; blob?: boolean; range?: [number, number]} = {}): Promise<T> {
   const headers: Record<string, string> = {accept: "application/json"};
   const key = getKey();
   if (key) headers["X-Analyst-Key"] = key;
+  if (range) headers.Range = `bytes=${range[0]}-${range[1]}`;
   if (method !== "GET") {
     headers["X-Nonce"] = nonce();
     if (body !== undefined) headers["content-type"] = body instanceof Blob ? body.type || "application/octet-stream" : "application/json";
