@@ -1,0 +1,51 @@
+# Licence and source rule for the Rust dependencies, checked in CI by `cargo deny check licenses sources`.
+# Known vulnerabilities and unmaintained crates are left to `cargo audit` (docs/SECURITY_REVIEW.md, section 6).
+
+[graph]
+all-features = true
+
+[licenses]
+# The project rule: MIT, Apache or BSD. A crate that offers a choice passes when one choice is here.
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause"]
+# our own crates are not published and have no licence
+private = { ignore = true }
+# Crates in the tree under another permissive licence. Each is named: a new one fails until it is added with a reason.
+exceptions = [
+    # ISC has the same terms as MIT. The TLS stack of reqwest and redis; there is no other choice for ring and rustls-webpki.
+    { crate = "ring", allow = ["ISC"] },
+    { crate = "rustls-webpki", allow = ["ISC"] },
+    { crate = "untrusted", allow = ["ISC"] },
+    # Zlib has terms like MIT. The hash function serde_json uses.
+    { crate = "foldhash", allow = ["Zlib"] },
+    # CDLA-Permissive-2.0 is a permissive licence for data: Mozilla's list of root certificates, used by redis over TLS.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    # Unicode-3.0 is the permissive licence of the Unicode tables. unicode-ident is used by the derive macros,
+    # unicode-normalization by the scam text rules and lopdf, unicode-properties by lopdf; the rest are the ICU4X crates,
+    # which the url crate uses for host names.
+    { crate = "icu_collections", allow = ["Unicode-3.0"] },
+    { crate = "icu_locale_core", allow = ["Unicode-3.0"] },
+    { crate = "icu_normalizer", allow = ["Unicode-3.0"] },
+    { crate = "icu_normalizer_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_properties", allow = ["Unicode-3.0"] },
+    { crate = "icu_properties_data", allow = ["Unicode-3.0"] },
+    { crate = "icu_provider", allow = ["Unicode-3.0"] },
+    { crate = "litemap", allow = ["Unicode-3.0"] },
+    { crate = "potential_utf", allow = ["Unicode-3.0"] },
+    { crate = "tinystr", allow = ["Unicode-3.0"] },
+    { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    { crate = "unicode-normalization", allow = ["Unicode-3.0"] },
+    { crate = "unicode-properties", allow = ["Unicode-3.0"] },
+    { crate = "writeable", allow = ["Unicode-3.0"] },
+    { crate = "yoke", allow = ["Unicode-3.0"] },
+    { crate = "yoke-derive", allow = ["Unicode-3.0"] },
+    { crate = "zerofrom", allow = ["Unicode-3.0"] },
+    { crate = "zerofrom-derive", allow = ["Unicode-3.0"] },
+    { crate = "zerotrie", allow = ["Unicode-3.0"] },
+    { crate = "zerovec", allow = ["Unicode-3.0"] },
+    { crate = "zerovec-derive", allow = ["Unicode-3.0"] },
+]
+
+[sources]
+# crates.io only (the default allow-registry)
+unknown-registry = "deny"
+unknown-git = "deny"

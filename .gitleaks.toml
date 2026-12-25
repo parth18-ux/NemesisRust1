@@ -1,0 +1,32 @@
+# Secret scan of the whole tree and history in CI (gitleaks): its own rules, and below the test values they flag by mistake.
+# Each entry covers one exact value in one file; without targetRules gitleaks 8.30.1 skips the whole file. A real secret is never added here: revoke it first.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The signing key of the servers the benchmark starts itself: 32 readable bytes, also a test value in tests/api.rs"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['^crates/rusetect-server/examples/e2e_bench\.rs$']
+regexes = ['^YmVuY2gtc2lnbmluZy1zZWVkLTAxMjM0NTY3ODlhYmM=$']
+
+[[allowlists]]
+description = "The keys of a server the test starts itself: the bytes counted up from one another, and a made-up analyst key"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['^crates/rusetect-server/tests/live\.rs$']
+regexes = ['^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$', '^analyst-key-0123456789$']
+
+[[allowlists]]
+description = "A made-up key the test looks for in a log line"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['^crates/rusetect-server/src/lib\.rs$']
+regexes = ['^secret-analyst-key-0123456789$']
+
+[[allowlists]]
+description = "The name of a value in a result file, not a key"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['^web/test/behaviour\.test\.ts$']
+regexes = ['^test\.verifier_gbm\.1_sentence\.roc_auc$']

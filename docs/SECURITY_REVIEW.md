@@ -156,8 +156,10 @@ static files, which need no key.
 * `check_config` fails closed: without `RUSETECT_ANALYST_KEYS` the server refuses to start unless `RUSETECT_DEMO=1`;
   with analyst keys it also requires the signing key, the consortium secret and the hash salt. Keys must be 16+
   characters; a bad key file is reported by entry position, never by key text (`parse_keys`).
-* All secrets come from environment variables; none is in the repository. CI greps `service/static` for demo keys,
-  private keys and cloud tokens (`.github/workflows/ci.yml`, "No secrets in the website's code").
+* All secrets come from environment variables; none is in the repository. CI scans the whole tree and all its history with
+  gitleaks ("No secrets in the tree or its history"); the test values it flags by mistake are named in `.gitleaks.toml`, each
+  by file and exact value. A second step greps the website's code for demo keys, private keys and cloud tokens
+  (`.github/workflows/ci.yml`, "No secrets in the website's code").
 * The website keeps the analyst key in `sessionStorage` (`web/src/lib/api.ts`), so it is gone when the tab closes. That
   is why the pages' CSP (section 9) matters: script on this origin could read it.
 * Residual: no key store or HSM, no expiry or per-key revocation, rotation is manual (`docs/RUNBOOK.md`).
@@ -214,6 +216,21 @@ row with no owner, no expiry date or a date that has passed. The expiry dates ar
 | RUSTSEC-2026-0543 | `chrono` 0.4.45 | `rusetect`, `rusetect-server` (timestamps) | Unmaintained notice, no vulnerability, no fixed release; replace with `time` or `jiff` when convenient | Parth | 2027-03-01 (proposed) |
 | RUSTSEC-2025-0134 | `rustls-pemfile` 2.2.0 | `redis` 0.27 TLS (`rustls-native-certs`) | Unmaintained notice, no vulnerability; goes away with a `redis` upgrade | Parth | 2027-03-01 (proposed) |
 | RUSTSEC-2026-0620 | `curve25519-dalek` 4.1.3 | `ed25519-dalek` 2 (signing, `rusetect`) | Not accepted: fixed. AVX-512 backend scalar multiplication bug; `ed25519-dalek` bumped to 3.0.0 (PR #52), which pulls in the patched `curve25519-dalek` 5.1.0 | n/a | n/a |
+
+The other automatic checks of the dependencies and the build (PR #91), all in the `rust` and `ui` jobs:
+
+* **Licences and sources.** `cargo deny check` allows MIT, Apache and BSD, and crates.io only. Crates under another
+  permissive licence (ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0) are named one by one in `deny.toml` with the reason; a
+  new one, or an exception that is no longer needed, fails the build. The `ui` job checks the npm packages that ship to
+  the browser in the same way, without exceptions. It does not cover the copy of Cytoscape.js 3.33.1 (MIT) in
+  `service/static/assets/vendor/cytoscape.esm.min.js`, which is not an npm package here.
+* **SBOM.** Each run of the `rust` job keeps a CycloneDX list of all Rust crates of the server as the artifact `sbom` of
+  the workflow run, for GitHub's default time (90 days).
+* **Property tests.** The parsers of untrusted input (request bodies, numbers and times, the webhook signature, the Range
+  header, multipart forms and the S3 list) get many random inputs: no panic, only the documented errors, and what is
+  written reads back the same (`props.rs`, `evidence.rs` and `s3.rs` in `crates/rusetect-server/src`).
+* **Signed provenance is not made.** GitHub gives artifact attestations to a private repository only on the Enterprise
+  Cloud plan, and this repository is private under a personal account.
 
 ## 7. Rate limiting
 

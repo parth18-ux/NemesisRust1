@@ -1113,6 +1113,7 @@ pub async fn remove(State(app): State<AppRef>, Path(sha): Path<String>, h: Heade
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::Rng;
 
     fn tmp() -> PathBuf {
         std::env::temp_dir().join(format!("rusetect-ev-unit-{:016x}", rand::random::<u64>()))
@@ -1261,6 +1262,43 @@ mod tests {
         assert_eq!(range(None, 10), Ok(None));
         for h in ["bytes=10-", "bytes=5-4", "bytes=0-1,3-4", "bytes=-0", "bytes=-", "bytes=x-1", "items=0-1", ""] {
             assert_eq!(range(Some(h), 10), Err(()), "{h}");
+        }
+    }
+
+    #[test]
+    fn any_range_header_gives_a_span_inside_the_file_or_an_error() {
+        crate::props::each(100_000, |r| {
+            let size = [0, 1, 10, usize::MAX][r.gen_range(0..4)];
+            let h = crate::props::soup(r, &["bytes=", "-", ",", "0", "1", "9", "10", "18446744073709551615", "18446744073709551616"]);
+            if let Ok(got) = range(Some(&h), size) {
+                let p = got.expect("a header was sent");
+                assert!(p.start < p.end && p.end <= size, "{h:?} of {size}: {p:?}");
+            }
+            let (a, b) = (r.gen_range(0..500), r.gen_range(500..1000));
+            assert_eq!(range(Some(&format!("bytes={a}-{b}")), 1000), Ok(Some(a..b + 1)));
+            assert_eq!(range(Some(&format!("bytes=-{b}")), 1000), Ok(Some(1000 - b..1000)));
+        });
+    }
+
+    #[tokio::test]
+    async fn any_multipart_body_is_read_or_refused_and_a_well_formed_one_comes_back_byte_for_byte() {
+        const PARTS: [&str; 10] = ["--b", "\r\n", "--", "--b--\r\n", "Content-Disposition: form-data; name=\"file\"; filename=\"a\"\r\n\r\n",
+            "content-disposition: form-data; name=\"case_id\"\r\n\r\n", "Content-Disposition: ", "name=\"", "Content-Type: text/csv\r\n", "\u{0}"];
+        let send = |body: Vec<u8>| Request::post("/?case_id=q").header("content-type", "multipart/form-data; boundary=b").body(Body::from(body)).unwrap();
+        let mut r = crate::props::rng();
+        for _ in 0..10_000 {
+            let odd = crate::props::soup(&mut r, &PARTS);
+            if let Err(e) = read_upload(send(odd.clone().into_bytes()), 100).await {
+                assert!(matches!(e.status, 413 | 422), "{} for {odd:?}", e.status);
+            }
+            // any bytes, with the start of a boundary among them
+            let mut file: Vec<u8> = (0..r.gen_range(0..200)).map(|_| r.gen()).collect();
+            file.extend(b"\r\n--");
+            let mut body = b"--b\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\n".to_vec();
+            body.extend(&file);
+            body.extend(b"\r\n--b\r\nContent-Disposition: form-data; name=\"case_id\"\r\n\r\nc1\r\n--b--\r\n");
+            let (got, _, case) = read_upload(send(body), 1000).await.map_err(|e| e.detail).unwrap();
+            assert_eq!((got, case.as_deref()), (file, Some("c1")));
         }
     }
 
