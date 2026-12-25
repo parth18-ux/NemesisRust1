@@ -32,8 +32,9 @@ openssl rand -hex 32
   too (steps in `docs/RUNBOOK.md`, section 4).
 
 Sign the exact bytes you send. Requests more than 5 minutes from the server clock are refused. The existing input
-rules apply (`payment_format` and currencies from the trained set, ids up to 128 characters, amount above 0,
-`timestamp` as `YYYY-MM-DD HH:MM` UTC).
+rules apply (ids up to 128 characters, amount above 0, `timestamp` as `YYYY-MM-DD HH:MM` UTC). Send the real name of
+the rail in `payment_format`. A rail or currency the models were not trained on is accepted when it has 1 to 64
+characters and no control characters; the payment is then stored without a score (section 3, "Payments not scored").
 
 ### curl
 
@@ -82,14 +83,31 @@ async function send(event, url) {
 | field | meaning |
 |---|---|
 | `event_id`, `seq` | your id; the store-wide sequence number |
-| `action` | `allow`, `verify`, `hold` or `block` |
-| `final_decision`, `payment_decision` | the engine's band names (`Approve`, `Step-up verification`, `Hold for analyst`, `Block + STR draft`) after and before the context layer |
-| `risk`, `context_band`, `reasons` | engine risk (null when the L1 gatekeeper cleared it), context band, top reasons (in-memory mode) |
+| `action` | `allow`, `verify`, `hold` or `block`; `shadow_review` when RuseTect gives no decision (below) |
+| `final_decision`, `payment_decision` | the engine's band names (`Approve`, `Step-up verification`, `Hold for analyst`, `Block + STR draft`) after and before the context layer; `Not scored` with `shadow_review` |
+| `risk`, `context_band`, `reasons` | engine risk (null when the L1 gatekeeper cleared it or the payment was not scored), context band, top reasons (in-memory mode) |
+| `unscored` | null, or why the payment model did not score it: the unknown fields and their values |
 | `pramaan` | null, or the account-takeover decision (`allow`/`challenge`/`block`), its `decision_id` and whether it `raised` the action |
-| `alert_id` | the review alert opened for verify/hold/block (null for allow); analysts act on it at `/api/v2/alerts/{id}/review` |
-| `ledger` | `seq` (the entry's position in this server's hash-chained log) and `hash` of the ledger entry written for this decision; the entry carries the event's `seq` as `event_seq`. With Redis, `allow` decisions are written to `live:ledger` only, unchained, with `seq` null |
+| `alert_id` | the review alert opened for verify/hold/block (null for allow and `shadow_review`); analysts act on it at `/api/v2/alerts/{id}/review` |
+| `ledger` | `seq` (the entry's position in this server's hash-chained log) and `hash` of the ledger entry written for this decision; the entry carries the event's `seq` as `event_seq`. With Redis, `allow` decisions and unscored events are written to `live:ledger` only, unchained, with `seq` null |
 | `payment`, `received_at`, `latency_ms`, `source` | what was decided on, when, how long it took; `source` is `live` |
 | `durable`, `store` | `true`/`redis` when committed to Redis; `false`/`memory` otherwise |
+
+### Payments not scored (`shadow_review`)
+
+The payment model abstains when `payment_format`, `payment_currency` or `receiving_currency` is not in the list it was
+trained on. Names must match exactly. The answer is a normal `200`: the event is stored once, has a ledger entry, and a
+repeat returns the same result. It holds `action: "shadow_review"`, `final_decision: "Not scored"`, `risk: null` and
+the reason in `unscored`.
+
+- **It is not an allow and not a hold.** RuseTect has no opinion. Continue with the bank's own process.
+- It opens no alert. Analysts see these payments on the Pilot health page and in
+  `GET /api/v2/live?action=shadow_review`.
+- The PRAMAAN check still runs when the event has `auth`. It can raise the action to `verify` or `block` and open an
+  alert. `risk` stays null and `unscored` stays filled.
+- The `message` and `session` fields of such an event are not checked.
+- The payment does not enter account history. Later payments of these accounts are scored as if it never happened, so
+  RuseTect does not see money that moved over an unknown rail.
 
 Errors: `401` bad or missing signature, or timestamp outside 5 minutes; `422` invalid body (same messages as
 `/api/v2/assess`); `409` the same `event_id` is still being processed (the response carries `Retry-After: 60`, the
@@ -165,6 +183,13 @@ Once this server's ledger holds a live decision (in memory: any event; with Redi
 on the instance would be wiped), `POST /api/v2/demo/reset` answers `409` (the console shows the message), so the
 demo reset cannot wipe the alerts and ledger entries of real events.
 
+`GET /api/v2/live?action=<allow, verify, hold, block or shadow_review>` lists up to 200 stored events with that action
+(another value is `422`). In memory mode it searches every stored event. With Redis, `shadow_review` has its own list,
+the latest 200, so other payments do not push these events out. This list has no expiry, but
+the event itself (`ev:{id}`) is kept for 7 days, so an old row may open as "unknown transaction". The other actions are
+searched in the feed, which keeps the latest 200 events of all actions together, so many events of one kind push out the
+others. Alerts are kept apart from the feed and are not affected.
+
 ## 6. Durable storage for free (Upstash Redis on Vercel)
 
 Without a store, decisions live in the memory of one function instance and are lost on a cold start;
@@ -184,7 +209,7 @@ Without a store, decisions live in the memory of one function instance and are l
    configured Redis was not unreachable on that last command (health itself sends no command, to save the quota).
 
 What is written, under the prefix `RUSETECT_REDIS_PREFIX` (default `rusetect:`): `live:ev:{event_id}` (result, 7 days),
-`live:feed` (latest 200), `live:alerts` (alert by id), `live:ledger` (ledger entries, latest 100,000 kept), `live:seq`,
+`live:feed` (latest 200), `live:shadow` (latest 200 unscored events), `live:alerts` (alert by id), `live:ledger` (ledger entries, latest 100,000 kept), `live:seq`,
 and the per-account state of `scale/redis_state.rs` (`a:`, `p:`, `wo:`, `wi:`, `pr:`, `seen:` keys, 24 to 48 hour
 windows). `live:alerts` has no expiry: it holds one entry per verify/hold/block alert until you delete it, so archive
 and `HDEL` final (released or blocked) alerts when it grows. Watch the free plan's daily command and storage limits; each

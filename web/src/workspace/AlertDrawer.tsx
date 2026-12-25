@@ -2,12 +2,12 @@
 // timeline, the evidence pack and triage. Focus moves in on open, Tab stays inside, Escape closes (Workspace owns #scrim).
 import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from "react";
 import {api, ApiError} from "../lib/api";
-import {REVIEW, PRIOS, STATES, decide, decisionMessage, money, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
+import {REVIEW, PRIOS, STATES, bandLabel, decide, decisionMessage, money, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
 import {toast} from "../lib/toast";
 import {Evidence} from "./Evidence";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
-export const Band = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{band}</span> : <span className="muted">n/a</span>);
+export const Band = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{bandLabel(band)}</span> : <span className="muted">n/a</span>);
 const PRIO: Record<string, string> = {critical: "p-bad", high: "p-warn", medium: "p-info", low: ""};
 export const PrioPill = ({p}: {p: string}) => (p ? <span className={`pill ${PRIO[p] ?? ""}`}>{p}</span> : <span className="muted">none</span>);
 export const StatusCell = ({status, state}: {status: string; state: string}) => (

@@ -167,7 +167,7 @@ impl ReviewDesk {
     /// ids from several server instances do not collide).
     pub fn open_alert_as(&mut self, aid: String, payment_in: &Map<String, Value>, assessed: &Value) -> Option<Value> {
         let fd = assessed["final_decision"].as_str().unwrap_or("Approve");
-        if fd == "Approve" {
+        if fd == "Approve" || fd == crate::engine::NOT_SCORED {
             return None;
         }
         let shown = if fd == "Block + STR draft" { "Hold + recommend block" } else { fd };

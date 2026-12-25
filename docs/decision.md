@@ -1372,6 +1372,21 @@ was used by 8al and the pooled model was chosen on all of validation: it is not 
 blocked under ML-04. The crossfit halves meet within 7 September with no gap, so they share that day and linked chains can
 straddle the split. The report also says nothing about calibration on a bank's data. No map or threshold is changed on this evidence.
 
+**8ax. Unknown rails and currencies are stored unscored (ML-03, 2026-12-25).** Before, the webhook refused a payment whose
+`payment_format` or currency the models never saw, so a bank's UPI, IMPS or NEFT payment was lost, and the onboarding guide
+told banks to rename such a rail to a trained one, so the model would have scored a rail it does not know. Now the
+webhook accepts it and the payment model abstains: `action: "shadow_review"`, `final_decision: "Not scored"`, `risk` null and
+the reason in `unscored`. The stream worker does the same instead of using the dead letter (this replaces that part of 8j);
+malformed messages still go there. The rule is in one place, `inputs::unscored`.
+Choices. (1) No decision is neither an allow nor a hold, so the dashboard, graph, search and pilot evaluator count it apart.
+(2) It opens no alert, because a bank with mostly UPI traffic would bury the real ones; the Pilot health page and
+`GET /api/v2/live?action=shadow_review` list it. (3) It does not touch account history or drift: later payments score as if it never
+came, and the cost is that RuseTect does not see that money move. (4) Only PRAMAAN can raise it; the message and session of
+such an event are not checked. (5) With Redis these events also have their own list (`live:shadow`, latest 200), and like
+allow decisions they go to `live:ledger` without entering the instance's hash chain, which would grow with every payment. The
+interactive routes (`/payment`, `/assess`, batch) still answer `422`. No model, map or threshold changed. The untouched
+confirmation stays blocked under ML-04.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).

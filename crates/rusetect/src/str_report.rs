@@ -81,7 +81,11 @@ pub fn draft(pack: &Value, campaign: Option<&Value>, reporting_entity: &str) -> 
                             "currency": p["payment_currency"], "mode": p["payment_format"]}],
         "C_linked_accounts_and_alerts": {"alerts": linked, "campaign": campaign.map(|c| c["campaign_id"].clone()).unwrap_or(Value::Null),
                                          "victims_in_campaign": if victims > 0 { json!(victims) } else { Value::Null }},
-        "D_grounds_of_suspicion": if grounds.is_empty() { vec!["no rule fired; raised by the payment model score alone".to_string()] } else { grounds.clone() },
+        "D_grounds_of_suspicion": if let (true, Some(why)) = (grounds.is_empty(), x["unscored"].as_str()) {
+            vec![format!("no payment score ({why}); raised by the account-takeover check alone")]
+        } else if grounds.is_empty() && x["raised_by_pramaan"] == true {
+            vec!["no rule fired and the payment score was in the allow band; raised by the account-takeover check alone".to_string()]
+        } else if grounds.is_empty() { vec!["no rule fired; raised by the payment model score alone".to_string()] } else { grounds.clone() },
         "E_action_taken": if actions.is_empty() { vec!["no analyst action yet".to_string()] } else { actions },
         "F_attachments": {"evidence_pack_sha256": pack.get("pack_hash").cloned().unwrap_or(Value::Null), "ruleset": c.get("ruleset").cloned().unwrap_or(Value::Null),
                           "message_text": if c.get("redacted_text").map(|t| !t.is_null() && t != "").unwrap_or(false) { "redacted copy in the evidence pack" } else { "none or not consented" }},

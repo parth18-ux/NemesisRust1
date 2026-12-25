@@ -163,9 +163,16 @@ async fn bad_signature_and_stale_timestamp_are_refused() {
     let mut no_id = e.clone();
     no_id.as_object_mut().unwrap().remove("event_id");
     assert_eq!(send(&app, &no_id, now(), None).await.0, StatusCode::UNPROCESSABLE_ENTITY);
-    let mut bad = e.clone();
-    bad["payment_format"] = json!("Telepathy");
-    assert_eq!(send(&app, &bad, now(), None).await.0, StatusCode::UNPROCESSABLE_ENTITY, "existing input caps apply");
+    // an unknown rail or currency is accepted (unscored) only as a name: not empty, 64 characters at most, no control characters
+    for (field, v) in [("payment_format", json!("")), ("payment_format", json!("U".repeat(65))), ("payment_currency", json!("IN\nR")),
+                       ("receiving_currency", json!("\u{7f}")), ("payment_format", json!(7))] {
+        let mut bad = e.clone();
+        bad[field] = v;
+        assert_eq!(send(&app, &bad, now(), None).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{field} {}", bad[field]);
+    }
+    let mut no_format = e.clone();
+    no_format.as_object_mut().unwrap().remove("payment_format");
+    assert_eq!(send(&app, &no_format, now(), None).await.0, StatusCode::UNPROCESSABLE_ENTITY, "the format is still required");
     assert_eq!(shared.state.lock().unwrap().engine.as_ref().unwrap().n_seen, 0, "nothing was scored");
 }
 
@@ -188,6 +195,125 @@ async fn block_decision_opens_an_alert_and_a_ledger_entry() {
     assert_eq!(entry["event_seq"], r["seq"]);
     assert_ne!(r["ledger"]["seq"], r["seq"], "alert and earlier entries put the ledger ahead of the event sequence");
     assert!(st.desk.verify_chain());
+}
+
+/// An event on `acct` whose rail and currency the models never saw.
+fn upi_event(id: &str, acct: &str) -> Value {
+    let mut e = event(id, acct);
+    e["timestamp"] = json!("2022-09-09 10:02");
+    e["payment_format"] = json!("UPI");
+    e["receiving_currency"] = json!("Dirham");
+    e
+}
+
+/// The model abstains on an unknown rail or currency: `app` (same store kind as `clean`) stores the event unscored, nothing
+/// reads it as an allow, a hold or an alert, and the next payment on the pair scores as in `clean`, which never got it.
+async fn check_abstention(clean: &axum::Router, app: &axum::Router, shared: &rusetect_server::AppRef) {
+    let (a, b) = pair_events("UN");
+    assert_eq!((send(clean, &a, now(), None).await.0, send(app, &a, now(), None).await.0), (StatusCode::OK, StatusCode::OK));
+    let e = upi_event("UN-upi", "UN");
+    let (s, r, replayed) = send(app, &e, now(), None).await;
+    assert_eq!((s, replayed), (StatusCode::OK, false), "{r}");
+    assert_eq!((r["action"].as_str(), r["final_decision"].as_str(), r["payment_decision"].as_str()), (Some("shadow_review"), Some("Not scored"), Some("Not scored")), "{r}");
+    assert_eq!(r["unscored"], "the payment model was not trained on payment_format \"UPI\", receiving_currency \"Dirham\"");
+    assert!(r["risk"].is_null() && r["alert_id"].is_null() && r["context_band"].is_null(), "{r}");
+    assert!(r["ledger"]["hash"].is_string(), "{r}");
+    assert_eq!(send(app, &e, now(), None).await, (StatusCode::OK, r.clone(), true), "a repeat is a replay");
+    let (s, want, _) = send(clean, &b, now(), None).await;
+    let (_, got, _) = send(app, &b, now(), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_ne!(want["action"], "allow", "the pair window raises the second payment: {want}");
+    for k in ["action", "final_decision", "payment_decision", "risk", "context_band", "reasons", "unscored"] {
+        assert_eq!(got[k], want[k], "{k}: scored as if the unscored event never came");
+    }
+    assert!(shared.state.lock().unwrap().desk.verify_chain());
+    // every reader keeps it apart from allowed and from flagged payments
+    let (d, dc) = (get(app, "/api/v2/dashboard").await, get(clean, "/api/v2/dashboard").await);
+    assert_eq!(d["payments"]["by_band"]["value"]["shadow_review"], 1, "{d}");
+    assert_eq!(d["payments"]["by_band"]["value"]["allow"], dc["payments"]["by_band"]["value"]["allow"]);
+    assert_eq!((&d["payments"]["flagged"], &d["alerts"]["total"]), (&dc["payments"]["flagged"], &dc["alerts"]["total"]));
+    assert_eq!(get(app, "/api/v2/drift").await["window"]["size"], get(clean, "/api/v2/drift").await["window"]["size"]);
+    let t = get(app, "/api/v2/transactions/UN-upi").await;
+    assert_eq!((&t["risk"]["band"], &t["risk"]["score"], &t["transaction"]["unscored"]), (&json!("shadow_review"), &Value::Null, &r["unscored"]), "{t}");
+    assert_eq!(t["beneficiary_history"]["flagged_payments"], 1, "only the raised payment: {t}");
+    assert_eq!(get(app, "/api/v2/transactions?band=shadow_review").await["total"], 1);
+    let seed = |g: Value| g["nodes"].as_array().unwrap().iter().find(|n| n["seed"] == true).unwrap().clone();
+    let (g, gc) = (seed(get(app, "/api/v2/graph?account=UN").await), seed(get(clean, "/api/v2/graph?account=UN").await));
+    assert_eq!((&g["sent"], &g["flagged_payments"]), (&json!(3), &gc["flagged_payments"]));
+    // the feed by action; ordinary payments do not push the unscored event out of its list
+    for i in 0..200 {
+        assert_eq!(send(app, &event(&format!("UN-f{i}"), &format!("UNF{i}")), now(), None).await.0, StatusCode::OK);
+    }
+    let shadow = get(app, "/api/v2/live?action=shadow_review").await;
+    assert_eq!(shadow["events"], json!([r]));
+    for action in ["allow", "verify", "hold", "block"] {
+        let v = get(app, &format!("/api/v2/live?action={action}")).await;
+        assert!(v["events"].as_array().unwrap().iter().all(|x| x["action"] == action), "{action}");
+    }
+    let req = Request::builder().uri("/api/v2/live?action=approve").body(Body::empty()).unwrap();
+    assert_eq!(status_of(app, req).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn an_unknown_rail_is_stored_unscored_in_memory() {
+    let ((clean, _), (app, shared)) = (app(), app());
+    check_abstention(&clean, &app, &shared).await;
+    assert_eq!(shared.state.lock().unwrap().engine.as_ref().unwrap().n_seen, 202, "all but the unscored event");
+    // the interactive routes still refuse it
+    let req = Request::builder().method("POST").uri("/api/v2/assess").header("content-type", "application/json").body(Body::from(upi_event("x", "UN").to_string())).unwrap();
+    assert_eq!(status_of(&app, req).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn an_unknown_rail_is_stored_unscored_in_redis() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let ((clean, _, _), (app, shared, du)) = (redis_instance(&r, "uc:"), redis_instance(&r, "un:"));
+    check_abstention(&clean, &app, &shared).await;
+    let ledger: Vec<String> = redis::cmd("LRANGE").arg("un:live:ledger").arg(0).arg(-1).query(&mut con).unwrap();
+    let entry: Vec<Value> = ledger.iter().map(|x| serde_json::from_str::<Value>(x).unwrap()).filter(|x| x["event_id"] == "UN-upi").collect();
+    assert_eq!((entry.len(), &entry[0]["action"], &entry[0]["seq"]), (1, &json!("shadow_review"), &Value::Null), "{entry:?}");
+    assert!(entry[0]["unscored"].is_string());
+    // accounts named only by an unscored event leave no account state, and a feed write that failed is completed by the replay
+    let e = upi_event("UN-upi2", "UNONLY");
+    du.fail_next_commit(5);
+    assert_eq!(send(&app, &e, now(), None).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let (s, _, replayed) = send(&app, &e, now(), None).await;
+    assert_eq!((s, replayed), (StatusCode::OK, true));
+    assert_eq!(get(&app, "/api/v2/live?action=shadow_review").await["events"].as_array().unwrap().len(), 2);
+    assert_eq!(redis::cmd("KEYS").arg("un:*UNONLY*").query::<Vec<String>>(&mut con).unwrap(), Vec::<String>::new());
+}
+
+/// PRAMAAN still runs on an unscored event: it can raise it, which opens an alert, but there is still no score.
+#[tokio::test]
+async fn pramaan_raises_an_unscored_event() {
+    let mem = app();
+    let r = redis_server();
+    let mut apps = vec![mem];
+    if let Some(r) = &r {
+        let (a, s, _) = redis_instance(r, "up:");
+        apps.push((a, s));
+    }
+    for (app, _) in apps {
+        let mut e = upi_event("UP-1", "UP");
+        e["auth"] = auth(1.767e9, 60000.0);
+        let (s, r, _) = send(&app, &e, now(), None).await;
+        assert_eq!((s, r["pramaan"]["raised"].as_bool()), (StatusCode::OK, Some(true)), "{r}");
+        assert_eq!((r["action"].as_str(), r["final_decision"].as_str(), r["payment_decision"].as_str()), (Some("verify"), Some("Step-up verification"), Some("Not scored")));
+        assert!(r["risk"].is_null() && r["unscored"].is_string(), "{r}");
+        let aid = r["alert_id"].as_str().expect("an alert");
+        let draft = get(&app, &format!("/api/v2/alerts/{aid}/str")).await;
+        assert!(draft["sections"]["D_grounds_of_suspicion"][0].as_str().unwrap().starts_with("no payment score"), "{draft}");
+        assert_eq!(get(&app, "/api/v2/live?action=shadow_review").await["events"], json!([]), "it has a decision and an alert");
+        assert_eq!(get(&app, "/api/v2/live?action=verify").await["events"].as_array().unwrap().len(), 1);
+        // the same check on a scored allow: the draft does not blame the payment score
+        let mut e = event("UP-2", "UP2");
+        e["auth"] = auth(1.767e9, 60000.0);
+        let (_, r, _) = send(&app, &e, now(), None).await;
+        assert_eq!((r["payment_decision"].as_str(), r["pramaan"]["raised"].as_bool()), (Some("Approve"), Some(true)), "{r}");
+        let draft = get(&app, &format!("/api/v2/alerts/{}/str", r["alert_id"].as_str().unwrap())).await;
+        assert!(draft["sections"]["D_grounds_of_suspicion"][0].as_str().unwrap().ends_with("raised by the account-takeover check alone"), "{draft}");
+    }
 }
 
 #[tokio::test]

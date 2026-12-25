@@ -164,16 +164,22 @@ fn worker_decisions_match_engine() {
 }
 
 #[test]
-fn malformed_messages_go_to_dead_letter() {
+fn malformed_messages_go_to_dead_letter_and_an_unknown_rail_is_not_scored() {
     let Some(r) = start() else { return };
     let mut con = redis::Client::open(r.url.as_str()).unwrap().get_connection().unwrap();
     redis::cmd("XADD").arg("payments:0").arg("*").arg("p").arg("{not json").query::<()>(&mut con).unwrap();
-    let upi = Payment { payment_format: "UPI".into(), ..rows(1)[0].clone() };
-    publish(&mut con, &[upi], 1, "", 1, false).unwrap();
+    let odd = |format: &str| Payment { payment_format: format.into(), from_account: "ODD".into(), eid: Some(-7), ..rows(1)[0].clone() };
+    publish(&mut con, &[odd("UPI"), odd("")], 1, "", 2, false).unwrap();
     publish(&mut con, &rows(50), 1, "", 50, true).unwrap();
-    assert_eq!(run(&r.url, 0, 20, "rusetect", "").unwrap(), 50, "the worker survives and scores every good payment");
+    assert_eq!(run(&r.url, 0, 20, "rusetect", "").unwrap(), 51, "the worker survives and decides every good payment");
     let n: usize = redis::cmd("XLEN").arg("deadletter").query(&mut con).unwrap();
-    assert_eq!(n, 2, "bad JSON and an unknown payment format are both dead-lettered");
+    assert_eq!(n, 2, "bad JSON and an empty payment format are both dead-lettered");
+    let out: Vec<(String, std::collections::HashMap<String, String>)> = redis::cmd("XRANGE").arg("decisions").arg("-").arg("+").query(&mut con).unwrap();
+    let d: Vec<serde_json::Value> = out.iter().filter_map(|x| x.1.get("d")).map(|d| serde_json::from_str(d).unwrap()).filter(|d: &serde_json::Value| d["eid"] == -7).collect();
+    assert_eq!((d.len(), d[0]["final_decision"].as_str(), d[0]["risk"].is_null()), (1, Some("Not scored"), true), "{d:?}");
+    assert_eq!(d[0]["unscored"], "the payment model was not trained on payment_format \"UPI\"");
+    let state: Vec<String> = redis::cmd("KEYS").arg("*ODD*").query(&mut con).unwrap();
+    assert!(state.is_empty(), "no account state written: {state:?}");
 }
 
 #[test]

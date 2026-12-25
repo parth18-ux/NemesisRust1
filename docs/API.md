@@ -55,9 +55,17 @@ Three kinds of stored payment decision are read (`source` in every row):
 Every list response carries `window` (store kind, live events ingested, how many were read, rows by source) and `data`:
 `live`, `demo_stream`, `mixed` or `none`. A page must show `demo_stream` rows as demonstration data.
 
-`band` is the action of the final decision: `allow`, `verify`, `hold` or `block`. A `block` band is a recommendation to
+`band` is the action of the final decision: `allow`, `verify`, `hold` or `block`. A live event the payment model did not
+score has the band `shadow_review`, unless PRAMAAN raised it: no decision, so it is counted neither as allowed nor as
+flagged ([live.md](live.md), section 3). A `block` band is a recommendation to
 the review desk: the payment's alert stays `open` until two analysts approve the block (`/review`). No route here
 blocks anything.
+
+## GET /api/v2/live
+
+`{durable, store, events}`: the latest 50 live events, newest first, as the webhook answered them. `action` (optional:
+`allow`, `verify`, `hold`, `block` or `shadow_review`, else `422`) lists up to 200 events with that action; what is
+searched is in [live.md](live.md), section 5.
 
 ## GET /api/v2/dashboard
 
@@ -73,7 +81,7 @@ Each metric is `{"value": ..., "source": "..."}`.
 - `entities`: `flagged_payees` (distinct payees named in alerts), `ring_cases`, `accounts_tracked`, `campaigns`.
 - `typologies`, `reason_codes`: top ten motif names and SHAP reason features among flagged stored decisions.
 - `messages`: the lure detector's counters.
-- `activity`: `series` of up to 72 buckets by payment timestamp, each `{t, total, allow, verify, hold, block}`.
+- `activity`: `series` of up to 72 buckets by payment timestamp, each `{t, total, allow, verify, hold, block, shadow_review}`.
 - `detection`: `demo_stream_truth` (tp / fp / fn against the synthetic labels of the replay, null without a replay);
   `confirmed_fraud` is null: no confirmed-fraud outcome is stored.
 - `health`: engine, hardening, message model, PRAMAAN, sanctions and payee check loaded; store; `ready`; version;
@@ -90,7 +98,7 @@ most 200), `offset`. A bad value is `422`.
 Returns `{total, offset, limit, data, transactions, window}`, newest payment first. A row: `id`, `source`, `demo`,
 `timestamp`, `from_bank`, `from_account`, `to_bank`, `to_account`, `amount`, `currency`, `format`, `risk`, `band`,
 `decision`, `typologies`, `reasons`, `alert_id`, `alert_status`; live rows add `event_id`, `seq`, `received_at`,
-`payment_decision`, `context_band`, `pramaan`, `ledger`, `store`; demo rows add `case_id` and `synthetic_label`.
+`payment_decision`, `context_band`, `pramaan`, `ledger`, `store`, `unscored`; demo rows add `case_id` and `synthetic_label`.
 
 `id` is the event id (live), the alert id (assess) or `D-` plus a hash of the feed row (demo).
 
@@ -101,8 +109,8 @@ Returns `{total, offset, limit, data, transactions, window}`, newest payment fir
 - `transaction`: the row above.
 - `risk`: `score`, `band`, `decision`, and the `verify` / `hold` / `block` thresholds of `cascade_config.json`.
 - `explanations`: `model_reasons` (tree-SHAP contributions of the L2 XGBoost model), `motif_reasons` (the temporal
-  motifs the payment completed), `available`, and a `note` saying why when there are none (an approved payment; Redis
-  mode, whose bank-scale path returns no reason codes).
+  motifs the payment completed), `available`, and a `note` saying why when there are none (an approved payment; a payment
+  not scored; Redis mode, whose bank-scale path returns no reason codes).
 - `model`: `service_version`, `ruleset`, `trained_on`, `hardened`. The model files carry no version of their own.
 - `alert`: status, shown decision, triage fields, investigation id and actions, or null.
 - `related_accounts`: up to 50 accounts one stored payment away from the payer or the payee, with the relation,
