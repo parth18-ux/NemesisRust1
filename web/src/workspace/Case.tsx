@@ -14,6 +14,7 @@ import {AiReports} from "./AiReport";
 import {EvidenceFiles} from "./EvidenceFiles";
 import {NarrativePanel, focusKey} from "./Assistant";
 import {PrioPill, Progress, SlaPill, StatusPill, fail} from "./CasePills";
+import {ErrorState, Loading} from "../components/States";
 
 type Data = {inv: Inv; alerts: Inv[]; auditSource: string; auditEntries: any[]};
 
@@ -126,10 +127,10 @@ export default function Case({id}: {id: string}) {
   const ready = d && "inv" in d;
   useEffect(() => { if (ready && focus) focusKey(focus); }, [ready, focus, d]);
 
-  if (!d) return <p className="muted" role="status">Loading…</p>;
+  if (!d) return <Loading rows={8} />;
   if ("error" in d) return d.notFound
     ? <div className="banner" role="alert">No investigation <span className="mono">{id}</span>. <a href="#/investigations">All investigations</a></div>
-    : <div className="banner err" role="alert">{d.error}</div>;
+    : <ErrorState what="The investigation could not be loaded." text={d.error} />;
 
   const {inv, alerts} = d;
   const {txns, audit, free} = extra!;
@@ -195,11 +196,11 @@ export default function Case({id}: {id: string}) {
                   <td>{words(e.status ?? e.decision ?? "")}{voidLabel(voided, e) && <> <span className="pill p-bad">{voidLabel(voided, e)}</span></>}</td>
                   <td className="mono small" title={e.hash}>{String(e.hash).slice(0, 16)}…</td></tr>))}</tbody></table></div>
             <p className="src">{d.auditSource}. {audit && CHAIN_NOTE} Comment and reason texts enter the ledger as SHA-256 hashes.</p></section>
+          <Comments inv={inv} setMsg={setMsg} onSaved={load} />
         </div>
         <div className="ws-col">
           <section className="card" aria-labelledby="ws-x"><div className="card-h"><h2 id="ws-x">Actions</h2></div>
             <Actions key={`${inv.status}:${(inv.history || []).length}`} inv={inv} me={me} free={free} msg={msg} setMsg={setMsg} onSaved={load} /></section>
-          <Comments inv={inv} setMsg={setMsg} onSaved={load} />
           <section className="card" aria-labelledby="ws-e"><div className="card-h"><h2 id="ws-e">Evidence and attachments</h2></div>
             <EvidenceFiles key={inv.case_id} caseId={inv.case_id} me={me} onSaved={load} />
             <h3>Signed evidence packs</h3>

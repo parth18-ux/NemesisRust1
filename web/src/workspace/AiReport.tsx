@@ -12,6 +12,7 @@ import {useLive} from "../lib/store";
 import {toast} from "../lib/toast";
 import {AI_OFF, KINDS, REVIEWED, STATUS, TEXT_MAX, aiReportError, bytes, canWrite, decide, draftReport, editsOf, exportReport, gate, getReport, kindOf, listReports, reportHref,
   requestApproval, saveEdits, uploadGroups, type Provenance, type Report, type ReportList, type Statement} from "../lib/aiReports";
+import {ErrorState, Loading} from "../components/States";
 
 const NO_KEY = "Choose an analyst or supervisor key at the top of the page to see AI reports.";
 const NO_ROLE = "AI reports are for analysts and supervisors. This key can only read other records.";
@@ -65,7 +66,7 @@ export function AiReports({caseId, me}: {caseId: string; me: Me | undefined}) {
   return (
     <section className="card air" id="air" aria-labelledby="air-h"><div className="card-h"><h2 id="air-h">AI report drafts</h2>
       {waiting > 0 && <span className="pill p-warn" id="air-waiting">{waiting} waiting for approval</span>}</div>
-      {!getKey() ? <p className="small muted" id="air-role">{NO_KEY}</p> : me === undefined ? <p className="small muted" role="status">Loading…</p> : !may ? <p className="small muted" id="air-role">{NO_ROLE}</p> : <>
+      {!getKey() ? <p className="small muted" id="air-role">{NO_KEY}</p> : me === undefined ? <Loading rows={2} /> : !may ? <p className="small muted" id="air-role">{NO_ROLE}</p> : <>
         <div className="air-new">
           <form className="act" id="air-form" onSubmit={draft}>
             <label className="field">Kind of report<select name="kind" disabled={busy || off}>{KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>
@@ -81,8 +82,8 @@ export function AiReports({caseId, me}: {caseId: string; me: Me | undefined}) {
         <div id="air-msg" role="status" aria-live="polite">{busy && <p className="banner">The AI is reading the case and writing the draft. This can take a few minutes. Keep this page open.</p>}
           {made && <p className="msg ok">The draft is ready. <a id="air-made" href={reportHref(caseId, made.report_id)}>Open the new report: {kindOf(made.kind)}</a></p>}
           {err && <p className="msg err" role="alert">{err}</p>}</div>
-        {listErr ? <p className="msg err" role="alert">The reports of this case could not be listed. {listErr}</p>
-          : !list ? <p className="small muted" role="status">Loading reports…</p>
+        {listErr ? <ErrorState what="The reports of this case could not be listed." text={listErr} />
+          : !list ? <Loading label="Loading reports…" rows={2} />
             : !list.reports.length ? <p className="small muted" id="air-none">No AI report for this case yet.</p>
               : <ul className="ev-list" aria-label="AI reports of this case">{list.reports.map((r) => (
                 <li key={r.report_id} className="ev-row air-row" data-ai-report={r.report_id}>
@@ -220,8 +221,8 @@ export function AiReport({caseId, id}: {caseId: string; id: string}) {
 
   const back = <a href={`#/investigations/${enc(caseId)}`}>Case {caseId}</a>;
   if (!getKey() || (me !== undefined && !may)) return <div className="banner" id="air-role">{getKey() ? NO_ROLE : NO_KEY} {back}</div>;
-  if (loadErr) return <div className="banner err" role="alert" id="air-err">{loadErr} {back}</div>;
-  if (!r) return <p className="muted" role="status">Loading the AI report…</p>;
+  if (loadErr) return <ErrorState id="air-err" what="The AI report could not be loaded." text={loadErr}>{back}</ErrorState>;
+  if (!r) return <Loading label="Loading the AI report…" rows={6} />;
   if (r.case_id !== caseId) return <div className="banner err" role="alert" id="air-err">This report belongs to case {r.case_id}, not to case {caseId}. <a href={reportHref(r.case_id, r.report_id)}>Open it under its own case</a></div>;
 
   const g = gate(r, me ?? null), open = Object.keys(drafts).length, {edits, error} = editsOf(r, drafts), draft = r.status === "draft";

@@ -13,11 +13,13 @@ import {
   BANDS, EMPTY_REPLAY, addBatch, afterReset, cascade, entries, fail, feedBand, flaggedIn, highIn, lureLine, muleSummary, pctOf, resetReplay, ring,
   scoredIn, seriesOf, share, spark, stream, sum, type Replay,
 } from "../lib/dashboard";
+import {ErrorState, Loading} from "../components/States";
+import {Confirm} from "../components/Confirm";
 
 type Res<T = any> = {ok: true; v: T} | {ok: false; e: string};
 const settle = <T,>(p: Promise<T>): Promise<Res<T>> => p.then((v) => ({ok: true as const, v}), (e) => ({ok: false as const, e: fail(e)}));
 const pc = (v: unknown, d = 1) => (typeof v === "number" ? (v * 100).toFixed(d) + "%" : "n/a");
-const Err = ({r}: {r: Res}) => (r.ok ? null : <div className="banner err" role="alert">{r.e}</div>);
+const Err = ({r}: {r: Res}) => (r.ok ? null : <ErrorState what="This part could not be loaded." text={r.e} />);
 const Cap = ({children}: {children?: ReactNode}) => (children ? <p className="src">Source: {children}</p> : null);
 const Pill = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{bandLabel(band)}</span> : <span className="muted">n/a</span>);
 const DemoPill = () => <span className="pill p-demo plain" title="Demonstration data">Demo</span>;
@@ -115,7 +117,7 @@ function Cascade({stats}: {stats: Res}) {
 }
 
 function Health({h, drift}: {h: any; drift: Res}) {
-  const row = (label: string, ok: boolean | null, text: string) => <li key={label}><span className={`dot ${ok === null ? "" : ok ? "ok" : "bad"}`} />{label}<b>{text}</b></li>;
+  const row = (label: string, ok: boolean | null | "warn", text: string) => <li key={label}><span className={`dot ${ok === null ? "off" : ok === "warn" ? ok : ok ? "ok" : "bad"}`} />{label}<b>{text}</b></li>;
   const d = drift.ok ? drift.v : null;
   return (
     <article className="card" id="dash-health">
@@ -126,7 +128,7 @@ function Health({h, drift}: {h: any; drift: Res}) {
         {row("PRAMAAN", h.pramaan, h.pramaan ? "loaded" : "not loaded")}
         {row("Sanctions screen", h.sanctions, h.sanctions ? "loaded" : "not loaded")}
         {row("Payee check", h.payee_check, h.payee_check ? "loaded" : "not loaded")}
-        {row("Store", h.store?.reachable !== false, `${h.store?.kind ?? "n/a"}${h.durable ? ", durable" : ", not durable"}`)}
+        {row("Store", h.store?.reachable !== false && (h.durable ? true : "warn"), `${h.store?.kind ?? "n/a"}${h.durable ? ", durable" : ", not durable"}`)}
         {row("Automated blocking", null, h.automated_blocking ? "on" : "off: a block needs two analysts")}
         {row("Version", null, `${h.version} · ruleset ${h.ruleset}`)}
       </ul>
@@ -151,7 +153,7 @@ function Detection({det, mc}: {det: any; mc: Res}) {
         {t ? <ul className="checks"><li>True positives (block band, labelled laundering)<b>{num(t.tp)}</b></li><li>False positives<b>{num(t.fp)}</b></li>
             <li>Missed labelled payments<b>{num(t.fn)}</b></li><li>Labelled payments replayed<b>{num(t.pos)}</b></li></ul>
           : <p className="small muted">not available: no demo replay has run on this instance.</p>}
-        <p className="small"><b>Confirmed fraud:</b> {det?.confirmed_fraud ?? <span className="muted">not available</span>} <span className="muted">{det?.confirmed_fraud_note ?? ""}</span></p>
+        <p className="small"><b>Confirmed fraud:</b> {det?.confirmed_fraud ?? <span className="muted">not available</span>} · <span className="muted">{det?.confirmed_fraud_note ?? ""}</span></p>
         <Cap>{det?.source}</Cap>
       </div>
       <div className="sect">
@@ -203,6 +205,7 @@ export function DemoControls({onData}: {onData: () => void}) {
   const [s, setS] = useState<Demo>({busy: false, running: false, msg: null, err: null, r: EMPTY_REPLAY, mule: null});
   const stop = useRef(false), alive = useRef(true);
   const [ready, setReady] = useState(false);
+  const [asking, setAsking] = useState(false);
   useEffect(() => () => { alive.current = false; stop.current = true; }, []);
   const set = (p: Partial<Demo>) => alive.current && setS((x) => ({...x, ...p}));
   const reset = async () => {
@@ -229,11 +232,13 @@ export function DemoControls({onData}: {onData: () => void}) {
       <div className="card-h"><h2>Demo replay</h2><DemoPill /></div>
       <p className="small">Replays recorded IBM AMLworld test-period payments (synthetic) through the live L1 + L2 payment path. Load the account history first, then stream.</p>
       <div className="row-btns">
-        <button type="button" className="btn" id="dm-reset" disabled={s.busy || s.running} onClick={reset}>1 · Load account history</button>
+        <button type="button" className="btn" id="dm-reset" disabled={s.busy || s.running} onClick={() => setAsking(true)}>1 · Load account history</button>
         <button type="button" className="btn primary" id="dm-run" disabled={!ready || s.running || r.done} onClick={run}>2 · Stream payments</button>
         <button type="button" className="btn" id="dm-pause" disabled={!s.running} onClick={() => { stop.current = true; }}>Pause</button>
         <button type="button" className="btn" id="dm-mule" onClick={mule}>Show mule fixture</button>
       </div>
+      {asking && <Confirm title="Load account history?" yes="Delete and load" onClose={() => setAsking(false)} onYes={reset}>This starts the demo server again from recorded payments. It deletes every alert,
+        investigation, scored message and typing profile on this server, for everyone who uses it.</Confirm>}
       {s.err && <div className="banner err" role="alert" id="dm-err">{s.err}</div>}
       <p className="small" id="dm-status" role="status">{s.msg ?? "No replay has run in this tab."}{r.simTime ? ` · sim time ${r.simTime} UTC · ${num(r.position)} of ${num(r.total)}` : ""}</p>
       <progress className="bh-prog" max={r.total || 1} value={r.position} aria-label="Replay progress" />
@@ -288,35 +293,30 @@ export function DashboardView({data, bucket, setBucket, isDemo, onData}: {data: 
           sub={`${num(lure.pushed)} pushed · ${num(lure.held)} held back · ${num(lure.escalated)} payments escalated`} id="scam" />
       </section>
       <div className="grid cols-2" id="row1">
-        <article className="card">
+        <div className="stack"><article className="card">
           <div className="card-h"><h2>Activity</h2>
             <div className="legend">{BANDS.map((b) => <span key={b}><i className={`sw-${b}`} />{bandLabel(b)}</span>)}</div>
             <div className="seg" role="group" aria-label="Bucket">{["hour", "day"].map((b) => <button type="button" key={b} data-bucket={b} aria-pressed={b === bucket} onClick={() => setBucket(b)}>{b}</button>)}</div></div>
           <Activity series={series} bucket={bucket} />
           <Cap>{d.activity.source}</Cap>
         </article>
-        <article className="card"><div className="card-h"><h2>Band distribution</h2></div><Split byBand={byBand} /><Cap>{p.by_band.source}</Cap>
-          <div className="sect"><h3>Engine decisions</h3><BarList items={entries(p.by_decision.value)} /><Cap>{p.by_decision.source}</Cap></div></article>
-      </div>
-      <div className="grid cols-2">
         <AlertQueue tx={data.tx} />
-        <div className="stack">
-          <Health h={d.health} drift={data.drift} />
-          <article className="card" id="dash-cascade"><div className="card-h"><h2>Scoring cascade</h2></div><Cascade stats={data.stats} /></article>
-        </div>
-      </div>
-      {isDemo && <DemoControls onData={onData} />}
-      <div className="grid cols-3">
-        <article className="card"><div className="card-h"><h2>Alert severity</h2></div>
+        <div className="grid cols-eq"><article className="card"><div className="card-h"><h2>Alert severity</h2></div>
           <h3>By priority</h3><BarList items={entries(a.by_priority.value)} cls={(x) => ({critical: "f-block", high: "f-hold", medium: "f-verify", low: "f-allow"} as Record<string, string>)[x.name] || ""} />
           <div className="sect"><h3>By status</h3><BarList items={entries(a.by_status.value)} /></div><Cap>{a.by_priority.source}</Cap></article>
         <article className="card"><div className="card-h"><h2>Investigation status</h2></div><BarList items={entries(invBy)} label={(x) => words(x.name)} />
-          <div className="sect"><h3>By priority</h3><BarList items={entries(inv.by_priority.value)} /></div><Cap>{inv.by_status.source}</Cap></article>
-        <article className="card"><div className="card-h"><h2>Emerging patterns</h2></div>
-          <h3>Typologies (temporal motifs)</h3><BarList items={d.typologies.value} label={(x) => words(x.name)} /><Cap>{d.typologies.source}</Cap>
-          <div className="sect"><h3>Top reason codes</h3><BarList items={d.reason_codes.value.slice(0, 6)} /><Cap>{d.reason_codes.source}</Cap></div></article>
+          <div className="sect"><h3>By priority</h3><BarList items={entries(inv.by_priority.value)} /></div><Cap>{inv.by_status.source}</Cap></article></div></div>
+        <div className="stack"><article className="card"><div className="card-h"><h2>Band distribution</h2></div><Split byBand={byBand} /><Cap>{p.by_band.source}</Cap>
+          <div className="sect"><h3>Engine decisions</h3><BarList items={entries(p.by_decision.value)} /><Cap>{p.by_decision.source}</Cap></div></article>
+        <Health h={d.health} drift={data.drift} /></div>
       </div>
-      <Detection det={d.detection} mc={data.mc} />
+      {isDemo && <DemoControls onData={onData} />}
+      <div className="grid cols-2"><Detection det={d.detection} mc={data.mc} />
+        <article className="card" id="dash-cascade"><div className="card-h"><h2>Scoring cascade</h2></div><Cascade stats={data.stats} /></article></div>
+      <article className="card"><div className="card-h"><h2>Emerging patterns</h2></div>
+        <div className="grid cols-eq">
+          <div><h3>Typologies (temporal motifs)</h3><BarList items={d.typologies.value} label={(x) => words(x.name)} /><Cap>{d.typologies.source}</Cap></div>
+          <div><h3>Top reason codes</h3><BarList items={d.reason_codes.value.slice(0, 6)} /><Cap>{d.reason_codes.source}</Cap></div></div></article>
       <p className="src">Generated {d.generated_at} from GET /api/v2/dashboard. {d.window?.note ?? ""}</p>
     </>);
 }
@@ -340,7 +340,7 @@ export default function Dashboard() {
     setErr(null); setData({dash: dash.v, drift, mc, tx, stats, lure});
   }, []);
   useEffect(() => { load(); }, [load, bucket]);
-  if (err) return <div className="banner err" role="alert">{err}</div>;
-  if (!data) return <p className="muted" role="status">Loading…</p>;
+  if (err) return <ErrorState what="The dashboard could not be loaded." text={err} onRetry={load} />;
+  if (!data) return <Loading rows={8} />;
   return <DashboardView data={data} bucket={bucket} setBucket={setBucket} isDemo={s.isDemo} onData={load} />;
 }

@@ -12,6 +12,7 @@ import {BAND_PILL, CHANNELS, LURE_FEATURES, REGISTRIES, SAMPLES, cardRows, fixed
 import {nowStamp} from "../lib/transactions";
 import {SCAM_SOURCES, payeeV2, sanctionsV2, thresholds} from "../lib/scamFacts";
 import {Src} from "../components/Src";
+import {ErrorState, Loading} from "../components/States";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const enc = encodeURIComponent;
@@ -89,7 +90,7 @@ function Result({r, sent, model}: {r: any; sent: Sent; model: Model}) {
           <span className="small muted">The backend publishes no version string for this model.</span></> : <span className="muted">model description not available (GET /api/v2/messages was refused)</span>}</dd>
       </dl></div>
       <div className="sect"><h3>Lure fusion</h3>
-        <p className="small"><b>Customer warning:</b> {r.alert?.notify ? "pushed" : "not pushed"} — {r.alert?.reason ?? "n/a"}.</p>
+        <p className="small"><b>Customer warning:</b> {r.alert?.notify ? "pushed" : "not pushed"}: {r.alert?.reason ?? "n/a"}.</p>
         {r.alert?.message && <p className="msg ok small">{r.alert.message}</p>}
         {r.band === "safe" ? <p className="small muted">A safe message is not remembered for later payments.</p> : (
           <ul className="sc-ul small">
@@ -146,7 +147,7 @@ function ModelCard() {
   useEffect(() => { api("/v2/message-model").then(setC, (e) => setErr(fail(e))); }, []);
   return (
     <Card id="sc-card" title="Model card">
-      {err ? <Err text={err} /> : !c ? <p className="muted small">Loading…</p> : <>
+      {err ? <ErrorState what="The model card could not be loaded." text={err} /> : !c ? <Loading /> : <>
         <p className="small">{c.task ?? ""}</p>
         <p className="banner demo small" role="note">{c.data?.note ?? "No data note in the evaluation file."}</p>
         <dl className="kv"><dt>Messages</dt><dd>{num(c.data?.total)} ({num(c.data?.scam)} scam; {num(c.data?.india)} Indian, {num(c.data?.uci)} UCI)</dd>
@@ -178,8 +179,8 @@ function History({rev, onModel}: {rev: number; onModel: (m: Model) => void}) {
         <label className="field">Band<select name="band"><option value="">any</option><option>high</option><option>caution</option><option>safe</option></select></label>
         <button className="btn" type="submit">Filter</button></form>
       <div id="sc-hist" aria-live="polite">
-        {err && <Err text={err} />}
-        {!err && !h && <p className="muted small">Loading…</p>}
+        {err && <ErrorState what="The message history could not be loaded." text={err} />}
+        {!err && !h && <Loading />}
         {h && <>
           <p className="small muted">{num(h.total)} matching of {num(h.stored)} stored (at most {h.capacity}); {h.scope}. Text is redacted: identifiers are replaced by [PHONE], [UPI], [ACCOUNT] and the like.</p>
           {(h.messages || []).length ? (
@@ -219,7 +220,7 @@ function Links({rev}: {rev: number}) {
   return (
     <Card id="sc-links" title="Linked payments and campaigns">
       <div className="sect"><h3>Payments raised by the lure memory</h3>
-        {aErr && <Err text={aErr} />}
+        {aErr && <ErrorState what="The alerts could not be loaded." text={aErr} />}
         {lured.length ? (
           <div className="table-wrap"><table id="sc-lured"><caption className="sr-only">Alerts whose payment a scam message raised</caption>
             <thead><tr><th scope="col">Alert</th><th scope="col">Payer</th><th scope="col">Payee</th><th scope="col">Decision</th><th scope="col">Lure reason</th></tr></thead>
@@ -230,7 +231,7 @@ function Links({rev}: {rev: number}) {
         <p className="small muted">Looked at {num(alerts.length)} alert(s), newest first.{" "}
           {more && <button className="btn" type="button" id="sc-more" onClick={() => take(false)}>Load more alerts</button>}</p></div>
       <div className="sect"><h3>Scam campaigns</h3>
-        {cErr && <Err text={cErr} />}
+        {cErr && <ErrorState what="The campaigns could not be loaded." text={cErr} />}
         {camps && (camps.length ? (
           <ul className="log">{camps.map((c) => <li key={c.campaign_id}><b className="mono">{c.campaign_id}</b> · {c.size} alerts ({(c.alerts || []).map((id: string) => <span key={id}><a className="mono" href={`#/alerts/${enc(id)}`}>{id}</a>{" "}</span>)})
             · linked by {(c.linked_by || []).map(words).join(", ") || "n/a"} · {(c.victims || []).length} payers, {(c.payees || []).length} payees
@@ -286,7 +287,7 @@ function Sanctions() {
 
 const Registry = () => <label className="field">Registry<select name="registry">{REGISTRIES.map((r) => <option key={r} value={r}>{words(r)}</option>)}</select></label>;
 const Checks = ({rows}: {rows: Array<{name: string; v: boolean}>}) => (
-  <ul className="sc-ul">{rows.map((c) => <li key={c.name}><span className={`pill ${c.v ? "p-ok" : "p-bad"}`}>{c.v ? "pass" : "fail"}</span> <span className="mono small">{c.name}</span></li>)}</ul>);
+  <ul className="checks">{rows.map((c) => <li key={c.name}><span className={`pill ${c.v ? "p-ok" : "p-bad"}`}>{c.v ? "pass" : "fail"}</span> <span className="mono small">{c.name}</span></li>)}</ul>);
 
 function Payee() {
   const a = useAction<any>();
@@ -316,9 +317,7 @@ function Payee() {
   );
 }
 
-function Evals() {
-  return (
-    <>
+const MatcherEval = () => (
       <Card id="sn-eval" title="Matcher v2 evaluation">
         <dl className="kv"><dt>Threshold</dt><dd className="mono">{sanctionsV2.threshold.v}</dd>
           <dt>Fresh test precision</dt><dd className="mono">{fixed(sanctionsV2.precision.v, 4)}</dd>
@@ -326,7 +325,9 @@ function Evals() {
           <dt>Adopted</dt><dd><Yes v={sanctionsV2.adopted.v} /></dd></dl>
         <Checks rows={sanctionsV2.checks} />
         <Src facts={[sanctionsV2.threshold, sanctionsV2.precision, sanctionsV2.recall, sanctionsV2.adopted, ...sanctionsV2.checks]} list={SCAM_SOURCES} />
-      </Card>
+      </Card>);
+
+const PayeeEval = () => (
       <Card id="py-eval" title="Payee check v2 evaluation">
         <dl className="kv"><dt>Thresholds</dt><dd className="mono">match {payeeV2.tHi.v}, close {payeeV2.tLo.v}</dd>
           <dt>Match precision, fresh test</dt><dd className="mono">{fixed(payeeV2.precision.v, 4)}</dd>
@@ -334,10 +335,7 @@ function Evals() {
           <dt>Adopted</dt><dd><Yes v={payeeV2.adopted.v} /> <span className="small muted">{payeeV2.adopted.v ? "" : "v1 stays served"}</span></dd></dl>
         <Checks rows={payeeV2.checks} />
         <Src facts={[payeeV2.tHi, payeeV2.tLo, payeeV2.precision, payeeV2.sameClose, payeeV2.adopted, ...payeeV2.checks]} list={SCAM_SOURCES} />
-      </Card>
-    </>
-  );
-}
+      </Card>);
 
 function Consortium() {
   const [led, setLed] = useState<any>(null), [err, setErr] = useState("");
@@ -380,7 +378,7 @@ function Consortium() {
         </form>
         <div aria-live="polite">{pub.err && <Err text={pub.err} />}{pub.out && <p className="msg ok small" id="cs-pub">Published entry {pub.out.seq} for {pub.out.bank} (token {short(pub.out.token)}).</p>}</div></div>
       <div className="sect"><h3>Signed ledger</h3>
-        {err && <Err text={err} />}
+        {err && <ErrorState what="The consortium ledger could not be loaded." text={err} onRetry={load} />}
         {led && <>
           <p className="small"><span className={`pill ${led.valid ? "p-ok" : "p-bad"}`}>{led.valid ? "chain valid" : "chain broken"}</span> {led.entries.length} entr{led.entries.length === 1 ? "y" : "ies"} · merkle root <code title={led.merkle_root}>{short(led.merkle_root, 16)}</code></p>
           {shown.length ? <div className="table-wrap"><table id="cs-ledger"><caption className="sr-only">Newest consortium entries</caption>
@@ -394,7 +392,7 @@ function Consortium() {
 }
 
 function Screening() {
-  return <><div className="grid cols-3"><Sanctions /><Payee /><Consortium /></div><div className="grid cols-3"><Evals /></div></>;
+  return <div className="grid cols-3"><div className="stack"><Sanctions /><MatcherEval /></div><div className="stack"><Payee /><PayeeEval /></div><Consortium /></div>;
 }
 
 export default function Scam() {

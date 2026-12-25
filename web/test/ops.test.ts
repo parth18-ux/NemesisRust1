@@ -86,9 +86,8 @@ describe("payments not scored", () => {
 });
 
 describe("workspace shell", () => {
-  it("has sections A to J and L with unique ids, each a React page", () => {
-    expect(SECTIONS.map((s) => s.k).join("")).toBe("ABCDEFGHIJL");
-    expect(new Set(SECTIONS.map((s) => s.id)).size).toBe(11);
+  it("has the eleven sections in menu order, each a React page", () => {
+    expect(SECTIONS.map((s) => s.id)).toEqual(["dashboard", "alerts", "transactions", "scam", "behaviour", "network", "investigations", "assistant", "reports", "pilot", "ai-settings"]);
     expect(SECTIONS.every((s) => typeof s.page === "function")).toBe(true); // no legacy module is left
     expect(SECTIONS.filter((s) => "legacy" in s).length).toBe(0);
   });

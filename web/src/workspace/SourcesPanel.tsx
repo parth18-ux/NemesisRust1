@@ -9,6 +9,7 @@ function* walk(x: unknown): Generator<Fact<unknown>> {
   else if (Array.isArray(x)) for (const y of x) yield* walk(y);
   else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
 }
+const SLOT = "rt-sources", COLUMN = "(min-width:1600px)"; // the width where app.css gives the panel its own column
 const OPS_FACTS = [o.restored, o.rolledBack, o.rehearsal, o.loadTest, o.livePath, o.exceptions];
 const OPS_LIVE = "GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/dashboard?bucket=day";
 /** Result file -> the keys read from it (array positions shown as #). */
@@ -27,24 +28,53 @@ function captions(): string[] {
   return [...new Set(t)].map((s) => (s.length > 200 ? s.slice(0, 197) + "…" : s));
 }
 
-export function SourcesPanel({files, watch, facts = OPS_FACTS, live = OPS_LIVE}: {files?: string[]; watch: unknown; facts?: unknown; live?: string}) {
-  const keys = useMemo(() => keysOf(facts), [facts]);
+/** Whether the panel shows, and what it lists for a section without result files. Open by default only where it has its own column. */
+export function useSources({sources: files}: {sources?: string[]}, watch: string) {
   const [caps, setCaps] = useState<string[]>([]);
+  const [open, setOpen] = useState(() => { try { const s = localStorage.getItem(SLOT); if (s) return s === "open"; } catch { /* storage blocked */ } return matchMedia(COLUMN).matches; });
   useEffect(() => {
     if (files) return;
     const main = document.getElementById("main");
     if (!main) return;
-    const read = () => setCaps(captions());
+    const read = () => setCaps((old) => { const now = captions(); return now.join("\n") === old.join("\n") ? old : now; }); // the shell re-renders only on a change
     read();
     const mo = new MutationObserver(read);
     mo.observe(main, {childList: true, subtree: true});
     return () => mo.disconnect();
   }, [files, watch]);
+  // a followed citation opens the panel (without changing the saved choice) and shows its entry; the address keeps the page's route
+  useEffect(() => {
+    const cite = (e: MouseEvent) => {
+      const href = (e.target as Element).closest?.('a[href^="#src-"]')?.getAttribute("href");
+      if (href) { e.preventDefault(); setOpen(true); setTimeout(() => {
+        const li = document.querySelector<HTMLElement>(href);
+        if (li) { li.tabIndex = -1; li.focus({preventScroll: true}); li.scrollIntoView({block: "center"}); }
+      }, 0); }
+    };
+    document.addEventListener("click", cite);
+    return () => document.removeEventListener("click", cite);
+  }, []);
+  const toggle = () => {
+    try { localStorage.setItem(SLOT, open ? "closed" : "open"); } catch { /* storage blocked */ }
+    setOpen(!open);
+    // below the content the panel opens out of view
+    if (!open && !matchMedia(COLUMN).matches) setTimeout(() => document.getElementById("sources")?.scrollIntoView({block: "nearest"}), 0);
+  };
+  return {open, toggle, caps, count: files ? files.length + 1 : caps.length};
+}
+type Src = ReturnType<typeof useSources>;
+
+export const SourcesToggle = ({src}: {src: Src}) => (
+  <button type="button" className="btn" id="sources-toggle" aria-expanded={src.open} aria-controls="sources" onClick={src.toggle}>Sources <span className="cnt">{src.count}</span></button>);
+
+export function SourcesPanel({src, files, facts = OPS_FACTS, live = OPS_LIVE}: {src: Src; files?: string[]; facts?: unknown; live?: string}) {
+  const keys = useMemo(() => keysOf(facts), [facts]);
+  const {caps} = src;
   return (
-    <aside className="sources-panel" aria-labelledby="sources-h">
+    <aside className="sources-panel" id="sources" aria-labelledby="sources-h" hidden={!src.open}>
       <h2 id="sources-h">Evidence and sources</h2>
       {files ? <>
-        <p className="lead">Each figure on this page is read from these committed files when the page is built, or from this server's API; the caption under it names the file.</p>
+        <p className="lead">Figures on this page are read from these committed files when the page is built, or from this server's API.</p>
         <ol>
           {files.map((file, i) => (
             <li key={file} id={`src-${i + 1}`}><span className="n">{i + 1}</span><code>{file}</code>
@@ -53,7 +83,7 @@ export function SourcesPanel({files, watch, facts = OPS_FACTS, live = OPS_LIVE}:
           <li><span className="n">{files.length + 1}</span><code>{live}</code><div className="keys">read live from this server</div></li>
         </ol>
       </> : <>
-        <p className="lead">The figures in this section cite their source in the caption under them; the same captions are listed here.</p>
+        <p className="lead">Where the figures on this page come from.</p>
         {caps.length ? <ol>{caps.map((c, i) => <li key={c}><span className="n">{i + 1}</span><span className="cap">{c}</span></li>)}</ol> : <p className="lead">No source caption on the page yet.</p>}
       </>}
     </aside>

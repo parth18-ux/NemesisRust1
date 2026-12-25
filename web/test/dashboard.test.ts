@@ -42,8 +42,8 @@ describe("dashboard mapping", () => {
     const f = JSON.parse(readFileSync(fileURLToPath(new URL("../../results/full_eval_HI.json", import.meta.url)), "utf8"));
     expect(funnel.l1PassRate.v).toBe(f.l1_pass_rate);
   });
-  it("section A is a React page", () => {
-    const a = SECTIONS.find((s) => s.k === "A")!;
+  it("the dashboard is a React page", () => {
+    const a = SECTIONS.find((s) => s.id === "dashboard")!;
     expect([a.page !== undefined, sectionOf("").id]).toEqual([true, "dashboard"]);
   });
 });

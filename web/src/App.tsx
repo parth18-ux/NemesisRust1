@@ -4,7 +4,7 @@ import {useRoute} from "./lib/router";
 import {loadSession} from "./lib/session";
 import {useStore} from "./lib/store";
 import {toastText} from "./lib/toast";
-import {theme, applyTheme} from "./lib/theme";
+import {theme, flipTheme} from "./lib/theme";
 import {Sources} from "./components/Sources";
 import {Chips} from "./components/Chips";
 import Landing from "./routes/Landing";
@@ -30,7 +30,7 @@ export default function App() {
       <header className="top">
         <a className="brand" href="/">RuseTect</a>
         <span className="crumbs">{r?.name ?? "Not found"}</span>
-        <button type="button" className="btn" id="theme" onClick={() => applyTheme(t === "dark" ? "light" : "dark")}>
+        <button type="button" className="btn" id="theme" onClick={flipTheme}>
           {t === "dark" ? "Light theme" : "Dark theme"}</button>
       </header>
       <div className="shell">
