@@ -454,7 +454,7 @@ fn case_hash(case: &str) -> String {
     hex::encode(Sha256::digest(case.as_bytes()))
 }
 
-fn ms(t: &Value) -> i64 {
+pub(crate) fn ms(t: &Value) -> i64 {
     t.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map_or(0, |t| t.timestamp_millis())
 }
 
@@ -545,7 +545,7 @@ fn not_found() -> ApiError {
 }
 
 /// `?case_id=`, as sent.
-fn case_param(uri: &axum::http::Uri) -> Option<String> {
+pub(crate) fn case_param(uri: &axum::http::Uri) -> Option<String> {
     uri.query().into_iter().flat_map(|q| q.split('&')).find_map(|kv| kv.strip_prefix("case_id=")).map(String::from)
 }
 

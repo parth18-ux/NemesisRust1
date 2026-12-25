@@ -2,7 +2,7 @@
 // a verification section the server answers when the report is opened. Print gives a PDF; "Download JSON" saves the data shown.
 import {Fragment, useEffect, useRef, useState, type ReactNode} from "react";
 import {money, saveJson} from "../lib/alerts";
-import {NOTICE, actorOf, enc, voidedSeqs, voidLabel, words} from "../lib/cases";
+import {NOTICE, actorOf, enc, entryText, voidedSeqs, voidLabel, words} from "../lib/cases";
 import {fixed} from "../lib/transactions";
 import {allVerified, chainVerdict, errOf, gather, notesOf, okOf, packVerdict, reason, relationships, reportData, reportLedger, roleText, seedsOf, stamp, type Gathered} from "../lib/reports";
 import {cyStyle, loadCytoscape} from "../lib/cytoscape";
@@ -129,7 +129,7 @@ export default function CaseReport({id}: {id: string}) {
         <div className="table-wrap"><table aria-label="Audit history"><thead><tr><th scope="col" className="r">Seq</th><th scope="col">Time</th><th scope="col">Entry</th><th scope="col">By</th><th scope="col">Hash</th></tr></thead>
           <tbody>{ledger.map((e) => (
             <tr key={e.seq}><td className="r num">{e.seq}</td><td className="mono small">{stamp(e.at)}</td>
-              <td>{words(e.action || e.type)} <span className="small muted mono">{e.case_id || e.alert_id || ""}</span>{voidLabel(voided, e.seq) && <> <b>{voidLabel(voided, e.seq)}</b></>}</td>
+              <td>{entryText(e)} <span className="small muted mono">{e.case_id || e.alert_id || ""}</span>{voidLabel(voided, e.seq) && <> <b>{voidLabel(voided, e.seq)}</b></>}</td>
               <td>{actorOf(e) || "system"}</td><td className="mono small hash">{e.hash}</td></tr>))}</tbody></table></div>
         <p className="src">{okOf(audit) ? "Entries of this case and its alerts from GET /api/v2/audit." : `GET /api/v2/audit failed (${errOf(audit)}); showing the case's own entries.`} Comment texts enter the ledger as SHA-256 hashes.</p></section>
 

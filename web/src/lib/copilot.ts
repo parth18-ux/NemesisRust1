@@ -66,6 +66,7 @@ export function citation(src: string, caseId = ""): {label: string; href: string
     if (seg[1] === "alerts" && seg[2]) return {label: `alert ${seg[2]}`, href: `#/alerts/${enc(seg[2])}`};
     if (seg[1] === "transactions" && seg[2]) return {label: `payment ${seg[2]}`, href: `#/transactions/${enc(seg[2])}`};
     if (seg[1] === "investigations" && seg[2]) return {label: `case ${seg[2]}`, href: `#/investigations/${enc(seg[2])}`};
+    if (seg[1] === "evidence" && seg[3]) return {label: `file ${seg[3].slice(0, 12)}…`, href: caseId ? `#/investigations/${enc(caseId)}` : null};
     if (seg[1] === "audit") return {label: "audit ledger", href: caseId ? `#/investigations/${enc(caseId)}` : "#/investigations"};
     return {label: src, href: null};
   }
