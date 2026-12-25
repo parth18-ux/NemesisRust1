@@ -1,6 +1,6 @@
 // Alert management (section F): data mapping and the review flow, kept apart from the components so Vitest can check them.
 // Ported from service/static/assets/js/alerts.js. Every number shown comes from the API response.
-import {api, ApiError, review, voidedSeqs, publishWarning} from "./api";
+import {api, ApiError, review, voidReasons, publishWarning} from "./api";
 
 export const PAGE = 25;
 export const PRIOS = ["critical", "high", "medium", "low"];
@@ -136,8 +136,8 @@ export function decisionMessage(d: Decision, action: string): {ok: boolean; text
 
 /** A ledger entry's void label ("voided (reason)") when an alert_action_void entry names it, else null. */
 export function timelineRows(entries: any[]) {
-  const voided = voidedSeqs(entries);
-  return entries.map((e) => ({e, voided: voided.has(e.seq) ? `voided (${voided.get(e.seq)})` : null}));
+  const voided = voidReasons(entries);
+  return entries.map((e) => ({e, voided: voided.has(e.hash) ? `voided (${voided.get(e.hash)})` : null}));
 }
 
 /** The triage request body from the form values: only what changed, validated. Returns an error text when it cannot be sent. */

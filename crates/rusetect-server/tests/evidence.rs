@@ -382,6 +382,18 @@ async fn evidence_uploads_store_serve_and_extract() {
     let r = send(&app, "DELETE", &path, Some(SUPERVISOR), true, None, vec![]).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(ledger(&app).await.last().unwrap()["type"], "evidence_delete");
+    // the page of each case the file was uploaded for shows that upload and the delete, not its uploads elsewhere
+    for case in ["C-9", "C-0001", "C-many"] {
+        shared.state.lock().unwrap().cases.insert(case.into(), json!({"case_id": case, "alert_ids": [], "status": "open"}));
+    }
+    let entries = |case: &str| { let (app, p) = (app.clone(), format!("/api/v2/investigations/{case}")); async move {
+        let d = send(&app, "GET", &p, Some(VIEWER), false, None, vec![]).await.json();
+        d["audit_entries"].as_array().unwrap().iter().map(|e| (e["type"].as_str().unwrap().to_string(), e["sha256"].as_str().unwrap().to_string())).collect::<Vec<_>>()
+    } };
+    let e = |what: &str, sha: &String| (format!("evidence_{what}"), sha.clone());
+    assert_eq!(entries("C-9").await, [e("upload", &sha), e("delete", &sha)]);
+    assert_eq!(entries("C-0001").await, [e("upload", &png_sha), e("upload", &sha), e("delete", &sha)]);
+    assert!(entries("C-many").await.iter().all(|e| e.0 == "evidence_upload"));
     assert_eq!(send(&app, "GET", &path, Some(VIEWER), false, None, vec![]).await.status, StatusCode::NOT_FOUND);
     assert_eq!(send(&app, "DELETE", &path, Some(SUPERVISOR), true, None, vec![]).await.status, StatusCode::NOT_FOUND);
     // it is off both lists, its links are gone, and storing it anew for another case does not bring the old ones back

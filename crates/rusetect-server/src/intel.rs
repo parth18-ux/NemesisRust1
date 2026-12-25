@@ -283,10 +283,12 @@ pub async fn v2_transaction(State(app): State<AppRef>, h: HeaderMap, Path(id): P
             *e = (e.0 + 1, e.1 + v["amount"].as_f64().unwrap_or(0.0), e.2 + flagged(v) as usize);
         }
         let alert = t["alert_id"].as_str().and_then(|a| c.alerts.iter().find(|x| x["alert_id"] == a));
+        let ids: Vec<(&str, &str)> = ["event_id", "alert_id"].into_iter().filter_map(|k| Some((k, t[k].as_str()?))).collect();
+        // an alert without an event exists in this process only
+        let (ids, own) = if t["event_id"].is_string() { (ids, vec![]) } else { (vec![], ids) };
+        let mut timeline = crate::audit::entries(&app, &ids, &own)?;
+        timeline.truncate(200);
         let s = lock(&app.state);
-        let timeline: Vec<&Value> = s.desk.log.iter().filter(|e| {
-            (e["event_id"].is_string() && e["event_id"] == t["event_id"]) || (e["alert_id"].is_string() && e["alert_id"] == t["alert_id"])
-        }).take(200).collect();
         let cfg = s.engine.as_ref().map(|e| &e.cfg.raw);
         let reasons = t["reasons"].as_array().cloned().unwrap_or_default();
         let (motifs, model): (Vec<Value>, Vec<Value>) = reasons.into_iter().partition(|r| r.get("motifs").is_some());
@@ -315,7 +317,7 @@ pub async fn v2_transaction(State(app): State<AppRef>, h: HeaderMap, Path(id): P
                 "flagged_payments": history.iter().filter(|v| flagged(v)).count(),
                 "first_seen": history.last().map(|v| &v["timestamp"]), "last_seen": history.first().map(|v| &v["timestamp"]),
                 "recent": history.iter().take(50).map(|v| brief(v)).collect::<Vec<_>>()},
-            "timeline": timeline, "timeline_source": "ledger entries of this instance naming the event or its alert (GET /api/v2/audit)",
+            "timeline": timeline, "timeline_source": "audit entries naming the event or its alert (GET /api/v2/audit)",
             "window": c.window(),
         }))
     }).await

@@ -2,7 +2,7 @@
 // reports. #/reports/{case}: the case report. #/reports/{case}?ai={id}: one AI report draft. #/reports/str/{alert}: one STR draft.
 import {Fragment, useEffect, useState, type ReactNode} from "react";
 import {api} from "../lib/api";
-import {CHAIN_NOTE, actorOf, enc, entryText, shortTime, words} from "../lib/cases";
+import {CHAIN_NOTE, actorOf, chainState, enc, entryText, shortTime, words} from "../lib/cases";
 import {STATUS_CLS} from "../lib/cases";
 import {fetchKey, keyRows, latest, reason, strRows} from "../lib/reports";
 import {toast} from "../lib/toast";
@@ -67,10 +67,10 @@ function AuditCard() {
   const s = useLoad(() => api("/v2/audit"));
   return (
     <section className="card" aria-labelledby="rp-aud"><div className="card-h"><h2 id="rp-aud">Audit trail</h2>
-      {s && "data" in s && <span className={`pill ${s.data.chain_valid ? "p-ok" : "p-bad"}`}>{s.data.chain_valid ? "new entries verified" : "chain NOT valid"}</span>}</div>
+      {s && "data" in s && <span className={`pill ${s.data.chain_valid ? "p-ok" : "p-bad"}`}>{chainState(s.data.chain_valid)}</span>}</div>
       <Wait s={s}>{(a) => <>
         <div className="table-wrap"><table aria-label="Latest ledger entries"><thead><tr><th scope="col" className="r">Seq</th><th scope="col">Time (UTC)</th><th scope="col">Actor</th><th scope="col">Event</th><th scope="col">Hash</th></tr></thead>
-          <tbody>{latest(a.entries || [], 10).map((e: any) => <tr key={e.seq}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{actorOf(e) ?? <span className="muted">system</span>}</td>
+          <tbody>{latest(a.entries || [], 10).map((e: any) => <tr key={e.hash}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{actorOf(e) ?? <span className="muted">system</span>}</td>
             <td>{entryText(e)}</td><td className="mono small" title={e.hash}>{String(e.hash).slice(0, 16)}…</td></tr>)}</tbody></table></div>
         <p className="src">Latest 10 of {a.total} entries, GET /api/v2/audit. {CHAIN_NOTE}</p></>}</Wait>
     </section>

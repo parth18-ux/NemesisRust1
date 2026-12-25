@@ -241,15 +241,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(over <= 0, `page scrolls sideways by ${over}px`);
   });
 
-  await check("operations: the restore audit gap is shown, not hidden", async () => {
+  await check("operations: the restore's audit counts are shown, with an alert when entries were lost", async () => {
     const restore = require("../../results/standalone_restore.json");
     await page.goto(BASE + "/app#/pilot");
-    await page.waitForSelector("#restore-gap");
-    const text = (await page.textContent("#restore-gap")).replace(/\s+/g, " ");
-    assert(/audit continuity not preserved/i.test(text), "gap headline");
-    assert(text.includes(`${restore.app_audit_entries_after} of ${restore.app_audit_entries_before} application audit entries`), "application entries");
-    assert(text.includes(`${restore.evidence_audit_entries_after} of ${restore.evidence_audit_entries_before} evidence audit entries`), "evidence entries");
-    assert(await page.locator("#restore-gap[role=alert]").count() === 1, "announced as an alert");
+    await page.waitForSelector("#ops-restore .checks");
+    const text = (await page.textContent("#ops-restore")).replace(/\s+/g, " ");
+    for (const [what, k] of [["Application", "app"], ["Evidence", "evidence"]])
+      assert(text.includes(`${what} audit entries, before then after${restore[k + "_audit_entries_before"]} then ${restore[k + "_audit_entries_after"]}`), what + " entries: " + text);
+    const kept = restore.regenerated_pack_hash_unchanged && restore.app_audit_entries_after >= restore.app_audit_entries_before && restore.evidence_audit_entries_after >= restore.evidence_audit_entries_before;
+    assert(await page.locator("#restore-gap[role=alert]").count() === (kept ? 0 : 1), "the alert shows exactly when the restore lost audit entries");
   });
 
   // ---- network intelligence (W4). The Cytoscape instance is read from its container (_cyreg) to find where an
@@ -839,7 +839,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector(".ws");
     let entries = [], p = await (await page.request.get(BASE + "/api/v2/audit")).json();
     for (entries = p.entries; p.next != null; entries = p.entries.concat(entries)) p = await (await page.request.get(BASE + "/api/v2/audit?before=" + p.next)).json();
-    const want = entries.filter((e) => e.case_id === caseId || ids.has(e.alert_id)).map((e) => String(e.seq));
+    const want = entries.filter((e) => e.case_id === caseId || ids.has(e.alert_id)).map((e) => `${e.seq}-${e.hash.slice(0, 8)}`);
     assert(entries.filter((e) => ids.has(e.alert_id)).length > ids.size, "need an alert with more than one ledger entry");
     await page.waitForFunction((n) => document.querySelectorAll('.ws tr[data-focus^="ledger-"]').length === n, want.length, {timeout: 10000}); // the ledger renders after the case
     const shown = await page.locator('.ws tr[data-focus^="ledger-"]').evaluateAll((trs) => trs.map((t) => t.dataset.focus.slice(7)));
@@ -1556,8 +1556,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("[data-nr-accept]");
     await page.waitForFunction(() => /focus=ledger-\d+/.test(location.hash) && document.querySelector(".ws"), null, {timeout: 10000});
     acceptedSeq = Number((await page.evaluate(() => location.hash)).match(/ledger-(\d+)/)[1]);
-    await page.waitForSelector(`tr[data-focus="ledger-${acceptedSeq}"]`);
-    assert((await page.textContent(`tr[data-focus="ledger-${acceptedSeq}"]`)).includes("comment"), "audit row is the comment");
+    await page.waitForSelector(`tr[data-focus^="ledger-${acceptedSeq}-"]`);
+    assert((await page.textContent(`tr[data-focus^="ledger-${acceptedSeq}-"]`)).includes("comment"), "audit row is the comment");
     assert((await page.textContent("#ws-comments")).includes("<script>x</script>"), "comment shown escaped");
     const audit = await (await page.request.get(BASE + `/api/v2/audit?before=${acceptedSeq + 1}&limit=1`)).json();
     const e = audit.entries.find((x) => x.seq === acceptedSeq);
@@ -1576,13 +1576,13 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 
   const report = async () => { await page.goto(BASE + `/app?r=${Date.now()}#/reports/` + caseId); await page.waitForSelector("#rp-verify", {timeout: 20000}); };
   await check("investigations and reports: an entry an alert_action_void names is labelled voided", async () => {
-    // a lost compare-and-set needs two Redis instances, so the void entry is added to the served ledger here
-    const ids = new Set((await (await page.request.get(BASE + "/api/v2/investigations/" + caseId)).json()).alerts.map((a) => a.alert_id));
+    // a lost compare-and-set needs two Redis instances, so the void entry is added to the served case here
     let lost;
-    await page.route(/\/api\/v2\/audit$/, async (r) => {
-      const res = await r.fetch(), j = await res.json();
-      lost = j.entries.filter((e) => ids.has(e.alert_id)).at(-1);
-      j.entries.push({seq: Math.max(...j.entries.map((e) => e.seq)) + 1, type: "alert_action_void", alert_id: lost.alert_id, voided_seqs: [lost.seq], voids: [lost.hash], reason: "stale_alert_version", hash: "0".repeat(64)});
+    const caseRe = new RegExp(`/api/v2/investigations/${caseId}$`);
+    await page.route(caseRe, async (r) => {
+      const res = await r.fetch(), j = await res.json(), ids = new Set(j.alerts.map((a) => a.alert_id));
+      lost = j.audit_entries.filter((e) => ids.has(e.alert_id)).at(-1);
+      j.audit_entries.push({seq: Math.max(...j.audit_entries.map((e) => e.seq)) + 1, type: "alert_action_void", alert_id: lost.alert_id, voided_seqs: [lost.seq], voids: [lost.hash], reason: "stale_alert_version", hash: "0".repeat(64)});
       await r.fulfill({response: res, json: j});
     });
     // the case timeline reads the ledger entries each transaction detail returns
@@ -1595,12 +1595,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     });
     try {
       await ws(caseId);
-      assert((await page.textContent(`.ws tr[data-focus="ledger-${lost.seq}"]`)).includes("voided (stale_alert_version)"), "workspace row not labelled");
+      assert((await page.textContent(`.ws tr[data-focus^="ledger-${lost.seq}-"]`)).includes("voided (stale_alert_version)"), "workspace row not labelled");
       assert(tlVoided > 0, "no ledger entry in any transaction timeline");
       assert((await page.locator(".ws .tl li", {hasText: "voided (stale_alert_version)"}).count()) === tlVoided, "case timeline rows not labelled");
       await report();
       assert((await page.locator(".rp tr", {hasText: "voided (stale_alert_version)"}).count()) === 1, "report row not labelled");
-    } finally { await page.unroute(/\/api\/v2\/audit$/); await page.unroute(txRe); }
+    } finally { await page.unroute(caseRe); await page.unroute(txRe); }
   });
   let reportVerified;
   await check("reports: the report renders every section and its verification is the server's real result", async () => {
@@ -1626,7 +1626,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 
   await check("reports: a failed verify or audit call shows Not verified with the reason", async () => {
     await page.route("**/api/v2/verify", (rt) => rt.fulfill({status: 200, contentType: "application/json", body: '{"valid":false}'}));
-    await page.route("**/api/v2/audit", (rt) => rt.fulfill({status: 503, contentType: "application/json", body: '{"detail":"audit store down"}'}));
+    await page.route("**/api/v2/audit?limit=1", (rt) => rt.fulfill({status: 503, contentType: "application/json", body: '{"detail":"audit store down"}'}));
     try {
     await report();
     assert(await page.getAttribute("[data-chain]", "data-chain") === "false" && (await page.textContent("[data-chain]")).includes("audit store down"), "chain failure hidden");
@@ -1635,7 +1635,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert((await page.textContent("#rp-verdict")).startsWith("Not fully verified"), "headline");
     } finally {
       await page.unroute("**/api/v2/verify");
-      await page.unroute("**/api/v2/audit");
+      await page.unroute("**/api/v2/audit?limit=1");
     }
   });
 
@@ -1664,8 +1664,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const card = page.locator('section[aria-labelledby="rp-aud"]');
     await card.locator("tbody tr").first().waitFor();
     const at = await card.textContent();
-    assert(at.includes(audit.chain_valid ? "new entries verified" : "chain NOT valid"), "chain pill");
-    assert(at.includes("the entries appended since the last check verified"), "chain wording");
+    assert(at.includes(audit.chain_valid ? "chain valid" : "chain NOT valid"), "chain pill");
+    assert(at.includes("the hash of every entry and its link to the entry before it"), "chain wording");
   });
 
   await check("reports: Verify an evidence pack shows the server's answer, and valid: false is Not verified", async () => {

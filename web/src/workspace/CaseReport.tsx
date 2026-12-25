@@ -2,9 +2,9 @@
 // a verification section the server answers when the report is opened. Print gives a PDF; "Download JSON" saves the data shown.
 import {Fragment, useEffect, useRef, useState, type ReactNode} from "react";
 import {money, saveJson} from "../lib/alerts";
-import {NOTICE, actorOf, enc, entryText, voidedSeqs, voidLabel, words} from "../lib/cases";
+import {NOTICE, actorOf, enc, entryText, voidReasons, voidLabel, words} from "../lib/cases";
 import {fixed} from "../lib/transactions";
-import {allVerified, chainVerdict, errOf, gather, notesOf, okOf, packVerdict, reason, relationships, reportData, reportLedger, roleText, seedsOf, stamp, type Gathered} from "../lib/reports";
+import {allVerified, chainVerdict, errOf, gather, notesOf, okOf, packVerdict, reason, relationships, reportData, roleText, seedsOf, stamp, type Gathered} from "../lib/reports";
 import {cyStyle, loadCytoscape} from "../lib/cytoscape";
 import {hashOf, snapshot} from "../lib/network";
 import {Body, Legend} from "./Assistant";
@@ -49,8 +49,8 @@ export default function CaseReport({id}: {id: string}) {
     : <div className="banner err" role="alert">{R.error}</div>;
 
   const {d, alerts, txns, packs, narr, audit, verify} = R, inv = d.investigation;
-  const ledger = reportLedger(audit, inv, alerts, d.audit_entries || []);
-  const chain = chainVerdict(audit), voided = voidedSeqs(ledger);
+  const ledger: any[] = d.audit_entries || [];
+  const chain = chainVerdict(audit), voided = voidReasons(ledger);
   const verdicts = alerts.map((_, i) => packVerdict(packs[i], verify[i]));
   const allOk = allVerified(chain, verdicts);
   const {roles, near} = relationships(alerts, txns);
@@ -128,10 +128,10 @@ export default function CaseReport({id}: {id: string}) {
       <section className="rp-s" aria-labelledby="rp9"><h3 id="rp9">9. Audit history</h3>
         <div className="table-wrap"><table aria-label="Audit history"><thead><tr><th scope="col" className="r">Seq</th><th scope="col">Time</th><th scope="col">Entry</th><th scope="col">By</th><th scope="col">Hash</th></tr></thead>
           <tbody>{ledger.map((e) => (
-            <tr key={e.seq}><td className="r num">{e.seq}</td><td className="mono small">{stamp(e.at)}</td>
-              <td>{entryText(e)} <span className="small muted mono">{e.case_id || e.alert_id || ""}</span>{voidLabel(voided, e.seq) && <> <b>{voidLabel(voided, e.seq)}</b></>}</td>
+            <tr key={e.hash}><td className="r num">{e.seq}</td><td className="mono small">{stamp(e.at)}</td>
+              <td>{entryText(e)} <span className="small muted mono">{e.case_id || e.alert_id || ""}</span>{voidLabel(voided, e) && <> <b>{voidLabel(voided, e)}</b></>}</td>
               <td>{actorOf(e) || "system"}</td><td className="mono small hash">{e.hash}</td></tr>))}</tbody></table></div>
-        <p className="src">{okOf(audit) ? "Entries of this case and its alerts from GET /api/v2/audit." : `GET /api/v2/audit failed (${errOf(audit)}); showing the case's own entries.`} Comment texts enter the ledger as SHA-256 hashes.</p></section>
+        <p className="src">Entries of this case and its alerts, and deletes of its files, from GET /api/v2/investigations/{"{id}"}. Comment texts enter the ledger as SHA-256 hashes.</p></section>
 
       <section className="rp-s rp-verify" aria-labelledby="rp10" id="rp-verify"><h3 id="rp10">10. Verification (checked at render time)</h3>
         <p className={`rp-v ${chain.ok ? "ok" : "bad"}`} data-chain={String(chain.ok)}><b>{chain.ok ? "Chain valid" : "Not verified"}</b> · {chain.text}</p>

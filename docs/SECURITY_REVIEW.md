@@ -176,12 +176,27 @@ static files, which need no key.
 
 ## 5. The audit log
 
-Every review, triage and case action is appended to a hash-chained log (`crates/rusetect/src/review.rs`);
-`verify_chain` detects an edited entry, and `GET /v2/audit` returns a page of entries with `chain_valid`: entries appended since the last check
-verified (plus the checked prefix's last hash); the full chain is verified by tests and `verify_chain`. Live decisions also
-append to a hash-chained ledger, and assess results are signed with Ed25519 (`/v2/keys/public`, `/v2/verify`).
-Residual: the chain is unsigned SHA-256 and not anchored outside the server, so someone who can write the store can
-rewrite it and recompute every hash; with Redis, `allow` ledger entries are not chained (`docs/THREAT_MODEL.md`).
+Every review, triage and case action is appended to a hash-chained log (`crates/rusetect/src/review.rs`), and so are live
+decisions other than `allow`. With Redis the log is stored before the request is answered and shared by every instance
+(`crates/rusetect-server/src/audit.rs`; [live.md](live.md), "The audit log"). Each process run has its own chain. With
+every write the server stores the end of its chain, signed with `RUSETECT_SIGNING_KEY`. `GET /v2/audit` answers
+`chain_valid` after checking every entry's hash, its link, its place in the index and the signed end of each chain. An entry
+that was edited, deleted or cut off makes it `false`, also when all hashes were computed again
+(`a_changed_audit_store_is_not_valid`, `tests/live.rs`). Assess results and evidence packs are signed with Ed25519 too
+(`/v2/keys/public`, `/v2/verify`). After a key change the old public key in `RUSETECT_SIGNING_PUBLIC_KEYS_PREVIOUS` keeps old
+heads and packs verifiable (`audit_heads_signed_with_an_earlier_key_still_verify`).
+
+Residual:
+
+* Someone with write access to Redis and the signing key can rewrite the log. It is not anchored outside the server.
+* An old copy of the whole log, or a log without its newest chains, passes on a server that never saw the newer entries.
+* If the process ends while Redis is down, or is killed, its entries that are not stored yet are lost (`/api/health`
+  `audit.unsaved`). A normal stop stores them first.
+* An evidence pack leaves out audit entries that do not match their own hash and names their places. An entry changed together
+  with its hash is found only by `GET /api/v2/audit`.
+* The entries keep analyst names and assignees, and never expire.
+* `allow` decisions and unscored events are not in this log, only in `live:ledger`, which is not chained and is trimmed.
+* Memory mode and the demo keep the log in the process and sign no chain end.
 
 ## 6. `cargo audit`
 

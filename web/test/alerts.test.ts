@@ -105,8 +105,8 @@ describe("decide", () => {
 });
 
 describe("timeline and triage", () => {
-  it("labels an entry an alert_action_void entry names, with its reason", () => {
-    const rows = timelineRows([{seq: 1, type: "analyst_action"}, {seq: 2, type: "analyst_action"}, {seq: 3, type: "alert_action_void", voided_seqs: [2], reason: "stale_alert_version"}]);
+  it("labels an entry an alert_action_void entry names, with its reason, and not another process's entry with the same seq", () => {
+    const rows = timelineRows([{seq: 2, hash: "a", type: "analyst_action"}, {seq: 2, hash: "b", type: "analyst_action"}, {seq: 3, hash: "c", type: "alert_action_void", voids: ["b"], voided_seqs: [2], reason: "stale_alert_version"}]);
     expect(rows.map((r) => r.voided)).toEqual([null, "voided (stale_alert_version)", null]);
   });
   it("sends only what changed", () => {

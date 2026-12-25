@@ -167,11 +167,11 @@ export function review(id: string, action: string, note: string, version: number
   return api(`/v2/alerts/${encodeURIComponent(id)}/review`, {method: "POST", body: {action, note, expected_version: version}});
 }
 
-type LedgerEntry = {seq?: number; type?: string; voided_seqs?: number[]; reason?: string};
+type LedgerEntry = {hash?: string; type?: string; voids?: string[]; reason?: string};
 
-/** Ledger seq -> void reason, for every entry an `alert_action_void` entry voided. */
-export const voidedSeqs = (entries: LedgerEntry[]) =>
-  new Map(entries.flatMap((e) => (e.type === "alert_action_void" ? e.voided_seqs || [] : []).map((q) => [q, e.reason] as const)));
+/** Ledger entry hash -> void reason, for every entry an `alert_action_void` entry voided. By hash: entries of several server processes can share a seq. */
+export const voidReasons = (entries: LedgerEntry[]) =>
+  new Map(entries.flatMap((e) => (e.type === "alert_action_void" ? e.voids || [] : []).map((h) => [h, e.reason] as const)));
 
 /** The warning to show when a block went out but its published record was not saved on the alert, else null. */
 export const publishWarning = (alert: {warning?: string} | null | undefined) => alert?.warning === "published_record_not_saved"

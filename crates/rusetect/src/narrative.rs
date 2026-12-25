@@ -30,8 +30,13 @@ fn s_alert(id: &str) -> Value {
 fn s_txn(id: &str) -> Value {
     json!({"kind": "transaction", "id": id})
 }
-fn s_ledger(seq: &Value) -> Option<Value> {
-    seq.as_u64().map(|n| json!({"kind": "ledger", "seq": n}))
+/// A ledger source: the entry's seq, and its hash, since entries of several server processes can share a seq.
+fn s_ledger(seq: &Value, hash: &Value) -> Option<Value> {
+    let mut s = json!({"kind": "ledger", "seq": seq.as_u64()?});
+    if hash.is_string() {
+        s["hash"] = hash.clone();
+    }
+    Some(s)
 }
 
 fn money(v: &Value) -> String {
@@ -148,7 +153,7 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
     }).collect();
     let mine: BTreeSet<&str> = als.iter().map(|a| a.id.as_str()).collect();
     let history: Vec<&Value> = case["history"].as_array().into_iter().flatten().collect();
-    let opened: Vec<Value> = history.iter().filter(|h| h["action"] == "opened").filter_map(|h| s_ledger(&h["ledger_seq"])).collect();
+    let opened: Vec<Value> = history.iter().filter(|h| h["action"] == "opened").filter_map(|h| s_ledger(&h["ledger_seq"], &h["ledger_hash"])).collect();
     let all_txn = |f: &dyn Fn(&Al) -> bool| -> Vec<Value> { als.iter().filter(|a| f(a)).flat_map(|a| a.both()).collect() };
     let mut d = Draft::default();
 
@@ -211,7 +216,7 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
         }
     }
 
-    // ---- timeline: payments by payment time, then ledger entries by sequence
+    // ---- timeline: payments by payment time, then ledger entries by time and sequence
     let mut by_time: Vec<&Al> = als.iter().collect();
     by_time.sort_by_key(|a| (py_str(&a.pay()["timestamp"]), a.id.clone()));
     for a in by_time {
@@ -221,23 +226,26 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
                       py_str(&p["payment_currency"]), a.side("from"), a.side("to"), py_str(&p["payment_format"]), a.id, py_str(&a.a["shown_decision"])),
               a.both().to_vec());
     }
-    let mut ledger: BTreeMap<u64, (Value, Option<&Al>)> = BTreeMap::new();
+    // the hash is in the key: entries of several server processes can share a seq
+    let key = |at: &Value, seq: u64, hash: &Value| (py_str(at), seq, hash.as_str().unwrap_or("").to_string());
+    let mut ledger: BTreeMap<(String, u64, String), (Value, Option<&Al>)> = BTreeMap::new();
     for a in &als {
         for e in &a.audit {
             if let Some(n) = e["seq"].as_u64() {
-                ledger.insert(n, ((*e).clone(), Some(a)));
+                ledger.insert(key(&e["at"], n, &e["hash"]), ((*e).clone(), Some(a)));
             }
         }
     }
     for h in &history {
         if let Some(n) = h["ledger_seq"].as_u64() {
-            ledger.insert(n, (json!({"seq": n, "at": h["at"], "type": "case_event", "analyst": h["analyst"], "action": h["action"]}), None));
+            ledger.insert(key(&h["at"], n, &h["ledger_hash"]),
+                          (json!({"seq": n, "hash": h["ledger_hash"], "at": h["at"], "type": "case_event", "analyst": h["analyst"], "action": h["action"]}), None));
         }
     }
     // entries an alert_action_void names stay in the chain but did not stand: the timeline says so
-    let voided: BTreeMap<u64, String> = als.iter().flat_map(|a| &a.audit).filter(|e| e["type"] == "alert_action_void")
-        .flat_map(|e| e["voided_seqs"].as_array().into_iter().flatten().filter_map(|q| Some((q.as_u64()?, py_str(&e["reason"]))))).collect();
-    for (n, (e, a)) in &ledger {
+    let voided: BTreeMap<&str, String> = als.iter().flat_map(|a| &a.audit).filter(|e| e["type"] == "alert_action_void")
+        .flat_map(|e| e["voids"].as_array().into_iter().flatten().filter_map(|h| Some((h.as_str()?, py_str(&e["reason"]))))).collect();
+    for ((_, _, hash), (e, a)) in &ledger {
         let at = py_str(&e["at"]);
         let text = match (e["type"].as_str().unwrap_or(""), a) {
             ("alert_opened", Some(a)) if e["context_band"].is_null() && e["ruleset"].is_null() =>
@@ -252,11 +260,11 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
             ("case_event", _) => format!("{at}: {} recorded case action \"{}\" on {case_id}.", py_str(&e["analyst"]), py_str(&e["action"]).replace('_', " ")),
             (t, a) => format!("{at}: ledger entry \"{}\"{}.", t.replace('_', " "), a.map(|a| format!(" for alert {}", a.id)).unwrap_or_default()),
         };
-        let text = match voided.get(n) {
+        let text = match voided.get(hash.as_str()) {
             Some(r) => format!("{} Voided ({r}): this action did not stand.", text),
             None => text,
         };
-        let mut s = vec![json!({"kind": "ledger", "seq": n})];
+        let mut s: Vec<Value> = s_ledger(&e["seq"], &e["hash"]).into_iter().collect();
         if let Some(a) = a {
             s.push(s_alert(&a.id));
         }
@@ -386,7 +394,7 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
 
     // ---- related evidence
     for a in &als {
-        let seqs: Vec<Value> = a.audit.iter().filter_map(|e| s_ledger(&e["seq"])).collect();
+        let seqs: Vec<Value> = a.audit.iter().filter_map(|e| s_ledger(&e["seq"], &e["hash"])).collect();
         d.say("related_evidence", "observed_fact", "fact.pack",
               format!("Evidence pack of alert {}: pack hash {}…, {} ({}).", a.id, &a.pack_hash[..a.pack_hash.len().min(16)], plural(seqs.len(), "ledger entry", "ledger entries"),
                       seqs.iter().map(|s| format!("seq {}", s["seq"])).collect::<Vec<_>>().join(", ")),
@@ -403,14 +411,14 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
     // ---- analyst conclusions: only what analysts wrote or decided
     for (i, c) in case["comments"].as_array().into_iter().flatten().enumerate() {
         let h = hash_obj(&c["text"]);
-        let seq = history.iter().find(|x| x["action"] == "comment" && x["detail"]["comment_hash"] == h.as_str()).and_then(|x| s_ledger(&x["ledger_seq"]));
+        let seq = history.iter().find(|x| x["action"] == "comment" && x["detail"]["comment_hash"] == h.as_str()).and_then(|x| s_ledger(&x["ledger_seq"], &x["ledger_hash"]));
         d.say("analyst_conclusions", "analyst_conclusion", "analyst.comment",
               format!("{} ({}): \"{}\"", py_str(&c["analyst"]), py_str(&c["at"]), py_str(&c["text"])),
               std::iter::once(json!({"kind": "comment", "case_id": case_id, "index": i})).chain(seq).collect());
     }
     let cl = &case["closure"];
     if cl["reason"].is_string() {
-        let seq = history.iter().rev().find(|x| x["action"] == "request_close").and_then(|x| s_ledger(&x["ledger_seq"]));
+        let seq = history.iter().rev().find(|x| x["action"] == "request_close").and_then(|x| s_ledger(&x["ledger_seq"], &x["ledger_hash"]));
         d.say("analyst_conclusions", "analyst_conclusion", "analyst.closure",
               format!("{} requested closure: \"{}\"{}.", py_str(&cl["requested_by"]), py_str(&cl["reason"]),
                       if cl["approved_by"].is_string() { format!("; approved by {}", py_str(&cl["approved_by"])) }
@@ -552,11 +560,13 @@ mod tests {
                           "alert_ids": ["A1"], "comments": [], "history": [], "closure": null});
         let mut a = pack("A1", "V1", "M", "2022-09-09 10:00", json!([]), json!([]));
         a["pack"]["audit_entries"] = json!([
-            {"seq": 1, "at": "t", "type": "analyst_action", "alert_id": "A1", "analyst": "x", "action": "approve_block", "status": "blocked"},
+            {"seq": 1, "at": "t", "hash": "h", "type": "analyst_action", "alert_id": "A1", "analyst": "x", "action": "approve_block", "status": "blocked"},
+            {"seq": 1, "at": "t", "hash": "of another process", "type": "analyst_action", "alert_id": "A1", "analyst": "y", "action": "hold", "status": "held"},
             {"seq": 2, "at": "t", "type": "alert_action_void", "alert_id": "A1", "voided_seqs": [1], "voids": ["h"], "reason": "stale_alert_version"}]);
         let n = build(&case, &[a], &[]);
-        let line = n["statements"].as_array().unwrap().iter().filter(|s| s["section"] == "timeline")
-            .map(|s| s["text"].as_str().unwrap()).find(|t| t.contains("approve_block")).unwrap().to_string();
-        assert!(line.contains("Voided (stale_alert_version)"), "{line}");
+        let line = |has: &str| n["statements"].as_array().unwrap().iter().filter(|s| s["section"] == "timeline")
+            .map(|s| s["text"].as_str().unwrap()).find(|t| t.contains(has)).unwrap().to_string();
+        assert!(line("approve_block").contains("Voided (stale_alert_version)"), "{}", line("approve_block"));
+        assert!(!line("\"hold\"").contains("Voided"), "an entry of another process with the same seq is kept and stands: {}", line("\"hold\""));
     }
 }

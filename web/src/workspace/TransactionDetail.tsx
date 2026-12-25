@@ -131,7 +131,7 @@ export function TransactionDetail({id}: {id: string}) {
         <ul className="log tl">
           <li><b>Payment</b> · <span className="mono small">{t.timestamp} UTC</span> · {money(t.amount, t.currency)} to <span className="mono">{t.to_account}</span></li>
           {tl.map(({e, voided}) => (
-            <li key={e.seq}><b>{words(e.type)}</b> · <span className="mono small">{e.at}</span>{e.analyst ? ` · ${e.analyst}` : ""}{e.action ? ` · ${words(e.action)}` : ""}{e.decision ? ` · ${e.decision}` : ""}
+            <li key={e.hash}><b>{words(e.type)}</b> · <span className="mono small">{e.at}</span>{e.analyst ? ` · ${e.analyst}` : ""}{e.action ? ` · ${words(e.action)}` : ""}{e.decision ? ` · ${e.decision}` : ""}
               {voided && <> <span className="pill p-bad">{voided}</span></>}<div className="small muted mono">ledger #{e.seq} · {String(e.hash ?? "").slice(0, 16)}…</div></li>))}
         </ul>
         <p className="src">{d.timeline_source ?? ""}</p>

@@ -421,7 +421,8 @@ async fn triage_and_investigations_enforce_roles_four_eyes_and_the_ledger() {
     assert_eq!(alerts.len(), 2);
     assert!(alerts.iter().all(|a| a["status"] == "open" && a["payment"]["to_account"] == "LM1"), "closing a case decides no payment: {alerts:?}");
     assert_eq!(alerts[0]["workflow"]["assignee"], "analyst.ravi");
-    assert_eq!(d["audit_entries"].as_array().unwrap().len(), seen.len(), "every action is in the ledger");
+    let of = |t: &str| d["audit_entries"].as_array().unwrap().iter().filter(|e| e["type"] == t).count();
+    assert_eq!((of("case_event"), of("alert_triage"), of("live_decision")), (seen.len(), 3, 2), "every action is in the ledger, with what happened to its alerts");
     let audit = ok(&app, "/api/v2/audit").await;
     assert_eq!(audit["chain_valid"], true);
     let entries = audit["entries"].as_array().unwrap();
