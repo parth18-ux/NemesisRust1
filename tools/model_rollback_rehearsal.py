@@ -86,7 +86,7 @@ def serve(root):
     env.update(HOST="127.0.0.1", PORT=str(port), RUSETECT_ROOT=root,
                RUSETECT_ANALYST_KEYS=json.dumps({secrets.token_hex(24): {"analyst": "rehearsal", "role": "viewer"}}),
                RUSETECT_SIGNING_KEY=base64.b64encode(secrets.token_bytes(32)).decode(),
-               RUSETECT_CONSORTIUM_SECRET=secrets.token_hex(32), RUSETECT_HASH_SALT=secrets.token_hex(16))
+               RUSETECT_CONSORTIUM_SECRET=secrets.token_hex(32), RUSETECT_HASH_SALT=secrets.token_hex(32))
     t0 = time.monotonic()
     srv = subprocess.Popen([BIN], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

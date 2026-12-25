@@ -8,7 +8,7 @@
    "bytes_uncompressed": 3031783420,
    "sha256_uncompressed": "3126afb8155e7c8815d62bc5370549a7b5ae6bf7dfe872b3cd7813e66a3d7ff5",
    "sha256_matches_hf_lfs_oid": true,
-   "stored_as": "scratch/data-hi-medium/HI-Medium_Trans.csv.gz",
+   "file": "HI-Medium_Trans.csv.gz",
    "stored_bytes": 715344393,
    "stored_sha256": "557d92a75e3c1314914ddf63a57a7c2215b927721166365e547352efce6c94a8",
    "note": "streamed into gzip -1; never written uncompressed",
@@ -20,7 +20,7 @@
    "sorted_by_ts": false
   },
   "sorted": {
-   "path": "scratch/data-hi-medium/hi_medium_sorted.csv.gz",
+   "file": "hi_medium_sorted.csv.gz",
    "bytes": 892206499,
    "sha256": "7d00dc6efc0c1db15f5114ee6fbb58e62060dc94f411beb42dc766449cca7c29",
    "made_by": "header renamed as the HI-Small sorted file; body = LC_ALL=C sort -s -t, -k1,1 -S 6G --parallel=4 --compress-program=gzip, then gzip -1",
@@ -33,7 +33,7 @@
   },
   "patterns": {
    "remote": "HI-Medium_Patterns.txt",
-   "path": "scratch/data-hi-medium/HI-Medium_Patterns.txt",
+   "file": "HI-Medium_Patterns.txt",
    "bytes": 2279574,
    "sha256": "d612cd7ed6f7761c0e36f3b788dfbae68aa0842c77145b192c777c22daba5c9f",
    "attempts": 2756,
@@ -60,7 +60,7 @@
  "hi_small": {
   "source": "https://huggingface.co/datasets/OsamaMIT/IBM-AML-HI-Small (time-sorted earlier, research/full_hi_eval.py)",
   "sorted": {
-   "path": "scratch/hismall/hi_small_sorted.csv.gz",
+   "file": "hi_small_sorted.csv.gz",
    "bytes": 118570154,
    "sha256": "5e849e9259bcc71a0f1bee5acdfce3ee7d7cf157fac210024fd50a2d5276a7f9",
    "header": "ts,fb,fa,tb,ta,amt_recv,cur_recv,amt_paid,cur_paid,fmt,y",
@@ -72,7 +72,7 @@
    "matches_full_hi_eval_docstring": true
   },
   "patterns": {
-   "path": "scratch/hismall/HI-Small_Patterns.txt",
+   "file": "HI-Small_Patterns.txt",
    "bytes": 323844,
    "sha256": "2c546b5ce6009e73851f0139af053cf845f08bf92f3bc82fe1eb937dec2ef39b",
    "attempts": 370,
@@ -82,7 +82,7 @@
  "saml_d": {
   "source": "Kaggle SAML-D, converted by research/samld_convert.py (raw file not local)",
   "converted": {
-   "path": "scratch/samld/samld_aml.csv.gz",
+   "file": "samld_aml.csv.gz",
    "bytes": 197886859,
    "sha256": "c24edfe279c43839f13768b57e19818f37d6d6a01778df2cd888b3060f740869",
    "header": "ts,fb,fa,tb,ta,amt_recv,cur_recv,amt_paid,cur_paid,fmt,y",
@@ -94,7 +94,7 @@
    "rows_match_research/out/transfer_samld.json": true
   },
   "types_sidecar": {
-   "path": "scratch/samld/samld_aml.csv.gz.types",
+   "file": "samld_aml.csv.gz.types",
    "bytes": 165233029,
    "sha256": "b4bf17e512642b2d949e7fb26c388dd160af2ba3307bef1f9455bb0fdd151691",
    "lines": 9504852,

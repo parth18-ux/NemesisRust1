@@ -1,13 +1,13 @@
 """Frozen-data design of decision entry 8ao (amendment to 8an): which rows screen, which freeze, which confirm.
 
-    python3 -I research/retrain_cohorts.py
+    RUSETECT_DATA=<folder> python3 -I research/retrain_cohorts.py
 
-Reads research/out/retrain_data_manifest.json (file paths, hashes, row counts, date ranges) and, from each time-sorted
-file it names, the timestamp column only (first field). No label, feature, score or model is read. Row ids are the
+Reads research/out/retrain_data_manifest.json (public sources, file names, hashes, row counts, date ranges) and, from each
+time-sorted file it names (looked up in the folder RUSETECT_DATA), the timestamp column only (first field). No label, feature, score or model is read. Row ids are the
 0-based data-line index of the time-sorted file, the `row` of research_dump. Prior use of HI-Medium and SAML-D intervals
 is checked against the committed results in research/out/. Writes research/out/retrain_cohorts.json.
 """
-import gzip, hashlib, json, os
+import gzip, hashlib, json, os, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "research", "out")
@@ -37,10 +37,15 @@ def span(ts, a, b):
 def main():
     M = json.load(open(os.path.join(OUT, "retrain_data_manifest.json")))
     files = {"hi_small": M["hi_small"]["sorted"], "hi_medium": M["hi_medium"]["sorted"], "saml_d": M["saml_d"]["converted"]}
+    data = os.environ.get("RUSETECT_DATA") or sys.exit(f"set RUSETECT_DATA to the folder with {', '.join(f['file'] for f in files.values())}")
+    paths = {k: os.path.join(data, f["file"]) for k, f in files.items()}
+    for k, path in paths.items():
+        if not os.path.isfile(path):
+            sys.exit(f"{path} not found: get it from {M[k]['source']}")
     ts = {}
     for k, f in files.items():
-        assert sha256(f["path"]) == f["sha256"], k
-        ts[k] = timestamps(f["path"])
+        assert sha256(paths[k]) == f["sha256"], k
+        ts[k] = timestamps(paths[k])
         assert len(ts[k]) == f["rows"] and all(a <= b for a, b in zip(ts[k], ts[k][1:])), k
         assert (ts[k][0], ts[k][-1]) == (f["ts_min"], f["ts_max"]), k
     hs, n_hs = ts["hi_small"], len(ts["hi_small"])

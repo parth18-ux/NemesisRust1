@@ -3,6 +3,7 @@
 //! Built from a template, not a language model: every sentence is traceable to a field in the evidence pack,
 //! nothing leaves the bank's servers, and the same inputs always give the same draft. Sections follow the parts of a
 //! Suspicious Transaction Report filed with FIU-IND; an analyst must review, edit and sign before anything is filed.
+use crate::context_rules::{context_to_rank, payment_rank};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -73,6 +74,17 @@ pub fn draft(pack: &Value, campaign: Option<&Value>, reporting_entity: &str) -> 
         let camp: BTreeSet<String> = cmp["alerts"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).filter(|x| x != me).collect();
         linked.extend(camp);
     }
+    // with Redis an alert keeps the context band, not the checks behind it; an unscored payment has neither
+    let band = c["band"].as_str().or(x["context_band"].as_str());
+    if grounds.is_empty() {
+        let model = if payment_rank(x["payment_decision"].as_str().unwrap_or("")) > 0 { "the payment model score and " } else { "" };
+        grounds.push(match (x["unscored"].as_str(), band.filter(|b| context_to_rank(b) > 0)) {
+            (Some(why), _) => format!("no payment score ({why}); raised by the account-takeover check alone"),
+            _ if x["raised_by_pramaan"] == true => "no rule fired and the payment score was in the allow band; raised by the account-takeover check alone".into(),
+            (_, Some(b)) => format!("raised by {model}the context checks (context band {b}; the checks that fired are not stored)"),
+            _ => "raised by the payment model score alone".into(),
+        });
+    }
     let victims = campaign.and_then(|c| c["victims"].as_array()).map(|v| v.len()).unwrap_or(0);
     let sections = json!({
         "A_reporting_entity": reporting_entity,
@@ -81,18 +93,14 @@ pub fn draft(pack: &Value, campaign: Option<&Value>, reporting_entity: &str) -> 
                             "currency": p["payment_currency"], "mode": p["payment_format"]}],
         "C_linked_accounts_and_alerts": {"alerts": linked, "campaign": campaign.map(|c| c["campaign_id"].clone()).unwrap_or(Value::Null),
                                          "victims_in_campaign": if victims > 0 { json!(victims) } else { Value::Null }},
-        "D_grounds_of_suspicion": if let (true, Some(why)) = (grounds.is_empty(), x["unscored"].as_str()) {
-            vec![format!("no payment score ({why}); raised by the account-takeover check alone")]
-        } else if grounds.is_empty() && x["raised_by_pramaan"] == true {
-            vec!["no rule fired and the payment score was in the allow band; raised by the account-takeover check alone".to_string()]
-        } else if grounds.is_empty() { vec!["no rule fired; raised by the payment model score alone".to_string()] } else { grounds.clone() },
+        "D_grounds_of_suspicion": grounds,
         "E_action_taken": if actions.is_empty() { vec!["no analyst action yet".to_string()] } else { actions },
         "F_attachments": {"evidence_pack_sha256": pack.get("pack_hash").cloned().unwrap_or(Value::Null), "ruleset": c.get("ruleset").cloned().unwrap_or(Value::Null),
                           "message_text": if c.get("redacted_text").map(|t| !t.is_null() && t != "").unwrap_or(false) { "redacted copy in the evidence pack" } else { "none or not consented" }},
     });
     let mut summary = format!("On {} account {} paid {} {} to {}. RuseTect raised '{}' (context band {}). Grounds: {}.",
         py_str(&p["timestamp"]), py_str(&p["from_account"]), py_str(&p["amount_paid"]), py_str(&p["payment_currency"]), py_str(&p["to_account"]),
-        py_str(&a["shown_decision"]), py_str(c.get("band").unwrap_or(&Value::Null)), grounds.iter().take(6).cloned().collect::<Vec<_>>().join("; "));
+        py_str(&a["shown_decision"]), band.unwrap_or("not checked"), grounds.iter().take(6).cloned().collect::<Vec<_>>().join("; "));
     if let Some(cmp) = campaign {
         summary += &format!(" The payment is part of campaign {} with {} linked alerts.", py_str(&cmp["campaign_id"]), py_str(&cmp["size"]));
     }

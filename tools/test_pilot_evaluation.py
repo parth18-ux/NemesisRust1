@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pilot_evaluate import evaluate, read_csv, read_replay
-from pilot_queue import METHODS, read_policy
+from pilot_queue import METHODS, load_events, read_policy
 
 
 class PilotEvaluationInputs(unittest.TestCase):
@@ -38,6 +38,13 @@ class PilotEvaluationInputs(unittest.TestCase):
         policy["reviews_per_utc_day"] = 1
         self.path.write_text(json.dumps(policy), encoding="utf-8")
         self.assertEqual(read_policy(self.path)[-1], 1)
+
+    def test_queue_needs_no_column_the_server_does_not_return(self):
+        head = "event_id,timestamp,review_group,served,amount_usd,velocity"
+        for extra, value in (("", ""), (",cascade", ",0.9")):
+            self.path.write_text(f"{head}{extra}\na,2026-01-01T10:00:00Z,first,0.7,100,2{value}\n", encoding="utf-8")
+            (_, (_, _, scores)), = load_events(self.path, date(2026, 1, 1), date(2026, 1, 2))
+            self.assertEqual(scores, (0.7, 100.0, 2.0))
 
     def test_a_payment_without_a_score_is_never_a_rusetect_review(self):
         rows = [("known", "allow", None), ("upi", "shadow_review", None)]
@@ -77,8 +84,8 @@ class PilotEvaluationInputs(unittest.TestCase):
 
     def test_freeze_policy_rejects_unterminated_quoted_score(self):
         self.path.write_text(
-            "event_id,timestamp,review_group,served,cascade,amount_usd,velocity\n"
-            'a,2026-01-01T10:00:00Z,first,0.75,0.75,0.75,"0.75',
+            "event_id,timestamp,review_group,served,amount_usd,velocity\n"
+            'a,2026-01-01T10:00:00Z,first,0.75,0.75,"0.75',
             encoding="utf-8",
         )
         result = subprocess.run([
