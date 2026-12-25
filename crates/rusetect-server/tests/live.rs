@@ -116,6 +116,33 @@ async fn valid_signature_is_accepted_and_a_replay_returns_the_stored_result() {
     assert_eq!(live["events"][0]["event_id"], "evt-1");
 }
 
+/// The band filter takes the documented values (verify, hold, block) and splits the queue by the shown decision, also for
+/// alerts whose stored display score calls every hold and recommended block "analyst hold"; that name still filters.
+#[tokio::test]
+async fn alert_band_filter_matches_the_shown_decision() {
+    let (app, _) = app();
+    let f = get(&app, "/api/v2/fixtures/mule").await;
+    for (i, amt) in f["deposits_inr"].as_array().unwrap().iter().enumerate() {
+        post(&app, "/api/v2/assess", json!({"timestamp": format!("2022-09-09 10:{i:02}"), "from_bank": "070", "from_account": format!("BF{i}"), "to_bank": "011",
+             "to_account": "BFM", "amount_paid": amt, "payment_currency": "Rupee", "payment_format": "ACH", "message": f["victim_message_for_V01"], "consent": i == 0})).await;
+    }
+    blocked_event(&app, "band").await;
+    let all = get(&app, "/api/v2/alerts").await["alerts"].as_array().unwrap().clone();
+    let ids = |keep: &dyn Fn(&Value) -> bool| all.iter().filter(|a| keep(a)).map(|a| a["alert_id"].clone()).collect::<Vec<_>>();
+    let mut n = 0;
+    for (band, shown) in [("hold", "Hold for analyst"), ("block", "Hold + recommend block"), ("verify", "Step-up verification")] {
+        let want = ids(&|a| a["shown_decision"] == shown);
+        assert!(!want.is_empty(), "the test needs an alert shown as {shown}: {all:?}");
+        let got = get(&app, &format!("/api/v2/alerts?band={band}")).await;
+        assert_eq!(got["alerts"].as_array().unwrap().iter().map(|a| a["alert_id"].clone()).collect::<Vec<_>>(), want, "band={band}");
+        n += want.len();
+    }
+    assert_eq!(n, all.len(), "every alert has exactly one band");
+    let stored = ids(&|a| a["assessed"]["risk_score"]["band"] == "analyst hold");
+    assert!(!stored.is_empty());
+    assert_eq!(get(&app, "/api/v2/alerts?band=analyst%20hold").await["total"], stored.len());
+}
+
 #[tokio::test]
 async fn bad_signature_and_stale_timestamp_are_refused() {
     let (app, shared) = app();

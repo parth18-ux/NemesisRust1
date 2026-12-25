@@ -948,13 +948,11 @@ fn alert_is_demo(a: &Value) -> bool {
     KEYS.demo_mode && a["event_id"].is_null()
 }
 
-/// The band of a shown decision, as the website names it (allow, verify, hold, block).
-fn alert_band(a: &Value) -> String {
-    if let Some(b) = a["assessed"]["risk_score"]["band"].as_str() {
-        return b.to_string();
-    }
+/// The band of a shown decision, as the website names it (allow, verify, hold, block). `block` is only the engine's
+/// recommendation ("Hold + recommend block"); the display score's own band never separates it from a hold.
+fn alert_band(a: &Value) -> &'static str {
     let d = a["shown_decision"].as_str().unwrap_or("").to_lowercase();
-    if d.starts_with("block") { "block" } else if d.starts_with("hold") { "hold" } else if d.starts_with("step") || d.starts_with("verify") { "verify" } else { "allow" }.into()
+    if d.contains("block") { "block" } else if d.starts_with("hold") { "hold" } else if d.starts_with("step") || d.starts_with("verify") { "verify" } else { "allow" }
 }
 
 fn alert_typology(a: &Value) -> String {
@@ -1036,7 +1034,7 @@ async fn v2_alerts(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Hash
             };
             let hits = al.into_iter().filter(|(a, _)| {
                 (text.is_empty() || hay(a).contains(&text))
-                    && f("band").is_none_or(|b| alert_band(a) == b)
+                    && f("band").is_none_or(|b| alert_band(a) == b || (b == "analyst hold" && a["assessed"]["risk_score"]["band"] == b)) // the display score's name, accepted before
                     && f("state").is_none_or(|x| wf(a, "state") == x || (x == "new" && wf(a, "state").is_empty()))
                     && f("priority").is_none_or(|x| if x == "none" { wf(a, "priority").is_empty() } else { wf(a, "priority") == x })
                     && f("assigned_to").is_none_or(|x| if x == "unassigned" { wf(a, "assignee").is_empty() } else { wf(a, "assignee") == x })

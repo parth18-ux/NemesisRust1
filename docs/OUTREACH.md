@@ -9,7 +9,7 @@ Indian law review any NDA, data terms or DPDP Act position before signing or rec
 >
 > Dear [NAME],
 >
-> I am building RuseTect, an open-source engine that scores payments for coordinated fraud and mule accounts
+> I am building RuseTect, an engine that scores payments for coordinated fraud and mule accounts
 > (collector accounts with many payers, rapid pass-through, split payments) and gives analysts a short, explained
 > evidence pack for each alert.
 >

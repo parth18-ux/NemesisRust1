@@ -4,7 +4,7 @@ Copy everything below the line into the agent chat.
 
 ---
 
-You are working on RuseTect, my open source scam payment and money mule detection system (FastAPI service, XGBoost and LightGBM models, trained and evaluated on public synthetic datasets). I am Parth Sharma, the sole author.
+You are working on RuseTect, my scam payment and money mule detection system (FastAPI service, XGBoost and LightGBM models, trained and evaluated on public synthetic datasets). I am Parth Sharma, the sole author.
 
 Before changing anything, read these files:
 1. README.md
