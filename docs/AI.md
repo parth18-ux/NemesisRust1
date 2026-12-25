@@ -574,7 +574,8 @@ whose models must have the `image` and `pdf` capabilities in the registry; a rou
 before any call with `422 {"code": "ai_route_capability", "detail": "... lacks [Pdf]"}`. `503 {"ai":"not_configured"}`
 without a multimodal route, `503 {"evidence":"not_configured"}` without storage, `422` with `detail.code`
 `ai_uploads_off` for every file while the flag above is off (after the role, nonce and `503` checks, before the body or
-the file is read), `404` for an id that is not stored.
+the file is read), `404` for an id that is not stored, `422 ai_file_too_large` for a file over 8 MB (R2 stores up to
+25 MB): nothing is sent.
 The answer is `{run_id, task: "evidence_extract", sha256, media_type, label: "extracted_unverified", statements,
 statements_dropped, limitations, provider, model, usage, ledger_seq, output_sha256}`. Each statement is `{id, type,
 text, label: "extracted_unverified", citations: [{kind: "upload", sha256, page, line, quote, verification}]}`, with
@@ -638,7 +639,8 @@ through `api_get` on the copilot's allowlist, plus `/v2/evidence/uploads/*` (upl
 AI-07 extraction of the file) only when `RUSETECT_AI_EVIDENCE_UPLOADS=1`, at most 12 reads, and ends with `draft_report`: titled sections of statements, each
 `{type, text, sources}` with `type` one of `fact`, `model_output`, `interpretation`, `recommendation`, plus
 `contradictions` (`{text, sources}`) and `missing_information` (strings). With the flag on, the request
-names the uploads linked to the case: those the upload store links to it and whose stored metadata names it. With it off
+names the uploads linked to the case: of the newest 200 that the upload store links to it, those whose stored metadata
+names it. With it off
 (the default) the request and the tool description name no upload or upload route, and an extraction saved earlier cannot
 be read.
 

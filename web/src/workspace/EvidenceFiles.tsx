@@ -56,7 +56,7 @@ export function FileRow({f, caseId, write, ai, canDelete, onDeleted}: {f: Meta; 
       if (r.kind === "gone") setGone(r.text); else setNote({ok: r.kind === "error" ? false : null, text: r.text});
     } finally { if (live.current) setBusy(""); }
   };
-  const download = () => run("Downloading…", async () => { const b = await getContent(f.sha256); if (live.current) saveBlob(fileName(f), b); });
+  const download = () => run("Downloading…", async () => { const b = await getContent(f, setBusy); if (live.current) saveBlob(fileName(f), b); });
   const remove = () => run("Deleting…", async () => { await deleteFile(f.sha256); if (!live.current) return; toast("Evidence file deleted"); await onDeleted(); });
   const ask = (e: FormEvent) => { e.preventDefault(); run("Reading the file with AI…", async () => {
     const q = question.trim(), got = await extract(f.sha256, q);
@@ -91,7 +91,7 @@ export function EvidenceFiles({caseId, me, onSaved}: {caseId: string; me: Me; on
   const [list, setList] = useState<FileList | null>(null);
   const [listErr, setListErr] = useState("");
   const [off, setOff] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const [note, setNote] = useState<Note>(null);
   const asked = useRef(0);
   const key = !!getKey();
@@ -120,9 +120,9 @@ export function EvidenceFiles({caseId, me, onSaved}: {caseId: string; me: Me; on
     const form = e.currentTarget, file = new FormData(form).get("file") as File, max = list?.limit_bytes;
     setNote(null);
     if (max && file.size > max) { setNote({ok: false, text: `This file is ${sizeText(file.size)}: at most ${sizeText(max)} can be uploaded.`}); return; }
-    setBusy(true);
+    setBusy("Uploading…");
     try {
-      const m = await uploadFile(file, caseId);
+      const m = await uploadFile(file, caseId, setBusy);
       if (!live.current) return;
       form.reset();
       toast("Evidence file uploaded");
@@ -132,10 +132,10 @@ export function EvidenceFiles({caseId, me, onSaved}: {caseId: string; me: Me; on
       if (!live.current) return;
       const r = evidenceError(x);
       if (r.kind === "off") setOff(r.text); else setNote({ok: false, text: r.text});
-    } finally { if (live.current) setBusy(false); }
+    } finally { if (live.current) setBusy(""); }
   };
 
-  const dis = !write || busy || !!off;
+  const dis = !write || !!busy || !!off;
   return (
     <div className="ef" id="ef">
       <h3>Files</h3>
@@ -145,7 +145,7 @@ export function EvidenceFiles({caseId, me, onSaved}: {caseId: string; me: Me; on
         <button className="btn primary" type="submit" disabled={dis}>{busy ? "Uploading…" : "Upload file"}</button></form>
       <p className="small muted" id="ef-role">{!write ? "Uploading, downloading and extracting need an analyst or supervisor key; deleting needs a supervisor key."
         : `${canDelete ? "" : "Deleting needs a supervisor key. "}Files are stored encrypted and deleted when they expire. File names are not kept.`}</p>
-      <div id="ef-msg" role="status" aria-live="polite">{off && <p className="banner">{off}</p>}<NoteLine n={note} /></div>
+      <div id="ef-msg" role="status" aria-live="polite">{off && <p className="banner">{off}</p>}{busy && <p className="small muted">{busy}</p>}<NoteLine n={note} /></div>
       {listErr && <p className="msg err" role="alert">The files of this case could not be listed. {listErr}</p>}
       {!!list?.unreadable && <p className="msg err">{list.unreadable} stored {list.unreadable === 1 ? "file" : "files"} of this case cannot be decrypted. Was the server's encryption key changed?</p>}
       {!off && !listErr && !!list?.files.length && !list.ai_extraction && <p className="banner" id="ef-ai-off">Extract with AI is off. {AI_OFF}</p>}

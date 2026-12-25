@@ -360,6 +360,14 @@ async fn evidence_uploads_store_serve_and_extract() {
     let sent = p.seen.lock().unwrap()[0].clone();
     assert!(sent.messages[1].parts.iter().any(|x| matches!(x, Part::Inline { media_type, .. } if media_type == "application/pdf")));
 
+    // a file larger than one that could be uploaded before R2: refused by name, before any call
+    let st = store(&dir, Some(key), 2 * FS_MAX).unwrap();
+    let big_sha = "d".repeat(64);
+    st.save(&json!({"sha256": big_sha, "media_type": "application/pdf"}), &vec![b' '; FS_MAX + 1]).unwrap();
+    let r = extract(&app, ANALYST, &big_sha, "Who signed?").await;
+    assert_eq!((r.status, &r.json()["detail"]["code"], p.seen.lock().unwrap().len()), (StatusCode::UNPROCESSABLE_ENTITY, &json!("ai_file_too_large"), 1));
+    st.remove(&big_sha).unwrap();
+
     // capability: a routed model without pdf is refused with the reason, before any call
     let p = install(&shared, false, answer(json!([])));
     let r = extract(&app, ANALYST, &pdf_sha, "Who signed?").await;

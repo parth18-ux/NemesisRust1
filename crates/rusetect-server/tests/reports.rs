@@ -5,7 +5,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rusetect_ai::mock::MockProvider;
 use rusetect_ai::{Part, Profile, Provider, Registry, Role, Router, Target};
-use rusetect_server::evidence::{FsStore, Uploads, FS_MAX};
+use rusetect_server::evidence::{FsStore, Uploads, FS_MAX, LIST_MAX};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
@@ -384,6 +384,20 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     let (s, v) = call(&app, "POST", "/api/v2/ai/reports", Some(ANALYST), Some(json!({"case_id": case, "kind": "timeline"}))).await;
     assert_eq!((s, &v["detail"]["code"]), (StatusCode::BAD_GATEWAY, &json!("round_limit")));
     assert!(format!("{:?}", p.seen.lock().unwrap()[0].messages).contains(&sha), "the linked upload is named without the ledger");
+    // a case with more files than its list shows: the report names as many
+    let up = shared.state.lock().unwrap().uploads.clone().unwrap();
+    let mut shas = vec![sha.clone()];
+    for i in 0..LIST_MAX {
+        let meta = json!({"sha256": format!("{i:064x}"), "case_id": case, "uploaded_at": chrono::Utc::now().to_rfc3339()});
+        up.save(&meta, b"x").unwrap();
+        up.link(&meta, Some(&case)).unwrap();
+        shas.push(format!("{i:064x}"));
+    }
+    let p = mock((0..20).map(|_| vec![Part::Text { text: "thinking".into() }]).collect());
+    install(&shared, &p);
+    assert_eq!(call(&app, "POST", "/api/v2/ai/reports", Some(ANALYST), Some(json!({"case_id": case, "kind": "timeline"}))).await.0, StatusCode::BAD_GATEWAY);
+    let first = format!("{:?}", p.seen.lock().unwrap()[0].messages);
+    assert_eq!(shas.iter().filter(|s| first.contains(*s)).count(), LIST_MAX);
 
     // with Redis: stored at ai:report:{id} with the configured TTL; another instance reads and decides it
     if let Some(redis) = RedisServer::start() {

@@ -196,9 +196,9 @@ Every environment variable the code reads, from
 `grep -rhoE '(var|var_os|option_env!|rev_of|env)\("[A-Z][A-Z0-9_]*"' --include=*.rs crates api | sort -u`.
 Rerun it after adding a variable. It misses names read through a constant: `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `RUSETECT_AI_SELFHOSTED_*` (`KEY_VARS` and the constants in `crates/rusetect-ai/src/config.rs`) and
-`RUSETECT_AI_DAILY_TOKENS` (`crates/rusetect-server/src/ai_ops.rs`) and the `RUSETECT_UPLOAD_*` names (constants in
-`crates/rusetect-server/src/evidence.rs`), listed below. Defaults are named where the code sets them, not copied here. `check_config`
-(`crates/rusetect-server/src/lib.rs`) refuses to start on a missing production secret or an unusable Redis URL.
+`RUSETECT_AI_DAILY_TOKENS` (`crates/rusetect-server/src/ai_ops.rs`) and the `RUSETECT_UPLOAD_*` and `RUSETECT_R2_*` names
+(constants in `crates/rusetect-server/src/evidence.rs`), listed below. Defaults are named where the code sets them, not
+copied here. `check_config` (`crates/rusetect-server/src/lib.rs`) refuses to start on a missing production secret or an unusable Redis URL.
 
 | Variable | Default when unset | Purpose (where read) |
 |---|---|---|
@@ -206,7 +206,7 @@ Rerun it after adding a variable. It misses names read through a constant: `OPEN
 | `CORS_ORIGINS` | `*` (any origin) | **security-relevant**: comma-separated origins allowed by CORS; set it for any real deployment (`build_app`, `lib.rs`) |
 | `HOST` | `0.0.0.0` | listen address when `--host` is not given (`main.rs`) |
 | `PORT` | `8000` | listen port when `--port` is not given (`main.rs`) |
-| `VERCEL` | unset | set by Vercel; when present the server trusts `X-Forwarded-For` like `RUSETECT_TRUST_PROXY=1` (`TRUST_PROXY`, `lib.rs`) |
+| `VERCEL` | unset | set by Vercel; when present the server trusts `X-Forwarded-For` like `RUSETECT_TRUST_PROXY=1` (`TRUST_PROXY`, `lib.rs`), and a download over 4 MB must be asked for in ranges (`422 range_required`; `content`, `evidence.rs`) |
 | `PARTITION` | `0` | worker partition when `--partition` is not given (`bin/worker.rs`) |
 | `RUSETECT_ANALYST_KEYS` | none: start-up refused unless `RUSETECT_DEMO=1` | JSON `{key: {analyst, role}}` for the review desk (`security.rs`) |
 | `RUSETECT_SIGNING_KEY` | per-process key, health reports `ephemeral`; required with analyst keys | base64 32-byte Ed25519 seed for signed verdicts and evidence packs (`Signer::from_env`, `security.rs`) |
@@ -217,7 +217,7 @@ Rerun it after adding a variable. It misses names read through a constant: `OPEN
 | `REDIS_URL` | memory store | `redis://` or `rediss://` URL of the durable store; used first (`Live::from_env`, `live.rs`); also the workers' Redis (`bin/worker.rs`, `bin/replay.rs`, default there in code) |
 | `KV_URL` | memory store | Vercel/Upstash `rediss://` URL, used when `REDIS_URL` is unset or empty (`Live::from_env`) |
 | `UPSTASH_REDIS_REST_URL`, `KV_REST_API_URL` | not used for storage | only detected, to explain in `store.note` that the Redis URL is missing (`Live::from_env`) |
-| `RUSETECT_REDIS_PREFIX` | `rusetect:` | key namespace in Redis (`Live::from_env`) |
+| `RUSETECT_REDIS_PREFIX` | `rusetect:` | key namespace in Redis, and in the R2 bucket of evidence uploads (`key_prefix`, `live.rs`) |
 | `RUSETECT_ALERT_INDEX` | off | `1` enables indexed alert reads; only once every writer records changes (section 5, `Live::from_env`) |
 | `RUSETECT_LIVE_POOL` | in code (`live.rs`, from the CPU count) | how many webhook requests do Redis work at once (section 8) |
 | `RUSETECT_MAX_EVENTS` | in code (`MEM_EVENTS`, `live.rs`) | events the memory-mode idempotency store holds before it refuses (`503`) |
@@ -234,9 +234,11 @@ Rerun it after adding a variable. It misses names read through a constant: `OPEN
 | `RUSETECT_AI_ALLOW_PII` | none: every provider gets redacted text | comma-separated providers that may see identifiers unredacted (`redact_for`, `copilot.rs`); with `RUSETECT_AI_EVIDENCE_UPLOADS=1`, evidence extraction sends a PDF or image only when every provider on the multimodal route is listed (docs/EVIDENCE_UPLOADS.md) |
 | `RUSETECT_AI_EVIDENCE_UPLOADS` | off: no uploaded file or extraction is sent to an AI provider | exactly `1` lets evidence extraction send uploads and AI reports read saved extractions (`ai_uploads`, `evidence.rs`). Set it only after the bank's legal and privacy sign-off (docs/EVIDENCE_UPLOADS.md, decision 3) |
 | `RUSETECT_UPLOAD_DIR` | none | evidence uploads on the filesystem in this directory (created mode 0700); takes precedence over `RUSETECT_UPLOAD_STORE` (`evidence::from_env`) |
-| `RUSETECT_UPLOAD_STORE` | none | `redis` keeps evidence uploads in the live store's Redis (`{prefix}evidence:*`, files up to 4 MB), for Vercel. With neither this nor `RUSETECT_UPLOAD_DIR` uploads answer `503 {"evidence":"not_configured"}` |
+| `RUSETECT_UPLOAD_STORE` | none | `redis` keeps evidence uploads in the live store's Redis (`{prefix}evidence:*`, files up to 4 MB). `r2` keeps them in a private Cloudflare R2 bucket (`{prefix}evidence/*`, files up to 25 MB) and needs the four `RUSETECT_R2_*` variables; it was never run against real R2 (set-up steps: docs/EVIDENCE_UPLOADS.md), and `RUSETECT_DEMO=1` refuses it: uploads stay off, with one stderr line. Any other value does the same. With neither this nor `RUSETECT_UPLOAD_DIR` uploads answer `503 {"evidence":"not_configured"}` |
+| `RUSETECT_R2_ENDPOINT`, `RUSETECT_R2_BUCKET` | none: with `RUSETECT_UPLOAD_STORE=r2` uploads stay off, with one stderr line | the R2 address of the account, `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` without the bucket (https only, except to this machine), and the bucket's name (`r2_client`, `evidence.rs`) |
+| `RUSETECT_R2_ACCESS_KEY_ID`, `RUSETECT_R2_SECRET_ACCESS_KEY` | the same | **secret**: an R2 API token limited to that bucket, with object read and write; never logged. To rotate: make a new token, change both variables, deploy again, then delete the old token |
 | `RUSETECT_UPLOAD_KEY` | none: with storage configured, uploads and reads are refused (`503` `upload_key_missing`) | **secret**: 32 bytes, standard base64 (`openssl rand -base64 32`), the AES-256-GCM key for uploads at rest; never logged. Rotating it makes earlier uploads unreadable (they fail their integrity check); delete them or let them expire |
-| `RUSETECT_UPLOAD_TTL_DAYS` | `DEFAULT_TTL_DAYS` (`evidence.rs`) | days an upload is kept: the Redis TTL, or file age on the filesystem (swept at start-up, on every upload and on access). A value that is not a whole number from 1 is logged once and the default is used |
+| `RUSETECT_UPLOAD_TTL_DAYS` | `DEFAULT_TTL_DAYS` (`evidence.rs`) | days an upload is kept: the Redis TTL, or file age on the filesystem (swept at start-up, on every upload and on access) and on R2 (on access, and at most hourly during an upload; change the bucket's lifecycle rule with it). A value that is not a whole number from 1 is logged once and the default is used |
 | `RUSETECT_ROOT` | repository found from the working directory or binary, else the embedded copy (`ensure_root`) | folder with `service/models` and pages (`paths.rs`) |
 | `RUSETECT_HISTORY_GLOB` | none: no full account history | IBM HI-Small CSV files for full console history (`full_history_rows`, `lib.rs`) |
 | `VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA` | `unknown` | build commit reported as `commit` in `/api/health`; build-time value first, then run time (`build_commit`, `lib.rs`). On GitHub `pull_request` CI runs `GITHUB_SHA` is the merge commit, not the PR head |
