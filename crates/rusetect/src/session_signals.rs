@@ -104,7 +104,8 @@ pub fn attack_chain(events: &[Event]) -> Value {
             let (mut k, t0) = (1usize, e.minute);
             let mut path = vec![e.kind.clone()];
             for f in &ev[i + 1..] {
-                if f.minute - t0 > window {
+                // saturating: a caller may send any i64 as the minute
+                if f.minute.saturating_sub(t0) > window {
                     break;
                 }
                 if k < seq.len() && f.kind == seq[k] {
@@ -218,6 +219,8 @@ mod tests {
         assert!(attack_chain(&rev)["chain"].is_null());
         assert_eq!(attack_chain(&[ev("new_device", 0), ev("new_payee", 20), ev("transfer", 30)])["chain"], "short");
         assert!(attack_chain(&[ev("new_device", 0), ev("new_payee", 20), ev("transfer", 300)])["chain"].is_null());
+        // the two ends of i64 are no window at all: their difference must not wrap round to a small one
+        assert!(attack_chain(&[ev("new_device", i64::MIN), ev("new_payee", i64::MAX - 1), ev("transfer", i64::MAX)])["chain"].is_null());
     }
 
     #[test]

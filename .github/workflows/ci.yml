@@ -20,7 +20,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # ML-01 verifier checks the pinned historical reference commit.
+          fetch-depth: 0 # ML-01 verifier checks the pinned historical reference commit; the secret scan reads all history.
+
+      # Release binaries, each checked against its sha256 here. A new version needs its new hash.
+      - name: Assurance tools (gitleaks, cargo-deny, cargo-cyclonedx)
+        run: |
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          get() { curl -sSfL --retry 3 -o "$2" "https://github.com/$1/$2" && echo "$3  $2" | sha256sum -c - && tar xf "$2" "${@:4}"; }
+          get gitleaks/gitleaks/releases/download/v8.30.1 gitleaks_8.30.1_linux_x64.tar.gz \
+              551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb gitleaks
+          get EmbarkStudios/cargo-deny/releases/download/0.22.3 cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz \
+              f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c --strip-components=1
+          get CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-0.5.10 cargo-cyclonedx-x86_64-unknown-linux-gnu.tar.xz \
+              2e4ef64a53c0a38d4b7d805c593b5f47ecd29821e98d81e484d03abaa0edb95f --strip-components=1
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      # Before anything is built, so that only the repository's own files are read. --redact: a finding is never printed.
+      # The test values it flags by mistake are in .gitleaks.toml.
+      - name: No secrets in the tree or its history
+        run: |
+          gitleaks dir --redact --no-banner -v .
+          gitleaks git --redact --no-banner -v .
 
       - name: Rust toolchain
         run: |
@@ -48,6 +68,10 @@ jobs:
           ignores=$(python3 -I tools/audit_exceptions.py)
           cargo audit -D warnings $ignores
 
+      # deny.toml: MIT, Apache or BSD, with every exception named; crates.io only. -D warnings: a stale exception fails too.
+      - name: Dependency licences and sources
+        run: cargo deny check -D warnings licenses sources
+
       - name: Generated research pages match their sources
         run: |
           python3 -I research/build_report.py
@@ -72,6 +96,17 @@ jobs:
           if grep -q "redis-server not installed" test.log; then echo "Redis tests were skipped"; exit 1; fi
         shell: bash -o pipefail {0}
 
+      # The root crate depends on every other, so its list holds all crates of the server.
+      # After the tests: one of them reads every .json file in the tree.
+      - name: SBOM (CycloneDX)
+        run: cargo cyclonedx --format json --override-filename sbom
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.json
+          if-no-files-found: error
+
   # The web UI (web/: React and TypeScript on Vite). Its build output in service/static/assets/ui/ is committed, so the server
   # embeds it and no deployment needs Node; this job checks that the committed files are exactly what the sources build.
   ui:
@@ -87,6 +122,14 @@ jobs:
           node-version: "22.23.5"
       - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=low
+      # what ships to the browser; the build tools are development dependencies
+      - name: Licences of the production dependencies are MIT, Apache or BSD
+        run: |
+          node -e '
+            const all = Object.entries(require("./package-lock.json").packages).filter(([name, p]) => name && !p.dev);
+            const bad = all.filter(([, p]) => !/^(MIT|Apache-2\.0|BSD-[23]-Clause)$/.test(p.license));
+            console.log(all.length + " packages");
+            if (!all.length || bad.length) { console.error("not allowed:", bad.map(([name, p]) => name + " " + p.license)); process.exit(1); }'
       - run: npm test
       - run: npm run build
       - name: The committed build matches the sources

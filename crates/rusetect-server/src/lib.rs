@@ -34,6 +34,8 @@ pub mod intel;
 pub mod intel_query;
 pub mod live;
 pub mod openapi;
+#[cfg(test)]
+mod props;
 pub mod reports;
 pub mod runs;
 pub mod s3;
