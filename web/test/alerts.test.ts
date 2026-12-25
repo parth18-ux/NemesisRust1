@@ -3,8 +3,10 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, replyError, reset} from "./setup";
 import {setKey} from "../src/lib/api";
-import {appendRows, caseMap, decide, decisionMessage, listPath, nextSort, reviewGate, timelineRows, toRow, triageBody, versionOf, PAGE} from "../src/lib/alerts";
+import {COLS, NO_FILTERS, STATUSES, appendRows, changeText, decide, decisionMessage, listPath, nextSort, queueQuery, readQueue, reviewGate, timelineRows, toRow, triageBody, versionOf, PAGE} from "../src/lib/alerts";
 import {PackView} from "../src/workspace/Evidence";
+import {readFileSync} from "node:fs";
+import {fileURLToPath} from "node:url";
 
 beforeEach(reset);
 
@@ -19,7 +21,7 @@ const alert = (o: any = {}) => ({alert_id: "A1", status: "open", actions: [], bl
 describe("row mapping", () => {
   it("maps the alert's fields, the typology motifs and the open case", () => {
     const r = toRow(alert({shown_decision: "hold", event_id: "E9", assessed: {risk_score: {score: 71, band: "hold"}, payment: {reasons: [{motifs: ["fan_in", "pass_through"]}, {motifs: ["fan_in"]}]}},
-      workflow: {assignee: "ana", state: "in_progress", priority: "high"}}), {A1: "INV-1"});
+      workflow: {assignee: "ana", state: "in_progress", priority: "high"}, case_id: "INV-1"}));
     expect([r.score, r.band, r.source, r.typology, r.entity, r.txn, r.assignee, r.state, r.prio, r.case]).toEqual([71, "hold", "live", "fan in, pass through", "0300:COLL01", "E9", "ana", "in_progress", "high", "INV-1"]);
   });
   it("shows the band the server's filter uses, not the display score's name", () => {
@@ -30,16 +32,31 @@ describe("row mapping", () => {
     const r = toRow(alert({shown_decision: "block payment"}));
     expect([r.score, r.band, r.source, r.txn, r.state]).toEqual([null, "block", "assess", "A1", "new"]);
   });
-  it("keeps open investigations' alerts only", () => {
-    expect(caseMap([{case_id: "I1", status: "open", alert_ids: ["A1"]}, {case_id: "I2", status: "closed", alert_ids: ["A2"]}])).toEqual({A1: "I1"});
-    expect(caseMap({investigations: [{case_id: "I3", alert_ids: ["A3"]}]})).toEqual({A3: "I3"});
+  it("an SLA is overdue past its due time, until the alert is final or its work is done", () => {
+    const over = (o: any, sla_due?: string) => toRow(alert({workflow: {sla_due, ...o.workflow}, status: o.status ?? "open"}), "2026-01-02T00:00:00Z").overdue;
+    expect([over({}, "2026-01-01T00:00:00Z"), over({}, "2026-01-03T00:00:00Z"), over({})]).toEqual([true, false, false]);
+    expect([over({status: "released"}, "2026-01-01T00:00:00Z"), over({workflow: {state: "done"}}, "2026-01-01T00:00:00Z")]).toEqual([false, false]);
   });
 });
 
 describe("queue", () => {
   it("asks the server for search, filters, sort and order; priority sorts as `priority`", () => {
-    const q = new URLSearchParams(listPath({q: " COLL01 ", band: "hold", status: "", state: "new", prio: "none", assignee: "unassigned"}, {key: "prio", dir: -1}).split("?")[1]);
+    const q = new URLSearchParams(listPath({...NO_FILTERS, q: " COLL01 ", band: "hold", status: "", state: "new", prio: "none", assignee: "unassigned"}, {key: "prio", dir: -1}).split("?")[1]);
     expect(Object.fromEntries(q)).toEqual({sort: "priority", order: "desc", limit: String(PAGE), q: "COLL01", band: "hold", state: "new", priority: "none", assigned_to: "unassigned"});
+  });
+  it("the address keeps filters, sort and pages, leaves out defaults, and ignores a bad sort or page", () => {
+    const at = (s: string) => readQueue(new URLSearchParams(s));
+    expect(queueQuery(at(""))).toBe("");
+    const q = "?q=COLL01&band=hold&assigned_to=unassigned&demo=true&sort=prio&order=asc&page=3";
+    expect(at(q)).toEqual({f: {...NO_FILTERS, q: "COLL01", band: "hold", assignee: "unassigned", demo: "true"}, sort: {key: "prio", dir: 1}, page: 3});
+    expect(queueQuery(at(q))).toBe(q);
+    expect(at("sort=nope&page=-4")).toMatchObject({sort: {key: "time", dir: -1}, page: 1});
+    expect(at("page=9999").page).toBe(20);
+    expect(COLS.findIndex(([k]) => k === "entity")).toBe(4);
+  });
+  it("offers every status the server can store", () => {
+    const src = ["rusetect-server/src/lib.rs", "rusetect/src/review.rs"].map((p) => readFileSync(fileURLToPath(new URL(`../../crates/${p}`, import.meta.url)), "utf8")).join("");
+    for (const s of STATUSES) expect(src).toContain(`"${s}"`);
   });
   it("first click sorts time, risk and priority descending, the rest ascending; a second click flips", () => {
     expect(nextSort({key: "id", dir: 1}, "score")).toEqual({key: "score", dir: -1});
@@ -96,6 +113,10 @@ describe("decide", () => {
     const m = decisionMessage(d, "hold");
     expect(m.ok).toBe(false);
     expect(m.text).toMatch(/Another analyst decided this alert.*block pending second approval.*bob \(approve block\)/);
+  });
+  it("says what a reload changed", () => {
+    expect(changeText(alert(), alert({status: "held", actions: [{analyst: "bob", action: "hold"}]}))).toBe("It is reloaded: status was open and is now held, version 0 is now 1. Last decision: bob (hold).");
+    expect(changeText(alert(), alert({actions: [{analyst: "bob", action: "triage"}]}))).toMatch(/status is still open, version 0 is now 1/);
   });
   it("a 409 whose reload fails throws the original error", async () => {
     reply(409, {detail: {code: "stale_alert_version", message: "stale", version: 1}});

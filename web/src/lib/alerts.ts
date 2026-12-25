@@ -1,11 +1,13 @@
 // Alert management (section F): data mapping and the review flow, kept apart from the components so Vitest can check them.
 // Ported from service/static/assets/js/alerts.js. Every number shown comes from the API response.
 import {api, ApiError, review, voidReasons, publishWarning} from "./api";
+import {SLA_MAX_ERROR, roleBlock, slaHours} from "./cases";
 
 export const PAGE = 25;
 export const PRIOS = ["critical", "high", "medium", "low"];
 export const STATES = ["new", "in_progress", "escalated", "done"];
-export const STATUSES = ["open", "held", "customer_verification", "block_pending_second_approval", "released", "blocked"];
+/** Every status the server stores on an alert: a new one, the review actions, the customer's answers and a duress hold. */
+export const STATUSES = ["open", "held", "customer_verification", "block_pending_second_approval", "cooling_off", "stopped_by_customer", "customer_reverified", "duress_hold", "released", "blocked"];
 export const BANDS = ["verify", "hold", "block"];
 export const REVIEW: Array<[string, string]> = [["hold", "Hold"], ["verify", "Ask customer to verify"], ["release", "Release"], ["approve_block", "Approve block"]];
 /** Table column key -> label. `sort` below maps a key to the server's sort parameter. */
@@ -19,9 +21,10 @@ export type Alert = Record<string, any>;
 export type Me = {analyst: string; role: string} | null;
 export type Row = {
   a: Alert; id: string; score: number | null; band: string; source: string; typology: string; entity: string; payer: string;
-  txn: string; time: string; assignee: string; status: string; state: string; prio: string; case: string;
+  txn: string; time: string; assignee: string; status: string; state: string; prio: string; case: string; slaDue: string; overdue: boolean;
 };
-export type Filters = {q: string; band: string; status: string; state: string; prio: string; assignee: string};
+export type Filters = {q: string; band: string; status: string; state: string; prio: string; assignee: string; demo: string};
+export const NO_FILTERS: Filters = {q: "", band: "", status: "", state: "", prio: "", assignee: "", demo: ""};
 export type Sort = {key: string; dir: 1 | -1};
 
 export const words = (s: unknown) => String(s ?? "").replace(/_/g, " ");
@@ -42,7 +45,10 @@ export const bandLabel = (band: string) => (band === "shadow_review" ? "not scor
 /** Verify, hold or block; a payment without a score is neither flagged nor allowed. */
 export const isFlagged = (band?: string) => !!band && band !== "allow" && band !== "shadow_review";
 
-export function toRow(a: Alert, caseOf: Record<string, string> = {}): Row {
+/** Released and blocked are final: the server takes no further decision. */
+export const isFinal = (a: Alert) => a.status === "released" || a.status === "blocked";
+
+export function toRow(a: Alert, now = new Date().toISOString()): Row {
   const as = a.assessed || {}, p = a.payment || {}, wf = a.workflow || {};
   const motifs = [...new Set<string>((as.payment?.reasons || []).flatMap((r: any) => r.motifs || []))];
   return {
@@ -50,28 +56,43 @@ export function toRow(a: Alert, caseOf: Record<string, string> = {}): Row {
     source: a.event_id ? "live" : "assess", typology: motifs.map(words).join(", "),
     entity: `${p.to_bank ?? "?"}:${p.to_account ?? "?"}`, payer: `${p.from_bank ?? "?"}:${p.from_account ?? "?"}`,
     txn: a.event_id || a.alert_id, time: p.timestamp || "", assignee: wf.assignee || "", status: a.status || "",
-    state: wf.state || "new", prio: wf.priority || "", case: caseOf[a.alert_id] || a.case_id || "",
+    state: wf.state || "new", prio: wf.priority || "", case: a.case_id || "",
+    slaDue: wf.sla_due || "", overdue: !!wf.sla_due && wf.sla_due < now && !isFinal(a) && wf.state !== "done",
   };
 }
 
+/** The dashboard's short list: the alerts with the newest payment time. */
+export const RECENT_ALERTS = "/v2/alerts?sort=time&order=desc&limit=8";
+
+/** Each filter's name in the server's query, used in the page's address too. */
+const PARAM: Record<keyof Filters, string> = {q: "q", band: "band", status: "status", state: "state", prio: "priority", assignee: "assigned_to", demo: "demo"};
+const KEYS = Object.keys(PARAM) as Array<keyof Filters>;
+const filterParams = (f: Filters) => KEYS.flatMap((k) => (f[k].trim() ? [[PARAM[k], f[k].trim()]] : []));
+
 /** The list URL: search, filters, sort and order are all the server's (the first page; `pages()` adds `offset` for the next). */
-export function listPath(f: Filters, s: Sort): string {
-  const p: Record<string, string> = {sort: SORT_PARAM[s.key] || s.key, order: s.dir > 0 ? "asc" : "desc", limit: String(PAGE)};
-  for (const [k, v] of [["q", f.q.trim()], ["band", f.band], ["status", f.status], ["state", f.state], ["priority", f.prio], ["assigned_to", f.assignee]]) if (v) p[k] = v;
-  return "/v2/alerts?" + new URLSearchParams(p);
+export const listPath = (f: Filters, s: Sort): string =>
+  "/v2/alerts?" + new URLSearchParams([["sort", SORT_PARAM[s.key] || s.key], ["order", s.dir > 0 ? "asc" : "desc"], ["limit", String(PAGE)], ...filterParams(f)]);
+
+/** The queue as its address keeps it: filters, sort and how many pages are loaded, so a filtered queue can be shared and Back returns to it. */
+export type Queue = {f: Filters; sort: Sort; page: number};
+export const PAGES_MAX = 20; // pages reloaded from an address, one request each
+export function readQueue(q: URLSearchParams): Queue {
+  const f = {...NO_FILTERS};
+  for (const k of KEYS) f[k] = q.get(PARAM[k]) ?? "";
+  const key = COLS.some(([k]) => k === q.get("sort")) ? q.get("sort")! : "time";
+  const dir = q.get("order") === "asc" ? 1 : -1;
+  return {f, sort: {key, dir}, page: Math.min(PAGES_MAX, Math.max(1, Math.floor(Number(q.get("page"))) || 1))};
+}
+/** The "?..." of an address; what is at its default is left out. */
+export function queueQuery({f, sort, page}: Queue): string {
+  const p = new URLSearchParams(filterParams(f));
+  if (sort.key !== "time" || sort.dir !== -1) { p.set("sort", sort.key); p.set("order", sort.dir > 0 ? "asc" : "desc"); }
+  if (page > 1) p.set("page", String(page));
+  return p.size ? "?" + p : "";
 }
 
 /** Time, risk and priority sort high or new first on a first click; the rest sort a to z. */
 export const nextSort = (cur: Sort, key: string): Sort => ({key, dir: cur.key === key ? (-cur.dir as 1 | -1) : ["time", "score", "prio"].includes(key) ? -1 : 1});
-
-/** Open investigations' alerts -> case id. */
-export function caseMap(invs: any): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const inv of Array.isArray(invs) ? invs : invs?.investigations || invs?.data || []) {
-    if (inv.status !== "closed") for (const id of inv.alert_ids || []) out[id] = inv.case_id;
-  }
-  return out;
-}
 
 /** Rows once by alert_id: offset paging while alerts arrive can repeat one. */
 export function appendRows(rows: Row[], more: Row[]): Row[] {
@@ -79,15 +100,13 @@ export function appendRows(rows: Row[], more: Row[]): Row[] {
   return rows.concat(more.filter((r) => !seen.has(r.id) && seen.add(r.id)));
 }
 
-export const canReview = (me: Me) => !me || me.role === "analyst" || me.role === "supervisor";
-
 /** What the review form shows: why decisions are off (final, wrong role), and whether this analyst already approved the block. */
 export function reviewGate(a: Alert, me: Me) {
   const approvals: string[] = a.block_approvals || [];
-  const final = a.status === "released" || a.status === "blocked";
+  const final = isFinal(a);
   const mine = !!me && approvals.includes(me.analyst);
   const why = final ? `This alert is final (${words(a.status)}); no further decision is taken.`
-    : !canReview(me) ? `Your role (${me!.role}) cannot decide alerts; an analyst or supervisor key can.` : "";
+    : roleBlock(me, "decide alerts");
   return {approvals, final, mine, why};
 }
 
@@ -108,7 +127,7 @@ export const lastDecider = (a: Alert | null) => {
 
 export type Decision =
   | {kind: "ok"; alert: Alert; warning: string | null}
-  | {kind: "stale"; alert: Alert | null; by: string | null};
+  | {kind: "stale"; alert: Alert; was: Alert; by: string | null};
 
 /**
  * One review decision. `expected_version` is always sent. A 409 stale_alert_version is not an error here: the alert is
@@ -121,17 +140,23 @@ export async function decide(alert: Alert, action: string, note: string): Promis
   } catch (e) {
     if (e instanceof ApiError && e.kind === "stale") {
       const fresh = await fetchAlert(alert.alert_id);
-      if (!fresh) throw e; // no reload to show: surface the original error rather than an empty status
-      return {kind: "stale", alert: {...fresh, demo: alert.demo}, by: lastDecider(fresh)};
+      if (!fresh) throw e; // no reload to show: the drawer keeps the decisions off until a reload works
+      return {kind: "stale", alert: {...fresh, demo: alert.demo}, was: alert, by: lastDecider(fresh)};
     }
     throw e;
   }
 }
 
+/** What a reload changed on an alert: its status, its version and who acted last. */
+export function changeText(was: Alert, now: Alert): string {
+  const by = lastDecider(now);
+  return `It is reloaded: status ${was.status === now.status ? `is still ${words(now.status)}` : `was ${words(was.status)} and is now ${words(now.status)}`}, version ${versionOf(was)} is now ${versionOf(now)}.${by ? ` Last decision: ${by}.` : ""}`;
+}
+
 /** The line under the review form after a decision. */
 export function decisionMessage(d: Decision, action: string): {ok: boolean; text: string; warning: string | null} {
   if (d.kind === "ok") return {ok: true, text: `Recorded: ${words(action)}. Status is now ${words(d.alert.status)}.`, warning: d.warning};
-  return {ok: false, warning: null, text: `Another analyst decided this alert while you had it open, so your ${words(action)} was not recorded. It is reloaded: status is now ${words(d.alert?.status)}.${d.by ? ` Last decision: ${d.by}.` : ""} Decide again if still needed.`};
+  return {ok: false, warning: null, text: `Another analyst decided this alert while you had it open, so your ${words(action)} was not recorded. ${changeText(d.was, d.alert)} Decide again if still needed.`};
 }
 
 /** A ledger entry's void label ("voided (reason)") when an alert_action_void entry names it, else null. */
@@ -148,8 +173,8 @@ export function triageBody(wf: Alert, f: {assignee: string; state: string; prior
   if (f.state && f.state !== (wf.state || "new")) body.state = f.state;
   if (f.priority && f.priority !== wf.priority) body.priority = f.priority;
   if (sla) {
-    const h = Number(sla);
-    if (!(h > 0 && h <= 2160)) return {error: "SLA hours must be a number above 0 and at most 2160."};
+    const h = slaHours(sla);
+    if (h === null) return {error: SLA_MAX_ERROR};
     body.sla_hours = h;
   }
   if (comment) body.comment = comment;

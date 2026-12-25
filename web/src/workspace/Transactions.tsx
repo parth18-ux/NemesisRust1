@@ -6,7 +6,7 @@ import {api, ApiError} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {useRoute} from "../lib/router";
-import {BANDS, CSV_MAX_BYTES, CURRENCIES, FORMATS, MOTIFS, PAGE, SOURCES, SORT_COLS, batchPayments, cascadeStages, featureRows, filtersOf, fixed, listPath, money, nextSort, nowStamp, num, pager, readQuery,
+import {BANDS, CSV_MAX_BYTES, CURRENCIES, FORMATS, MESSAGE_MAX, MOTIFS, PAGE, SESSION_FLAGS, SESSION_NUMBERS, SOURCES, SORT_COLS, assessSignals, batchPayments, cascadeStages, featureRows, filtersOf, fixed, listPath, money, nextSort, nowStamp, num, pager, readQuery,
   scoreBody, searchHash, sortRows, toInput, txnHref, words, type Filters, type Sort} from "../lib/transactions";
 import {Band} from "./AlertDrawer";
 import {TransactionDetail} from "./TransactionDetail";
@@ -89,6 +89,7 @@ function ScoreResult({out}: {out: any}) {
         {out.kind === "assess" && <span className="small muted"> context band {out.res.context_band ?? "n/a"}{out.res.raised_by_context ? ", raised by context" : ""}</span>}</p>
       <ol className="stages">{stages.map((s) => <li key={s.k}><b>{s.label}</b><span className="num">{s.value}</span><span className="small muted">{s.note}</span></li>)}</ol>
       {p.reasons?.length > 0 && <p className="small">Reasons: {p.reasons.map((r: any) => r.display ?? r.feature).join("; ")}</p>}
+      {out.res.context?.reasons?.length > 0 && <p className="small" id="tx-ctx">Context reasons: {out.res.context.reasons.join("; ")}</p>}
       {alert && <p className="small">Alert opened: <a className="mono" href={`#/alerts/${enc(alert)}`}>{alert}</a> · <a className="mono" href={txnHref(alert)}>transaction</a></p>}
       {feats.length > 0 && <details><summary className="small">Features at scoring time ({feats.length})</summary>
         <dl className="kv feats">{feats.map(([k, v]) => <Fragment key={k}><dt className="mono">{k}</dt><dd className="mono">{v}</dd></Fragment>)}</dl></details>}
@@ -105,16 +106,17 @@ function ScorePanel() {
   const run = (kind: "payment" | "assess") => async (e: FormEvent<HTMLFormElement> | React.MouseEvent<HTMLButtonElement>) => {
     const form = "currentTarget" in e && e.currentTarget instanceof HTMLFormElement ? e.currentTarget : (e.currentTarget as HTMLButtonElement).form!;
     e.preventDefault();
-    const {body, error} = scoreBody(new FormData(form));
-    if (!body) { setMsg(error!); return; }
+    const data = new FormData(form), {body, error} = scoreBody(data), more = kind === "assess" ? assessSignals(data) : {body: {}};
+    if (!body || !more.body) { setMsg((error ?? more.error)!); return; }
     setBusy(true); setMsg("");
-    try { setOut({kind, res: await api("/v2/" + kind, {method: "POST", body})}); } catch (x) { setOut(null); setMsg(fail(x)); } finally { setBusy(false); }
+    try { setOut({kind, res: await api("/v2/" + kind, {method: "POST", body: {...body, ...more.body}})}); } catch (x) { setOut(null); setMsg(fail(x)); } finally { setBusy(false); }
   };
   return (
     <section className="card" aria-labelledby="tx-sh">
       <div className="card-h"><h2 id="tx-sh">Score a payment</h2></div>
       <p className="small muted">Try one payment through the live cascade. Score (POST /api/v2/payment) adds it to the engine's account state, so send payments in time order;
-        Assess (POST /api/v2/assess) adds the context layer and opens an alert when the decision is raised.</p>
+        Assess (POST /api/v2/assess) adds the context layer and opens an alert when the payment is not approved.
+        Both only score the payment you describe: no money moves.</p>
       <form id="tx-score-form" className="form" onSubmit={run("payment")} noValidate>
         <label className="field">Payer bank<input name="from_bank" type="text" maxLength={128} defaultValue="011" /></label>
         <label className="field">Payer account<input name="from_account" type="text" maxLength={128} /></label>
@@ -124,6 +126,15 @@ function ScorePanel() {
         <label className="field">Currency<select name="payment_currency" defaultValue="US Dollar">{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
         <label className="field">Payment format<select name="payment_format" defaultValue="Wire">{FORMATS.map((c) => <option key={c}>{c}</option>)}</select></label>
         <label className="field">Time (UTC)<input name="timestamp" type="text" defaultValue={nowStamp()} placeholder="YYYY-MM-DD HH:MM" /></label>
+        <details className="full bh-op" id="tx-more"><summary>More signals</summary>
+          <div className="form">
+            <p className="full small muted">Optional, sent by Assess only. Leave empty what you do not know.</p>
+            <label className="field full">Message or call transcript the payer received (at most {num(MESSAGE_MAX)} characters)<textarea name="message" rows={3} maxLength={MESSAGE_MAX} /></label>
+            <fieldset className="full small bh-checks"><legend>Consent and session signals</legend>
+              <label><input type="checkbox" name="consent" /> The payer agreed to the message being used</label>
+              {SESSION_FLAGS.map(([k, label]) => <label key={k}><input type="checkbox" name={k} /> {label}</label>)}</fieldset>
+            {SESSION_NUMBERS.map(([k, label]) => <label key={k} className="field">{label}<input name={k} type="number" min="0" step="any" inputMode="decimal" /></label>)}
+          </div></details>
         <div className="full btn-row"><button className="btn primary" type="submit" id="tx-score" disabled={busy}>Score</button>
           <button className="btn" type="button" id="tx-assess" disabled={busy} onClick={run("assess")}>Assess</button></div>
       </form>

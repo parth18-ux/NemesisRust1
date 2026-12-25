@@ -1,5 +1,5 @@
 // Section A, Executive dashboard. Live: GET /api/v2/dashboard (bucket hour or day), /v2/stats, /v2/alerts/summary, /v2/drift,
-// /v2/model-card and /v2/transactions. The cascade's reference row is read from results/full_eval_HI.json (see lib/facts.ts).
+// /v2/model-card and /v2/alerts. The cascade's reference row is read from results/full_eval_HI.json (see lib/facts.ts).
 // On a demo server only: the replay controls of the old Live Console (POST /v2/demo/reset and /v2/demo/next, GET /v2/fixtures/mule);
 // a refused call shows the server's 403 demo_route_refused. Charts are inline SVG built from the data: no style attributes.
 import {useCallback, useEffect, useRef, useState, type ReactNode} from "react";
@@ -7,13 +7,14 @@ import {api} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {funnel} from "../lib/facts";
-import {bandLabel, isFlagged} from "../lib/alerts";
+import {RECENT_ALERTS, bandLabel, toRow, type Alert} from "../lib/alerts";
+import {Refresh} from "../components/Refresh";
 import {fixed, money, num, words} from "../lib/transactions";
 import {
   BANDS, EMPTY_REPLAY, addBatch, afterReset, cascade, entries, fail, feedBand, flaggedIn, highIn, lureLine, muleSummary, pctOf, resetReplay, ring,
   scoredIn, seriesOf, share, spark, stream, sum, type Replay,
 } from "../lib/dashboard";
-import {ErrorState, Loading, Reload} from "../components/States";
+import {Empty, ErrorState, Loading, Reload} from "../components/States";
 import {Confirm} from "../components/Confirm";
 
 type Res<T = any> = {ok: true; v: T} | {ok: false; e: string};
@@ -24,7 +25,7 @@ const Cap = ({children}: {children?: ReactNode}) => (children ? <p className="sr
 const Pill = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{bandLabel(band)}</span> : <span className="muted">n/a</span>);
 const DemoPill = () => <span className="pill p-demo plain" title="Demonstration data">Demo</span>;
 
-export type Data = {dash: any; drift: Res; mc: Res; tx: Res; stats: Res; lure: Res};
+export type Data = {dash: any; drift: Res; mc: Res; alerts: Res; stats: Res; lure: Res};
 
 function Spark({values, label}: {values: number[]; label: string}) {
   const s = spark(values);
@@ -170,23 +171,22 @@ function Detection({det, mc}: {det: any; mc: Res}) {
     </article>);
 }
 
-function AlertQueue({tx}: {tx: Res}) {
-  const rows = tx.ok ? (tx.v.transactions || []).filter((r: any) => isFlagged(r.band)).slice(0, 8) : [];
+function AlertQueue({alerts}: {alerts: Res}) {
+  const list: Alert[] = alerts.ok ? alerts.v.alerts ?? [] : [];
   return (
     <article className="card" id="dash-queue">
       <div className="card-h"><h2>Recent suspicious activity</h2><a className="btn" href="#/alerts">Open alert management</a></div>
-      {!tx.ok ? <Err r={tx} /> : !rows.length ? <p className="empty">No flagged payment is stored yet.</p> : <>
+      {!alerts.ok ? <Err r={alerts} /> : !list.length ? <p className="empty">No alert has been opened yet.</p> : <>
         <div className="table-wrap"><table>
-          <caption className="sr">Most recent flagged payments</caption>
-          <thead><tr><th scope="col">Payment</th><th scope="col">Time (UTC)</th><th scope="col">Payer</th><th scope="col">Payee</th><th scope="col" className="r">Amount</th><th scope="col">Band</th><th scope="col">Typology</th><th scope="col">Alert</th></tr></thead>
-          <tbody>{rows.map((r: any) => (
-            <tr key={r.id}><td className="mono">{r.id} {r.demo && <DemoPill />}</td><td className="mono">{r.timestamp}</td>
-              <td className="mono">{r.from_bank}:{r.from_account}</td><td className="mono">{r.to_bank}:{r.to_account}</td>
-              <td className="num r">{money(r.amount, r.currency)}</td><td><Pill band={r.band} /></td>
-              <td>{r.typologies?.length ? r.typologies.map(words).join(", ") : <span className="muted">none</span>}</td>
-              <td>{r.alert_id ? <a className="mono" href={`#/alerts/${encodeURIComponent(r.alert_id)}`}>{r.alert_id}</a> : <span className="muted">none</span>}</td></tr>))}</tbody>
+          <caption className="sr">Alerts on the most recent payments</caption>
+          <thead><tr><th scope="col">Alert</th><th scope="col">Payment time (UTC)</th><th scope="col">Payer</th><th scope="col">Payee</th><th scope="col" className="r">Amount</th><th scope="col">Band</th><th scope="col">Typology</th><th scope="col">Status</th></tr></thead>
+          <tbody>{list.map((a) => toRow(a)).map((r) => (
+            <tr key={r.id}><td><a className="mono" href={`#/alerts/${encodeURIComponent(r.id)}`}>{r.id}</a> {r.a.demo && <DemoPill />}</td><td className="mono">{r.time}</td>
+              <td className="mono">{r.payer}</td><td className="mono">{r.entity}</td>
+              <td className="num r">{money(r.a.payment?.amount_paid, r.a.payment?.payment_currency)}</td><td><Pill band={r.band} /></td>
+              <td>{r.typology || <span className="muted">none</span>}</td><td>{words(r.status)}</td></tr>))}</tbody>
         </table></div>
-        <Cap>{`GET /api/v2/transactions (newest first, ${tx.v.data} data)`}</Cap></>}
+        <Cap>{`GET /api${RECENT_ALERTS} (the ${list.length} alerts with the newest payment time, of ${num(alerts.v.total)})`}</Cap></>}
     </article>);
 }
 
@@ -272,24 +272,28 @@ export function DemoControls({onData}: {onData: () => void}) {
 
 export function DashboardView({data, bucket, setBucket, isDemo, onData}: {data: Data; bucket: string; setBucket: (b: string) => void; isDemo: boolean; onData: () => void}) {
   const d = data.dash, p = d.payments, a = d.alerts, inv = d.investigations, e = d.entities;
-  const invBy = inv.by_status.value || {}, byBand = p.by_band.value || {}, kind = d.data.kind, series = d.activity.series;
+  // a figure the server left out stays null ("not available"); an empty count map means none, which is 0
+  const invBy = inv.by_status.value, byBand = p.by_band.value, closed = invBy ? invBy.closed || 0 : null, kind = d.data.kind, series = d.activity.series;
   const lure = lureLine(data.lure.ok ? data.lure.v : null);
-  const note = (k: string, value: number, source: string) => ({value, source, note: k});
+  const note = (k: string, value: number | null, source: string) => ({value, source, note: k});
   return (
     <>
-      {(kind === "demo_stream" || kind === "mixed") && <div className="banner demo" role="note"><b>Demonstration data</b>
-        <span>{kind === "mixed" ? "Live events and " : ""}replayed IBM AMLworld (synthetic) payments: {num(d.data.demo_payments_replayed)} replayed on this instance. {d.data.note}</span></div>}
+      {(isDemo || kind === "demo_stream" || kind === "mixed") && <div className="banner demo" role="note" id="dash-demo-note"><b>Demonstration data</b>
+        <span>{isDemo ? "This is a demonstration server: its payments are replayed IBM AMLworld (synthetic) payments, fictional fixtures and payments typed into this site, not a bank's."
+          : `${kind === "mixed" ? "Live events and " : ""}replayed IBM AMLworld (synthetic) payments.`} {d.data.note}</span></div>}
       {kind === "none" && <div className="banner" role="note">No payment is stored yet. Live events arrive through the signed webhook.{isDemo ? " Use the demo replay below to load demonstration data." : ""}</div>}
       <section className="grid kpis" aria-label="Key figures">
-        <Kpi label="Payments scored" m={p.scored} sub={`${num(p.seen.value)} seen incl. warm-up history`} values={seriesOf(series, scoredIn)} id="scored" />
+        <Kpi label="Payments scored" m={p.scored} sub={`live, demo and assessed together · ${num(p.seen.value)} seen incl. warm-up history`} values={seriesOf(series, scoredIn)} id="scored" />
+        <Kpi label="Live events" m={p.live_events ?? {}} sub="received through the signed webhook" id="live" />
+        <Kpi label="Demo payments replayed" m={p.demo_replayed ?? {}} sub="synthetic, never counted as live events" id="replayed" />
         <Kpi label="Flagged and stored" m={p.flagged} sub={`${num(p.stored.value)} stored decisions read`} values={seriesOf(series, flaggedIn)} id="flagged" />
-        <Kpi label="High risk (hold, block)" m={note("", (byBand.hold || 0) + (byBand.block || 0), "stored decisions in the hold and block bands (see window)")} values={seriesOf(series, highIn)} id="high" />
+        <Kpi label="High risk (hold, block)" m={note("", byBand ? (byBand.hold || 0) + (byBand.block || 0) : null, "stored decisions in the hold and block bands (see window)")} values={seriesOf(series, highIn)} id="high" />
         <Kpi label="Confirmed fraud" m={{value: d.detection.confirmed_fraud, source: d.detection.source, note: d.detection.confirmed_fraud_note}} id="confirmed" />
         <Kpi label="Open alerts" m={a.open} sub={`${num(a.unassigned.value)} unassigned · ${num(a.total.value)} total`} id="alerts" />
-        <Kpi label="Open investigations" m={note("", inv.total.value - (invBy.closed || 0), "investigations not closed")} sub={`${num(inv.sla_breached.value)} past SLA`} id="inv-open" />
-        <Kpi label="Closed investigations" m={note("", invBy.closed || 0, "investigations closed (maker-checker)")} id="inv-closed" />
+        <Kpi label="Open investigations" m={note("", closed === null || typeof inv.total.value !== "number" ? null : inv.total.value - closed, "investigations not closed")} sub={`${num(inv.sla_breached.value)} past SLA`} id="inv-open" />
+        <Kpi label="Closed investigations" m={note("", closed, "investigations closed (maker-checker)")} id="inv-closed" />
         <Kpi label="Flagged payees" m={e.flagged_payees} sub={`${num(e.ring_cases.value)} ring cases · ${num(e.campaigns.value)} campaigns`} id="payees" />
-        <Kpi label="Scam messages scored" m={data.lure.ok ? note("", lure.messages, "GET /api/v2/alerts/summary (lure detector counters)") : {value: null, note: data.lure.e}}
+        <Kpi label="Scam messages scored" m={data.lure.ok ? note("", data.lure.v?.messages ?? null, "GET /api/v2/alerts/summary (lure detector counters)") : {value: null, note: data.lure.e}}
           sub={`${num(lure.pushed)} pushed · ${num(lure.held)} held back · ${num(lure.escalated)} payments escalated`} id="scam" />
       </section>
       <div className="grid cols-2" id="row1">
@@ -300,13 +304,13 @@ export function DashboardView({data, bucket, setBucket, isDemo, onData}: {data: 
           <Activity series={series} bucket={bucket} />
           <Cap>{d.activity.source}</Cap>
         </article>
-        <AlertQueue tx={data.tx} />
+        <AlertQueue alerts={data.alerts} />
         <div className="grid cols-eq"><article className="card"><div className="card-h"><h2>Alert severity</h2></div>
           <h3>By priority</h3><BarList items={entries(a.by_priority.value)} cls={(x) => ({critical: "f-block", high: "f-hold", medium: "f-verify", low: "f-allow"} as Record<string, string>)[x.name] || ""} />
           <div className="sect"><h3>By status</h3><BarList items={entries(a.by_status.value)} /></div><Cap>{a.by_priority.source}</Cap></article>
         <article className="card"><div className="card-h"><h2>Investigation status</h2></div><BarList items={entries(invBy)} label={(x) => words(x.name)} />
           <div className="sect"><h3>By priority</h3><BarList items={entries(inv.by_priority.value)} /></div><Cap>{inv.by_status.source}</Cap></article></div></div>
-        <div className="stack"><article className="card"><div className="card-h"><h2>Band distribution</h2></div><Split byBand={byBand} /><Cap>{p.by_band.source}</Cap>
+        <div className="stack"><article className="card"><div className="card-h"><h2>Band distribution</h2></div>{byBand ? <Split byBand={byBand} /> : <Empty>not available</Empty>}<Cap>{p.by_band.source}</Cap>
           <div className="sect"><h3>Engine decisions</h3><BarList items={entries(p.by_decision.value)} /><Cap>{p.by_decision.source}</Cap></div></article>
         <Health h={d.health} drift={data.drift} /></div>
       </div>
@@ -326,25 +330,30 @@ export default function Dashboard() {
   const [bucket, setBucket] = useState("hour");
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [at, setAt] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
   const live = useRef(true);
   const bucketRef = useRef(bucket);
   bucketRef.current = bucket;
   useEffect(() => () => { live.current = false; }, []);
   const load = useCallback(async () => {
-    const [dash, drift, mc, tx, stats, lure] = await Promise.all([
-      settle(api(`/v2/dashboard?bucket=${bucketRef.current}`)), settle(api("/v2/drift")), settle(api("/v2/model-card")), settle(api("/v2/transactions?limit=50")),
+    setBusy(true);
+    const [dash, drift, mc, alerts, stats, lure] = await Promise.all([
+      settle(api(`/v2/dashboard?bucket=${bucketRef.current}`)), settle(api("/v2/drift")), settle(api("/v2/model-card")), settle(api(RECENT_ALERTS)),
       settle(api("/v2/stats")), settle(api("/v2/alerts/summary")),
     ]);
     if (!live.current) return;
+    setBusy(false);
     if (!dash.ok) { setErr(dash.e); return; }
-    setErr(null); setData({dash: dash.v, drift, mc, tx, stats, lure});
+    setErr(null); setData({dash: dash.v, drift, mc, alerts, stats, lure}); setAt(Date.now());
   }, []);
   useEffect(() => { load(); }, [load, bucket]);
-  if (!data && !err) return <Loading rows={8} />;
-  // Retry reads again without a remount, and a failed read hides the old figures but keeps them mounted: both would stop a running replay
+  // Retry reads again without a remount, and figures already read stay on screen when a refresh fails, under the reason and with the
+  // time they are from: a failed read never stops a running replay
   return (
     <Reload.Provider value={load}>
+      <Refresh at={at} busy={busy} onRefresh={load} />
       {err && <ErrorState what="The dashboard could not be loaded." text={err} />}
-      {data && <div className="stack" hidden={!!err}><DashboardView data={data} bucket={bucket} setBucket={setBucket} isDemo={s.isDemo} onData={load} /></div>}
+      {data ? <DashboardView data={data} bucket={bucket} setBucket={setBucket} isDemo={s.isDemo} onData={load} /> : !err && <Loading rows={8} />}
     </Reload.Provider>);
 }

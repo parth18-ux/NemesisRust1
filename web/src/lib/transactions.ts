@@ -92,6 +92,13 @@ export function reasonRows(reasons: any[] | undefined) {
   return rows.map((r) => ({...r, raises: r.impact >= 0, share: Math.abs(r.impact), max}));
 }
 
+/** What the server keeps about a live event beyond the payment; other sources do not carry these, so null reads "not available". */
+export function liveFacts(t: any): Array<[string, string | null]> {
+  const p = t.pramaan;
+  return [["Received", t.received_at ?? null], ["Payment model decision", t.payment_decision ?? null], ["Context band", t.context_band ?? null],
+    ["PRAMAAN identity check", p ? `${words(p.decision)} · risk ${fixed(p.risk_score)}${p.raised ? " · raised the final decision" : ""}` : null]];
+}
+
 /** A ledger entry's void label ("voided (reason)") when an alert_action_void entry names it, else null. */
 export function timelineRows(entries: any[]) {
   const voided = voidReasons(entries);
@@ -143,6 +150,31 @@ export function scoreBody(d: FormData): {body?: ScoreBody; error?: string} {
   if (!(amount > 0) || !Number.isFinite(amount)) return {error: "Amount must be a number above 0."};
   return {body: {timestamp: s("timestamp").replace("T", " "), from_bank: s("from_bank"), from_account: s("from_account"), to_bank: s("to_bank"), to_account: s("to_account"),
     amount_paid: amount, payment_currency: s("payment_currency"), payment_format: s("payment_format")}};
+}
+
+export const MESSAGE_MAX = 5000; // AssessIn.message
+/** Session signals POST /v2/assess takes (SessionIn in inputs.rs): yes or no, then numbers of 0 or more. */
+export const SESSION_FLAGS: Array<[string, string]> = [["remote_access_app", "Remote access app running"], ["screen_share", "Screen being shared"], ["on_call", "On a phone call"],
+  ["video_call", "On a video call"], ["payee_pasted", "Payee details pasted in"], ["typing_anomaly", "Typing does not match the customer"]];
+export const SESSION_NUMBERS: Array<[string, string]> = [["call_minutes", "Call length (minutes)"], ["hesitation_s", "Hesitation before confirming (seconds)"],
+  ["app_hidden_s", "Bank app in the background (seconds)"], ["sim_swap_hours", "Hours since the last SIM swap"]];
+/** The optional part of an assess body: message, consent and session, each only when given; or what is wrong. */
+export function assessSignals(d: FormData): {body?: Record<string, unknown>; error?: string} {
+  const s = (k: string) => String(d.get(k) ?? "").trim();
+  const body: Record<string, unknown> = {}, session: Record<string, unknown> = {};
+  const message = s("message");
+  if (message.length > MESSAGE_MAX) return {error: `The message can have at most ${num(MESSAGE_MAX)} characters.`};
+  if (message && !d.get("consent")) return {error: "The server ignores a message without the payer's consent: tick the consent or clear the message."};
+  if (message) { body.message = message; body.consent = true; }
+  for (const [k] of SESSION_FLAGS) if (d.get(k)) session[k] = true;
+  for (const [k, label] of SESSION_NUMBERS) {
+    if (!s(k)) continue;
+    const n = Number(s(k));
+    if (!(n >= 0) || !Number.isFinite(n)) return {error: `${label} must be a number of 0 or more.`};
+    session[k] = n;
+  }
+  if (Object.keys(session).length) body.session = session;
+  return {body};
 }
 
 /** The form's default time: now, UTC, to the minute, in the format the engine reads. */

@@ -1,15 +1,17 @@
 // Section J, Operations / pilot health. Live: GET /api/health, /api/v2/drift, /api/v2/live (also ?action=shadow_review) and /api/v2/dashboard?bucket=day.
 // From the committed results (imported at build time, each captioned with its file): the standalone restore, the model
 // rollback rehearsal, the shadow-pilot rehearsal, the load test and the live-path audit, plus the accepted audit exceptions.
-import {useEffect, useState, type ReactNode} from "react";
+import {useCallback, useEffect, useState, type ReactNode} from "react";
 import {api, ApiError} from "../lib/api";
 import {toast} from "../lib/toast";
 import {fmt} from "../lib/facts";
-import {driftRows, exceptionState, latencyStats, modelHashes, restoreGap} from "../lib/ops";
+import {auditState, driftRows, exceptionState, latencyStats, modelHashes, restoreGap} from "../lib/ops";
 import * as o from "../lib/opsFacts";
 import {money, txnHref} from "../lib/transactions";
+import {Refresh} from "../components/Refresh";
 import {Src} from "../components/Src";
-import {ErrorState, Loading} from "../components/States";
+import {ErrorState, Loading, Reload} from "../components/States";
+import {useLive} from "../lib/store";
 
 type Res = {ok: true; v: any} | {ok: false; e: string} | null;
 const settle = (p: Promise<any>): Promise<Res> => p.then((v) => ({ok: true, v}), (e) => ({ok: false, e: e instanceof ApiError ? e.explain : String(e?.message ?? e)}));
@@ -47,20 +49,25 @@ export function Unscored({r}: {r: Res}) {
   );
 }
 
-function Live({health, drift, live, day, unscored}: {health: Res; drift: Res; live: Res; day: Res; unscored: Res}) {
+export function Live({health, drift, live, day, unscored}: {health: Res; drift: Res; live: Res; day: Res; unscored: Res}) {
   const h = health?.ok ? health.v : null;
   const d = drift?.ok ? drift.v : null;
   const t = d?.thresholds ?? {};
   const lat = latencyStats(live?.ok ? live.v.events ?? [] : []);
   const series = [...(day?.ok ? day.v.activity?.series ?? [] : [])].reverse();
   const a = day?.ok ? day.v.alerts ?? {} : {};
+  const log = auditState(h?.audit);
   return (
     <>
+      <Err r={health} />
+      {log.warn && <div className="banner err" role="alert" id="pl-audit-warn"><span><b>Audit log not fully saved.</b> {log.unsaved} waiting in this server's memory. They are lost if it stops
+        before the store takes them: check the store, then refresh.</span></div>}
       <div className="grid kpis">
         <div className="card kpi"><h3>Ready</h3><div className="v">{h ? (h.ready ? "yes" : "no") : "n/a"}</div><div className="sub">{h ? `engine ${h.engine_loaded ? "loaded" : "not loaded"}, ${h.hardened ? "hardened" : "not hardened"}` : "health unavailable"}</div></div>
         <div className="card kpi"><h3>Store</h3><div className="v">{h?.store?.kind ?? "n/a"}</div><div className="sub">{h ? (h.durable ? "durable" : "not durable") : ""}</div></div>
         <div className="card kpi"><h3>Drift</h3><div className="v">{h?.drift ?? d?.status ?? "n/a"}</div><div className="sub">{d?.reasons?.length ? `${d.reasons.length} reason(s) below` : "no reason reported"}</div></div>
         <div className="card kpi"><h3>Signing</h3><div className="v">{h?.signing?.alg ?? "n/a"}</div><div className="sub">key {h?.signing?.key_id ?? "n/a"}{h?.signing?.ephemeral ? " (ephemeral)" : ""}</div></div>
+        <div className="card kpi" id="pl-audit"><h3>Audit log kept in</h3><div className="v">{log.kept}</div><div className="sub">{log.unsaved}</div></div>
       </div>
       <div className="grid cols-2">
         <Card id="pl-drift" title="Drift" aside={d ? <><Status s={d.status} />{d.warming_up && <span className="pill plain">warming up</span>}</> : undefined}>
@@ -115,7 +122,6 @@ function Live({health, drift, live, day, unscored}: {health: Res; drift: Res; li
       </div>
       <Unscored r={unscored} />
       <Card id="ops-health" title="Build and served models">
-        <Err r={health} />
         {h && <>
           <dl className="kv">
             <dt>service</dt><dd>{h.service}</dd><dt>version</dt><dd>{h.version}</dd><dt>commit</dt><dd className="mono">{h.commit ?? "n/a"}</dd>
@@ -246,18 +252,22 @@ function Exceptions() {
 
 export default function Operations() {
   const [res, setRes] = useState<{health: Res; drift: Res; live: Res; day: Res; unscored: Res}>({health: null, drift: null, live: null, day: null, unscored: null});
-  useEffect(() => {
-    let live = true;
-    Promise.all([api("/health"), api("/v2/drift"), api("/v2/live"), api("/v2/dashboard?bucket=day"), api("/v2/live?action=shadow_review")].map(settle))
-      .then(([health, drift, lv, day, unscored]) => { if (live) setRes({health, drift, live: lv, day, unscored}); });
-    return () => { live = false; };
-  }, []);
+  const [at, setAt] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const live = useLive();
+  const load = useCallback(async () => {
+    setBusy(true);
+    const [health, drift, lv, day, unscored] = await Promise.all([api("/health"), api("/v2/drift"), api("/v2/live"), api("/v2/dashboard?bucket=day"), api("/v2/live?action=shadow_review")].map(settle));
+    if (live.current) { setRes({health, drift, live: lv, day, unscored}); setAt(Date.now()); setBusy(false); }
+  }, [live]);
+  useEffect(() => { load(); }, [load]);
   const loading = !res.health;
   return (
     <>
       <div className="banner" role="note">Shadow pilot: RuseTect scores a copy of the payment stream and changes no payment. Accuracy on a bank's real payments is not yet measured;
         these signals say whether the pilot is running as planned, not whether it is right.</div>
-      {loading ? <Loading label="Loading live signals…" rows={6} /> : <Live {...res} />}
+      <Refresh at={at} busy={busy} onRefresh={load} />
+      <Reload.Provider value={load}>{loading ? <Loading label="Loading live signals…" rows={6} /> : <Live {...res} />}</Reload.Provider>
       <h2 className="sect-h">Rehearsals and tests, from the committed results</h2>
       <div className="grid cols-2">
         <div className="stack"><Restore /><LoadTest /><LivePath /></div><div className="stack"><Rollback /><Rehearsal /></div>

@@ -1,7 +1,9 @@
 import {describe, it, expect} from "vitest";
 import cascade from "../../service/models/cascade_config.json";
-import {BATCH_MAX, L1_THRESHOLD, PAGE, batchPayments, cascadeStages, csvRows, featureRows, filtersOf, listPath, nextSort, nowStamp, pager, readQuery, reasonRows, scoreBody,
+import {BATCH_MAX, L1_THRESHOLD, PAGE, SESSION_FLAGS, SESSION_NUMBERS, assessSignals, batchPayments, cascadeStages, csvRows, featureRows, filtersOf, listPath, liveFacts, nextSort, nowStamp, pager, readQuery, reasonRows, scoreBody,
   searchHash, sortRows, split, timelineRows, txnHref} from "../src/lib/transactions";
+import {readFileSync} from "node:fs";
+import {fileURLToPath} from "node:url";
 
 const form = (o: Record<string, string>) => { const d = new FormData(); for (const [k, v] of Object.entries(o)) d.set(k, v); return d; };
 
@@ -113,5 +115,25 @@ describe("alert link", () => {
   it("an /assess alert is stored under its alert_id (event_id null), so /v2/transactions/{id} takes the alert id", () => {
     expect(txnHref("A-000123")).toBe("#/transactions/A-000123");
     expect(txnHref("a/b c")).toBe("#/transactions/a%2Fb%20c");
+  });
+});
+
+describe("assess signals and live facts", () => {
+  it("sends only what was given, in the server's field names", () => {
+    expect(assessSignals(form({message: " ", call_minutes: ""})).body).toEqual({});
+    expect(assessSignals(form({message: "pay now", consent: "on", remote_access_app: "on", sim_swap_hours: "0", call_minutes: "12.5"})).body)
+      .toEqual({message: "pay now", consent: true, session: {remote_access_app: true, sim_swap_hours: 0, call_minutes: 12.5}});
+    const rs = readFileSync(fileURLToPath(new URL("../../crates/rusetect-server/src/inputs.rs", import.meta.url)), "utf8");
+    for (const [k] of [...SESSION_FLAGS, ...SESSION_NUMBERS]) expect(rs).toContain(`pub ${k}:`);
+  });
+  it("refuses a message without consent, an oversized one and a bad number", () => {
+    expect(assessSignals(form({message: "pay now"})).error).toMatch(/consent/);
+    expect(assessSignals(form({message: "x".repeat(5001), consent: "on"})).error).toMatch(/at most 5,000/);
+    for (const v of ["-1", "abc"]) expect(assessSignals(form({hesitation_s: v})).error).toMatch(/0 or more/);
+  });
+  it("a live event's extra facts are shown when stored, else null", () => {
+    expect(liveFacts({}).map(([, v]) => v)).toEqual([null, null, null, null]);
+    expect(liveFacts({received_at: "2026-01-01T00:00:00Z", payment_decision: "Approve", context_band: "high", pramaan: {decision: "deny_otp_reverify", risk_score: 0.8123, raised: true}}).map(([, v]) => v))
+      .toEqual(["2026-01-01T00:00:00Z", "Approve", "high", "deny otp reverify · risk 0.812 · raised the final decision"]);
   });
 });

@@ -2,7 +2,7 @@
 import {describe, it, expect} from "vitest";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
-import {driftRows, latencyStats, modelHashes, quantile, restoreGap, exceptionState} from "../src/lib/ops";
+import {auditState, driftRows, latencyStats, modelHashes, quantile, restoreGap, exceptionState} from "../src/lib/ops";
 import * as ops from "../src/lib/opsFacts";
 import type {Fact} from "../src/lib/facts";
 import {SECTIONS, sectionOf} from "../src/workspace/sections";
@@ -108,4 +108,10 @@ describe("shell parity with the old pilot page", () => {
     expect(src("Workspace.tsx")).toContain("input.current.value = ''");
     expect(src("SourcesPanel.tsx")).toContain("/api/v2/dashboard?bucket=day");
   });
+});
+
+it("the audit log's storage state: warns on unsaved entries, and a missing field is not reported, never 0", () => {
+  expect(auditState({stored: true, unsaved: 2})).toEqual({kept: "durable store", unsaved: "2 unsaved entries", warn: true});
+  expect(auditState({stored: false, unsaved: 0})).toEqual({kept: "this process only", unsaved: "0 unsaved entries", warn: false});
+  expect(auditState(undefined)).toEqual({kept: "not reported", unsaved: "unsaved entries not reported", warn: false});
 });

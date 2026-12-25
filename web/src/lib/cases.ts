@@ -43,15 +43,39 @@ export const SLA_CLS = {overdue: "p-bad", at_risk: "p-warn", due: "p-ok", closed
 export const STATUS_CLS: Record<string, string> = {open: "p-info", in_progress: "p-info", pending: "p-warn", pending_closure: "p-warn", closed: "p-ok"};
 export const stageOf = (status: string) => Math.max(0, STAGES.indexOf(status)) + 1;
 
-/** The create form's body, or the reason it cannot be sent. */
-export function createBody(f: {title: string; priority: string; summary: string; alertIds: string[]}): {body?: Record<string, unknown>; error?: string} {
-  const title = f.title.trim(), summary = f.summary.trim();
+/** The server's bounds on case work (TEXT_MAX and SLA_MAX_HOURS in workflow.rs). */
+export const COMMENT_MAX = 1000;
+export const SLA_MAX = 2160;
+export const SLA_MAX_ERROR = `SLA hours must be a number above 0 and at most ${SLA_MAX}.`;
+export const slaHours = (t: string): number | null => { const h = Number(t); return h > 0 && h <= SLA_MAX ? h : null; };
+
+/** The create form's body (names as the fields), or the reason it cannot be sent. */
+export function createBody(d: FormData, alertIds: string[]): {body?: Record<string, unknown>; error?: string} {
+  const s = (k: string) => String(d.get(k) ?? "").trim();
+  const title = s("title"), summary = s("summary"), assignee = s("assignee"), sla = s("sla_hours");
   if (!title) return {error: "A title is needed."};
-  if (!f.alertIds.length) return {error: "Choose at least one alert."};
-  const body: Record<string, unknown> = {title, alert_ids: f.alertIds, priority: f.priority};
+  if (!alertIds.length) return {error: "Choose at least one alert that is not in an investigation yet."};
+  if (summary.length > COMMENT_MAX) return {error: `The summary can have at most ${COMMENT_MAX} characters.`};
+  const body: Record<string, unknown> = {title, alert_ids: alertIds, priority: s("priority")};
   if (summary) body.summary = summary;
+  if (assignee) body.assignee = assignee;
+  if (sla) {
+    const h = slaHours(sla);
+    if (h === null) return {error: SLA_MAX_ERROR};
+    body.sla_hours = h;
+  }
   return {body};
 }
+
+/** Loaded investigations whose id or title has the text. */
+export const searchCases = (rows: Inv[], q: string) => {
+  const t = q.trim().toLowerCase();
+  return t ? rows.filter((c) => `${c.case_id} ${c.title}`.toLowerCase().includes(t)) : rows;
+};
+
+/** Why a known role cannot do case work, or "": writes need an analyst or supervisor key, and only the server knows an unknown one. */
+export const roleBlock = (me: Me, what: string) => (!me || me.role === "analyst" || me.role === "supervisor" ? ""
+  : `Your role (${me.role}) cannot ${what}; an analyst or supervisor key can.`);
 
 /** Maker-checker close: the requester cannot decide their own closure. Unknown identity (no key, or a key that is not demo) leaves it to the server. */
 export function closureGate(inv: Inv, me: Me) {
@@ -84,6 +108,8 @@ export const CHAIN_NOTE = "Chain check: the server checks the hash of every entr
 
 /** The page key of a ledger entry: entries of several server processes can share a seq, so the start of the hash is in it. */
 export const ledgerKey = (seq: unknown, hash: unknown) => `ledger-${seq}-${String(hash ?? "").slice(0, 8)}`;
+/** The row a focus key names. A citation knows only the seq ("ledger-12"): it finds that seq's first row, never seq 1 or 120. */
+export const focusSelector = (key: string) => (/^ledger-\d+$/.test(key) ? `[data-focus^="${key}-"]` : `[data-focus="${CSS.escape(key)}"]`);
 /** Who made a ledger entry; evidence uploads and deletes name them under their own fields. */
 export const actorOf = (e: any): string | undefined => e.analyst || (e.type === "evidence_upload" ? e.uploader : e.type === "evidence_delete" ? e.by : undefined);
 /** What a ledger entry records; an AI report's steps are named as such, since a bare "approve" reads as a decision on the case. */
@@ -127,8 +153,6 @@ export const TYPE_LABEL: Record<string, string> = {observed_fact: "Fact", model_
   interpretation: "Interpretation", analyst_conclusion: "Analyst conclusion"};
 export const NOTICE = "Draft — requires analyst review. AI-assisted interpretations are not conclusions.";
 export const TEMPLATE_LABEL = "Template-generated, not AI";
-export const COMMENT_MAX = 1000;
-
 /** Where a source lives in the workspace: href, label and the in-page focus key ("" when it is another page). */
 export function sourceLink(caseId: string, s: Record<string, any>): {href: string; label: string; focus: string} {
   const ws = (f: string) => `#/investigations/${enc(caseId)}?focus=${enc(f)}`;

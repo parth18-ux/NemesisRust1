@@ -5,7 +5,7 @@
 // GET /api/v2/ai/status exists and says "AI not configured" when the server says so.
 import {useEffect, useRef, useState, type FormEvent} from "react";
 import {api, ApiError} from "../lib/api";
-import {COMMENT_MAX, NOTICE, TEMPLATE_LABEL, TYPE_LABEL, acceptText, aiStatus, enc, ledgerKey, postAction, sourceLink, statementsOf, words, type AiStatus} from "../lib/cases";
+import {COMMENT_MAX, NOTICE, TEMPLATE_LABEL, TYPE_LABEL, acceptText, aiStatus, enc, focusSelector, ledgerKey, postAction, sourceLink, statementsOf, words, type AiStatus} from "../lib/cases";
 import {toast} from "../lib/toast";
 import {setOpen} from "../lib/copilot";
 import {useRoute} from "../lib/router";
@@ -16,7 +16,7 @@ const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as E
 
 /** Scrolls to an element carrying data-focus and marks it for a moment. */
 export function focusKey(key: string) {
-  const el = document.querySelector(`[data-focus="${CSS.escape(key)}"]`);
+  const el = document.querySelector(focusSelector(key));
   if (!el) return false;
   el.scrollIntoView({block: "center"});
   el.classList.add("hl");

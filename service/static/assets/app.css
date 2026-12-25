@@ -50,6 +50,7 @@ code,.mono{font-family:var(--mono);font-size:.923em}
 .main{min-width:0;max-width:1600px;padding:0 24px 32px}
 .page-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-height:56px;padding:12px 0}
 .page-h h1{margin-right:auto}
+.page-act,.refresh{display:flex;align-items:center;gap:8px}
 .chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}
 .chip{display:inline-flex;align-items:center;gap:6px;font:var(--t-label);color:var(--ink-2)}
 .dot{flex:none;width:8px;height:8px;border-radius:999px}
@@ -159,6 +160,9 @@ input::file-selector-button{height:var(--control-h);margin-right:8px;padding:0 1
 .kpis:has(>:nth-child(5)){grid-template-columns:repeat(20,minmax(0,1fr))} /* nine figures: a row of five, then a row of four */
 .kpis:has(>:nth-child(5))>*{grid-column:span 4}
 .kpis:has(>:nth-child(5))>:nth-child(n+6){grid-column:span 5}
+.kpis:has(>:nth-child(11)){grid-template-columns:repeat(30,minmax(0,1fr))} /* eleven: six, then five */
+.kpis:has(>:nth-child(11))>:nth-child(-n+6){grid-column:span 5}
+.kpis:has(>:nth-child(11))>:nth-child(n+7){grid-column:span 6}
 .kpi{display:grid;grid-row:span 3;grid-template:subgrid/minmax(0,1fr) auto;gap:0 12px;padding:12px 16px;border:0;border-radius:0;background:none;box-shadow:1px 0 var(--rule),0 1px var(--rule)}
 .kpi h3{letter-spacing:0;text-transform:none}
 .kpi>:is(h3,.sub){grid-column:1/-1}
@@ -523,6 +527,7 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
   #tx-form{grid-template-columns:repeat(4,minmax(0,1fr))}
   .kpis:has(>:nth-child(5)){grid-template-columns:repeat(3,minmax(0,1fr))}
   .kpis:has(>:nth-child(5))>:nth-child(n){grid-column:auto}
+  .kpis:has(>:nth-child(5))>:nth-child(3n+2):last-child{grid-column:span 2}
   .air-new{grid-template-columns:minmax(0,1fr)}
 }
 /* a bank's own server: the key box, its buttons and whose key it is get a row of their own */
@@ -550,7 +555,8 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
   details.models>div{left:0;right:auto}
   .sources-panel{padding-inline:16px}
   .kpis,.kpis:has(>:nth-child(5)){grid-template-columns:repeat(2,minmax(0,1fr))}
-  .kpis:has(>:nth-child(5))>:nth-child(9):last-child{grid-column:span 2}
+  .kpis:has(>:nth-child(5))>:nth-child(n):last-child{grid-column:auto}
+  .kpis:has(>:nth-child(5))>:nth-child(odd):last-child{grid-column:span 2}
   .kpi .spark{width:40px}
   .toolbar,#tx-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   .toolbar :is(select,#al-status){min-width:0;max-width:none}
@@ -593,7 +599,7 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
 }
 
 @media print{
-  .side,.top,.chips,#sources-toggle,.sources-panel,.copilot,#toast,.no-print,.nr-accept,[data-nr-gen]{display:none!important}
+  .side,.top,.chips,.page-act,.sources-panel,.copilot,#toast,.no-print,.nr-accept,[data-nr-gen]{display:none!important}
   body,.main,main{background:#fff!important;color:#000}
   .shell{display:block}.main{padding:0;max-width:none}
   .rp{max-width:none;gap:8px}

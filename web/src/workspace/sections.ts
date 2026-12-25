@@ -21,7 +21,7 @@ export const GROUPS = ["Monitor", "Investigate", "Report", "System"] as const;
 export type Section = {group: (typeof GROUPS)[number]; id: string; name: string; title: string; page: ComponentType; sources?: string[]; live?: string; facts?: unknown};
 
 export const SECTIONS: Section[] = [
-  {group: "Monitor", id: "dashboard", name: "Executive dashboard", title: "Executive dashboard", page: Dashboard, live: "GET /api/v2/dashboard, /v2/stats, /v2/alerts/summary, /v2/drift, /v2/model-card, /v2/transactions; demo server only: POST /v2/demo/reset, /v2/demo/next, GET /v2/fixtures/mule"},
+  {group: "Monitor", id: "dashboard", name: "Executive dashboard", title: "Executive dashboard", page: Dashboard, live: "GET /api/v2/dashboard, /v2/stats, /v2/alerts/summary, /v2/drift, /v2/model-card, /v2/alerts; demo server only: POST /v2/demo/reset, /v2/demo/next, GET /v2/fixtures/mule"},
   {group: "Monitor", id: "alerts", name: "Alert management", title: "Alert management", page: Alerts},
   {group: "Investigate", id: "transactions", name: "Transaction intelligence", title: "Transaction intelligence", page: Transactions},
   {group: "Investigate", id: "scam", name: "Scam intelligence", title: "Scam intelligence", page: Scam, sources: SCAM_SOURCES, live: SCAM_LIVE, facts: [sf.thresholds, sf.sanctionsV2, sf.payeeV2]},

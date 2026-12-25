@@ -1,9 +1,9 @@
 // One stored payment (GET /api/v2/transactions/{id}): cascade result, SHAP and motif reason codes, what scored it, the alert
 // and evidence, related accounts, the payee's history and the ledger timeline with void labels. Nothing is scored here: every
 // value is the engine's stored result. What the store does not keep (stage scores, feature values, device data) is said so.
-import {useEffect, useRef, useState} from "react";
+import {Fragment, useEffect, useRef, useState} from "react";
 import {api, ApiError} from "../lib/api";
-import {CFG_FILE, L1_THRESHOLD, fixed, money, netHref, num, payerHref, reasonRows, split, timelineRows, txnHref, words} from "../lib/transactions";
+import {CFG_FILE, L1_THRESHOLD, fixed, liveFacts, money, netHref, num, payerHref, reasonRows, split, timelineRows, txnHref, words} from "../lib/transactions";
 import {Band, NetLink} from "./AlertDrawer";
 import {Evidence} from "./Evidence";
 import {ErrorState, Loading} from "../components/States";
@@ -50,6 +50,7 @@ export function TransactionDetail({id}: {id: string}) {
             <dt>Source</dt><dd>{words(t.source)}{t.event_id && <> · event <span className="mono">{t.event_id}</span></>}{t.synthetic_label != null && <> · synthetic label: {String(t.synthetic_label)}</>}</dd>
             <dt>Decision</dt><dd>{t.decision ?? "n/a"}{t.unscored && <span className="small muted"> No payment score: {t.unscored}.</span>}</dd>
             <dt>Typology</dt><dd>{(t.typologies ?? []).map(words).join(", ") || <None />}</dd>
+            {liveFacts(t).map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v ?? <None what="not available" />}</dd></Fragment>)}
           </dl>
           <div className="risk-box">
             <h3>Risk score</h3>

@@ -1,10 +1,11 @@
 // Section G, Investigations: the list with tabs, SLA state and a create dialog (GET/POST /api/v2/investigations), and the one-screen
 // case workspace at #/investigations/{id} (see Case.tsx). Keeps the DOM hooks the smoke test reads (.tabs, tr[data-case], .prog).
-import {useCallback, useEffect, useRef, useState, type FormEvent} from "react";
+import {useEffect, useRef, useState, type FormEvent} from "react";
 import {api} from "../lib/api";
-import {PRIOS, createBody, enc, shortTime, tabOf, TABS, type Inv} from "../lib/cases";
-import {PrioPill, Progress, SlaPill, StatusPill, fail} from "./CasePills";
+import {createBody, enc, roleBlock, searchCases, shortTime, tabOf, TABS, type Inv} from "../lib/cases";
+import {CaseFields, PrioPill, Progress, SlaPill, StatusPill, fail} from "./CasePills";
 import {useRoute} from "../lib/router";
+import {useMe} from "../lib/session";
 import {toast} from "../lib/toast";
 import Case from "./Case";
 import {ErrorState, Loading} from "../components/States";
@@ -23,8 +24,7 @@ function CreateDialog({onClose}: {onClose: () => void}) {
   }, []);
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const {body, error} = createBody({title: String(f.get("title") || ""), priority: String(f.get("priority")), summary: String(f.get("summary") || ""), alertIds: [...picked]});
+    const {body, error} = createBody(new FormData(e.currentTarget), [...picked]);
     if (!body) { setMsg(error!); return; }
     setBusy(true);
     try {
@@ -37,10 +37,8 @@ function CreateDialog({onClose}: {onClose: () => void}) {
     <dialog ref={dlg} aria-labelledby="iv-ch" onClose={onClose}>
       <form id="iv-cform" onSubmit={submit}>
         <h2 id="iv-ch">New investigation</h2>
-        <label className="field">Title<input name="title" type="text" required maxLength={200} /></label>
-        <label className="field">Priority<select name="priority" defaultValue="medium">{PRIOS.map((p) => <option key={p} value={p}>{p}</option>)}</select></label>
-        <label className="field">Summary (optional)<textarea name="summary" maxLength={2000} rows={3} /></label>
-        <fieldset className="field"><legend>Alerts (each can be in one open investigation at a time)</legend>
+        <CaseFields />
+        <fieldset className="field"><legend>Alerts (an alert belongs to one investigation, and closing it does not free the alert)</legend>
           {free === null ? <Loading label="Loading alerts…" rows={2} /> : free.length ? <ul className="plainlist">{free.map((id) => (
             <li key={id}><label><input type="checkbox" checked={picked.has(id)} onChange={(e) => setPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(id); else n.delete(id); return n; })} /> <span className="mono">{id}</span></label></li>))}</ul>
             : <p className="small muted">No alert outside an investigation.</p>}</fieldset>
@@ -53,25 +51,43 @@ function CreateDialog({onClose}: {onClose: () => void}) {
 
 function List() {
   const route = useRoute();
-  const tab = tabOf(route.query.get("tab"));
+  const tab = tabOf(route.query.get("tab")), mine = route.query.get("mine") === "1";
+  const me = useMe();
+  const noCases = roleBlock(me ?? null, "open investigations");
+  const [q, setQ] = useState("");
   const [all, setAll] = useState<Inv[] | null>(null);
   const [total, setTotal] = useState(0);
   const [err, setErr] = useState("");
+  const [again, setAgain] = useState(0);
   const [creating, setCreating] = useState(false);
-  const load = useCallback(() => {
-    api("/v2/investigations?limit=500").then((r) => { setAll(r.investigations || []); setTotal(r.total ?? 0); }, (e) => setErr(fail(e)));
-  }, []);
-  useEffect(load, [load]);
-  if (err) return <ErrorState what="The investigations could not be loaded." text={err} />;
-  if (!all) return <Loading rows={6} />;
-  const rows = all.filter(tab[2]);
+  // "Mine" is the server's assignee filter; the search has no server side, so it covers the loaded rows and says so
+  const asking = mine && me === undefined; // who this is, is still being asked
+  const path = "/v2/investigations?" + new URLSearchParams({limit: "500", ...(mine && me ? {assignee: me.analyst} : {})});
+  useEffect(() => {
+    if (asking) return;
+    let live = true;
+    setErr(""); setAll(null);
+    api(path).then((r) => { if (live) { setAll(r.investigations || []); setTotal(r.total ?? 0); } }, (e) => live && setErr(fail(e)));
+    return () => { live = false; };
+  }, [path, asking, again]);
+  const loaded = searchCases(all ?? [], q), rows = loaded.filter(tab[2]);
+  const href = (k: string, m = mine) => `#/investigations?${m ? "mine=1&" : ""}tab=${k}`;
   return (
     <section className="card" aria-labelledby="iv-h">
       <div className="card-h"><h2 id="iv-h">Investigations</h2>
-        <button className="btn primary" type="button" id="iv-new" onClick={() => setCreating(true)}>New investigation</button>
+        <button className="btn primary" type="button" id="iv-new" disabled={!!noCases} onClick={() => setCreating(true)}>New investigation</button>
         <a className="btn" href="#/alerts">Open one from Alert management</a></div>
+      {noCases && <p className="small muted">{noCases}</p>}
+      <div className="toolbar" role="search">
+        <label className="field grow">Search by case id or title<input id="iv-q" type="search" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <label className="field">Assigned to<select id="iv-who" value={mine ? "mine" : ""} onChange={(e) => { location.hash = href(tab[0], e.target.value === "mine"); }}>
+          <option value="">Anyone</option><option value="mine" disabled={!me}>{me ? `Mine (${me.analyst})` : "Mine (needs an analyst key)"}</option></select></label>
+      </div>
+      {all && <p className="small muted" id="iv-scope">{mine && me ? `Showing investigations assigned to ${me.analyst}. ` : mine ? "Mine needs an analyst key, so everyone's are shown. " : ""}The search and the tabs cover the {all.length.toLocaleString("en-US")} loaded
+        of {total.toLocaleString("en-US")} investigations{all.length < total ? " (the newest); older ones are not searched" : ""}.</p>}
       <div className="tabs" role="tablist" aria-label="Investigation lists">{TABS.map(([k, label, f]) => (
-        <a key={k} role="tab" href={`#/investigations?tab=${k}`} aria-selected={k === tab[0]} aria-current={k === tab[0] ? "page" : undefined}>{label} <span className="cnt">{all.filter(f).length}</span></a>))}</div>
+        <a key={k} role="tab" href={href(k)} aria-selected={k === tab[0]} aria-current={k === tab[0] ? "page" : undefined}>{label}{all && <> <span className="cnt">{loaded.filter(f).length}</span></>}</a>))}</div>
+      {err ? <ErrorState what="The investigations could not be loaded." text={err} onRetry={() => setAgain(again + 1)} /> : !all ? <Loading rows={6} /> :
       <div className="table-wrap"><table><caption className="sr">{tab[1]} investigations, {rows.length}</caption>
         <thead><tr><th scope="col">Case</th><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Assignee</th>
           <th scope="col" className="r">Alerts</th><th scope="col">SLA</th><th scope="col">Progress</th><th scope="col">Updated (UTC)</th></tr></thead>
@@ -79,7 +95,7 @@ function List() {
           <tr key={c.case_id} data-case={c.case_id}><td><a className="mono" href={`#/investigations/${enc(c.case_id)}`}>{c.case_id}</a></td>
             <td className="wrap">{c.title}</td><td><StatusPill s={c.status} /></td><td><PrioPill p={c.priority} /></td><td>{c.assignee || <span className="muted">unassigned</span>}</td>
             <td className="r num">{(c.alert_ids || []).length}</td><td><SlaPill c={c} /></td><td><Progress c={c} /></td><td className="mono small">{shortTime(c.updated_at)}</td></tr>))
-          : <tr><td colSpan={9} className="empty">{all.length ? "No investigation in this list." : "No investigation yet: select alerts in Alert management and create one."}</td></tr>}</tbody></table></div>
+          : <tr><td colSpan={9} className="empty">{all.length || mine ? q ? "No loaded investigation matches this search in this list." : "No investigation in this list." : "No investigation yet: select alerts in Alert management and create one."}</td></tr>}</tbody></table></div>}
       <p className="src">Source: GET /api/v2/investigations ({total.toLocaleString("en-US")} in total). SLA: overdue past <span className="mono">sla_due</span>, at risk in the last quarter of
         the time between opening and <span className="mono">sla_due</span>. The due times are this desk's defaults (critical 4 h, high 24 h, medium 72 h, low 168 h) unless set,
         not regulatory deadlines. Progress is the case's stage: open, in progress, pending, pending closure, closed.</p>

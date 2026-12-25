@@ -27,6 +27,13 @@ export function latencyStats(all: Array<{latency_ms?: unknown; unscored?: unknow
   return {n: events.length, p50: quantile(lat, 0.5), p95: quantile(lat, 0.95)};
 }
 
+/** Where the audit log is kept, from GET /health `audit`. What the server leaves out reads "not reported", never 0. */
+export function auditState(a: {stored?: boolean; unsaved?: number} | null | undefined) {
+  const n = typeof a?.unsaved === "number" ? a.unsaved : null;
+  return {kept: a?.stored === true ? "durable store" : a?.stored === false ? "this process only" : "not reported",
+    unsaved: n === null ? "unsaved entries not reported" : `${n.toLocaleString("en-US")} unsaved ${n === 1 ? "entry" : "entries"}`, warn: n !== null && n > 0};
+}
+
 /** The served model files with their sha256, sorted by file name. */
 export const modelHashes = (m: Record<string, string> | undefined) =>
   Object.entries(m ?? {}).map(([file, sha]) => ({file, name: file.split("/").pop()!, sha})).sort((a, b) => a.name.localeCompare(b.name));
