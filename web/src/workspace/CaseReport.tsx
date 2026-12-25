@@ -1,7 +1,7 @@
 // The browser-built case report at #/reports/{case}: ten sections from the case, payments, evidence packs, narrative and ledger, with
 // a verification section the server answers when the report is opened. Print gives a PDF; "Download JSON" saves the data shown.
 import {Fragment, useEffect, useRef, useState, type ReactNode} from "react";
-import {money, saveJson} from "../lib/alerts";
+import {money, refusedNote, saveJson} from "../lib/alerts";
 import {NOTICE, actorOf, enc, entryText, voidReasons, voidLabel, words} from "../lib/cases";
 import {fixed} from "../lib/transactions";
 import {allVerified, chainVerdict, errOf, gather, notesOf, okOf, packVerdict, reason, relationships, reportData, roleText, seedsOf, stamp, type Gathered} from "../lib/reports";
@@ -112,7 +112,7 @@ export default function CaseReport({id}: {id: string}) {
         <div className="table-wrap"><table aria-label="Evidence provenance"><thead><tr><th scope="col">Alert</th><th scope="col">Pack hash (SHA-256)</th><th scope="col">Signing key</th><th scope="col">Ledger seqs</th></tr></thead>
           <tbody>{alerts.map((a, i) => { const p = okOf(packs[i]); return (
             <tr key={a.alert_id}><td className="mono">{a.alert_id}</td><td className="mono small hash">{p ? p.pack_hash : <span className="muted">{errOf(packs[i])}</span>}</td>
-              <td className="mono small">{p?.signature?.alg} {p?.signature?.key_id}</td><td className="mono small">{(p?.audit_entries || []).map((e: any) => e.seq).join(", ")}</td></tr>); })}</tbody></table></div>
+              <td className="mono small">{p?.signature?.alg} {p?.signature?.key_id}</td><td className="mono small">{(p?.audit_entries || []).map((e: any) => e.seq).join(", ")} {refusedNote(p)}</td></tr>); })}</tbody></table></div>
         <div className="no-print"><p className="small">Evidence packs and STR drafts (template, for analyst review; never filed automatically):</p>
           <ul className="ev-list">{alerts.map((a) => <Evidence key={a.alert_id} id={a.alert_id} />)}</ul></div></section>
 

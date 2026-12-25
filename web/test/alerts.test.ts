@@ -1,9 +1,18 @@
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, replyError, reset} from "./setup";
 import {setKey} from "../src/lib/api";
 import {appendRows, caseMap, decide, decisionMessage, listPath, nextSort, reviewGate, timelineRows, toRow, triageBody, versionOf, PAGE} from "../src/lib/alerts";
+import {PackView} from "../src/workspace/Evidence";
 
 beforeEach(reset);
+
+it("the evidence view says when audit entries were left out of the pack", () => {
+  const html = (o: any) => renderToStaticMarkup(createElement(PackView, {id: "L1", pack: {pack_hash: "ab", ...o}}));
+  expect(html({refused_audit_entries: [4, 9]})).toContain("2 audit log entries about this alert were changed or removed in the store and are not in the evidence pack.");
+  expect(html({})).not.toContain("changed or removed");
+});
 
 const alert = (o: any = {}) => ({alert_id: "A1", status: "open", actions: [], block_approvals: [], demo: true, workflow: {}, payment: {to_bank: "0300", to_account: "COLL01"}, ...o});
 

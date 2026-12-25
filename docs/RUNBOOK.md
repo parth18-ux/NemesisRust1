@@ -158,7 +158,7 @@ The audit log is in `audit:log`, `audit:n`, `audit:by` and `audit:heads` under t
    (`docs/STANDALONE.md`).
 
 After a failover, `chain_valid` is `false` until each running instance has stored its lost entries again, which it does with its
-next entry. If it stays `false`, note `total`, restart the instances and check again. If it is `true` after that, entries of a
+next entry; an instance checks a bad log again once a minute at most. If it stays `false`, note `total`, restart the instances and check again. If it is `true` after that, entries of a
 process that had already ended were lost: compare `total` with the last backup.
 
 `chain_valid: false` with no restore, no failover and no missing earlier public key means that the store was changed. Treat it as an incident (section 6): copy the

@@ -2,11 +2,20 @@
 // goes through api(), so the analyst key is sent. "Verified" shows only when POST /v2/verify answers valid: true.
 import {useState} from "react";
 import {ApiError} from "../lib/api";
-import {fetchDownload, fetchPack, saveJson, verifyPack} from "../lib/alerts";
+import {fetchDownload, fetchPack, refusedNote, saveJson, verifyPack} from "../lib/alerts";
 
 type Out = {kind: "busy" | "ok" | "err" | "note" | "pack"; text?: string; pack?: any} | null;
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const short = (h: unknown) => String(h).slice(0, 16) + "…";
+
+export function PackView({id, pack}: {id: string; pack: any}) {
+  const refused = refusedNote(pack);
+  return (<>
+    {refused && <p className="msg err" role="alert">{refused}</p>}
+    <details open><summary className="small">Evidence pack {id} (pack hash <span className="mono">{short(pack.pack_hash)}</span>)</summary>
+      <pre className="json">{JSON.stringify(pack, null, 2)}</pre></details>
+  </>);
+}
 
 export function Evidence({id}: {id: string}) {
   const [out, setOut] = useState<Out>(null);
@@ -19,7 +28,7 @@ export function Evidence({id}: {id: string}) {
     setOut({kind: "busy"});
     const {pack, valid} = await verifyPack(id);
     const s = pack.signature || {};
-    return valid ? {kind: "ok", text: `POST /api/v2/verify accepted the ${s.alg} signature (key ${s.key_id}) over pack hash ${short(pack.pack_hash)}.`}
+    return valid ? {kind: "ok", text: `POST /api/v2/verify accepted the ${s.alg} signature (key ${s.key_id}) over pack hash ${short(pack.pack_hash)}. ${refusedNote(pack) || ""}`}
       : {kind: "err", text: "POST /api/v2/verify answered valid: false for this pack."};
   }, "Not verified: ");
   const view = run(async () => ({kind: "pack", pack: await fetchPack(id)}));
@@ -41,8 +50,7 @@ export function Evidence({id}: {id: string}) {
         {out?.kind === "ok" && <p className="msg ok"><b>Verified</b>: {out.text}</p>}
         {out?.kind === "err" && <p className="msg err" role="alert">{out.text?.startsWith("POST") ? <><b>Not verified</b>: {out.text}</> : out.text}</p>}
         {out?.kind === "note" && <span className="small muted">{out.text}</span>}
-        {out?.kind === "pack" && <details open><summary className="small">Evidence pack {id} (pack hash <span className="mono">{short(out.pack.pack_hash)}</span>)</summary>
-          <pre className="json">{JSON.stringify(out.pack, null, 2)}</pre></details>}
+        {out?.kind === "pack" && <PackView id={id} pack={out.pack} />}
       </div>
     </li>
   );
