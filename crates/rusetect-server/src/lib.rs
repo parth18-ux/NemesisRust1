@@ -35,6 +35,7 @@ pub mod live;
 pub mod openapi;
 pub mod reports;
 pub mod runs;
+pub mod s3;
 pub mod scale;
 pub mod validate;
 pub mod workflow;
@@ -543,6 +544,8 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/evidence/uploads", get(evidence::list).post(evidence::upload).layer(DefaultBodyLimit::max(evidence::ROUTE_LIMIT)))
         .route("/v2/evidence/uploads/{sha256}", get(evidence::meta).delete(evidence::remove))
         .route("/v2/evidence/uploads/{sha256}/content", get(evidence::content))
+        .route("/v2/evidence/uploads/{sha256}/parts/{n}", post(evidence::part))
+        .route("/v2/evidence/uploads/{sha256}/complete", post(evidence::complete))
         .route("/v2/ai/evidence/{sha256}/extract", post(evidence_extract::extract))
         .route("/v2/ai/{*rest}", get(ai::other).post(ai::other));
     Router::new()

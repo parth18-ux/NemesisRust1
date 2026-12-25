@@ -12,7 +12,7 @@
 //! RUSETECT_AI_ALLOW_PII.
 use crate::ai_ops::{self, AiOutput};
 use crate::copilot::{bucket, caller_of, handles, new_id, plain, redact_for, Redactor, Slot};
-use crate::evidence::{ai_uploads, analyst_plus, caller, is_sha, store, ANALYST_ONLY, LABEL};
+use crate::evidence::{ai_uploads, analyst_plus, caller, is_sha, store, ANALYST_ONLY, FS_MAX, LABEL};
 use crate::{ApiError, AppRef, PyJson};
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
@@ -125,7 +125,7 @@ fn refuse(status: u16, code: &str, detail: &str) -> Response {
 /// `POST /api/v2/ai/evidence/{sha256}/extract` (analyst or supervisor, `X-Nonce`): body `{question}`. `503` without
 /// upload storage (`{"evidence": "not_configured"}`) or a multimodal route (`{"ai": "not_configured"}`); `422
 /// ai_uploads_off` for every file unless RUSETECT_AI_EVIDENCE_UPLOADS is `1`; `422 ai_route_capability` when the routed
-/// model lacks the pdf or image capability (registry); `422 pii_unredactable` for a PDF or image while the route is not
+/// model lacks the pdf or image capability (registry); `422 ai_file_too_large` over 8 MB; `422 pii_unredactable` for a PDF or image while the route is not
 /// allowed identifiers; else `{sha256, media_type, label, statements, statements_dropped, limitations, provider, model,
 /// run_id, ledger_seq, output_sha256}`.
 pub async fn extract(State(app): State<AppRef>, Path(sha): Path<String>, req: Request) -> Response {
@@ -162,6 +162,9 @@ async fn run(app: AppRef, sha: String, req: Request) -> Result<Response, Respons
     let st2 = st.clone();
     let loaded = tokio::task::spawn_blocking(move || st2.load(&s2)).await.map_err(|_| e(ApiError::new(500, "internal error")))?.map_err(e)?;
     let (meta, content) = loaded.ok_or_else(|| e(ApiError::new(404, "no such upload (never stored, deleted or expired)")))?;
+    if content.len() > FS_MAX {
+        return Err(refuse(422, "ai_file_too_large", &format!("only a file of at most {FS_MAX} bytes is sent to an AI provider; nothing was sent")));
+    }
     let media_type = meta["media_type"].as_str().unwrap_or("").to_string();
     let binary = media_type == "application/pdf" || media_type.starts_with("image/");
     let redact = redact_for(&chain);

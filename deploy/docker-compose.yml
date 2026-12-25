@@ -26,6 +26,16 @@ services:
       RUSETECT_WEBHOOK_SECRET:
       RUSETECT_WEBHOOK_SECRET_PREVIOUS:
       RUSETECT_TRUST_PROXY:
+      # evidence uploads (docs/EVIDENCE_UPLOADS.md). RUSETECT_UPLOAD_DIR is a directory in the container: mount a volume
+      # there that uid 10001 can write, or the files are lost with the container
+      RUSETECT_UPLOAD_DIR:
+      RUSETECT_UPLOAD_STORE:
+      RUSETECT_UPLOAD_KEY:
+      RUSETECT_UPLOAD_TTL_DAYS:
+      RUSETECT_R2_ENDPOINT:
+      RUSETECT_R2_BUCKET:
+      RUSETECT_R2_ACCESS_KEY_ID:
+      RUSETECT_R2_SECRET_ACCESS_KEY:
       RUSETECT_REDIS_PREFIX:  # give a demo and a real deployment sharing one Redis different prefixes
       REDIS_URL: "${REDIS_URL:-}"
       RUSETECT_ALERT_INDEX: "${RUSETECT_ALERT_INDEX:-0}"  # authoritative Redis reads during mixed-version rollouts

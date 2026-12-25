@@ -19,7 +19,7 @@ review desk already hold, and each response says where it came from.
 | `GET /api/v2/ai/runs/{id}` | open | `X-Analyst-Key` of any role |
 | `POST /api/v2/ai/reports`, `PUT /api/v2/ai/reports/{id}`, `POST /ai/reports/{id}/request_approval`, `/approve`, `/reject` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key and a fresh `X-Nonce`; viewer and channel `403`; only the author requests approval and neither the author nor an editor may approve or reject (`409 same_analyst`) |
 | `GET /api/v2/ai/reports?case_id=`, `/ai/reports/{id}`, `/ai/reports/{id}/export` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key; viewer and channel `403` (a report quotes upload extractions and may be an STR draft) |
-| `POST /api/v2/evidence/uploads`, `GET /api/v2/evidence/uploads/{sha256}/content`, `POST /api/v2/ai/evidence/{sha256}/extract` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key (the POSTs also a fresh `X-Nonce`); viewer and channel `403` |
+| `POST /api/v2/evidence/uploads`, `POST /api/v2/evidence/uploads/{sha256}/parts/{n}`, `/complete`, `GET /api/v2/evidence/uploads/{sha256}/content`, `POST /api/v2/ai/evidence/{sha256}/extract` | a demo analyst or supervisor key (checked in the handler) | analyst or supervisor key (the POSTs also a fresh `X-Nonce`); viewer and channel `403` |
 | `GET /api/v2/evidence/uploads?case_id=`, `GET /api/v2/evidence/uploads/{sha256}` | a known demo key | `X-Analyst-Key` of any role |
 | `DELETE /api/v2/evidence/uploads/{sha256}` | the demo supervisor key (checked in the handler) | supervisor key and a fresh `X-Nonce`; other roles `403` |
 | `POST /api/v2/demo/reset`, `/demo/next` | open | refused to every role: `403` with `detail.code` `demo_route_refused` for a supervisor (the reset would clear the audit log), `403` for other roles, no key `401` |
@@ -313,21 +313,31 @@ optional `case_id` field) or as the raw body (`?case_id=`). The server decides t
 only: `415` with `detail.code` `unsupported_type` for anything else and `type_mismatch` when the declared Content-Type
 disagrees. The id is the SHA-256 of the content. `201` returns `{sha256, size, media_type, case_id, uploaded_by,
 uploaded_at, expires_at, backend, label, ledger_seq}` and the ledger gets an `evidence_upload` entry (uploader, sha256,
-size, type, case; never the content). Limits: 8 MB on the filesystem store, 4 MB on Redis (`413 upload_too_large`).
+size, type, case; never the content). Limits: 8 MB on the filesystem store, 4 MB on Redis, 25 MB on Cloudflare R2
+(`413 upload_too_large`), and 8 MB in one request.
+
+A larger file, and any file over 4 MB on Vercel, is sent in parts of at most 4 MB: `POST .../{sha256}/parts/{n}` (`n` from
+1, the part as the raw body, `sha256` that of the whole file; `201 {sha256, part, size}`), then `POST
+.../{sha256}/complete` with `{"parts", "case_id"?, "content_type"?}`, which answers as an upload in one request does.
+Errors: `409 part_missing` (with `part`), `422 hash_mismatch`, `422 bad_part`. A part belongs to the analyst who sent it
+and is kept one day.
+
 `GET /api/v2/evidence/uploads?case_id=` lists a case's stored files, newest first and at most 200, as `{configured,
 limit_bytes, ai_extraction, files, more, unreadable}`; it reads the store, so it survives a restart. `ai_extraction` says
 whether files may be sent to an AI provider.
 `GET .../{sha256}` returns the metadata, `GET .../{sha256}/content` the file as an attachment (detected type,
-`nosniff`, a sandbox policy), and `DELETE .../{sha256}` deletes it and appends `evidence_delete`. Without storage the
-list answers `200 {"configured": false, "files": []}` and every other route `503 {"evidence":"not_configured"}`; with storage but no `RUSETECT_UPLOAD_KEY` uploads and reads answer
-`503` with `detail.code` `upload_key_missing`.
+`nosniff`, a sandbox policy). `content` takes one `Range: bytes=...`: `206` with `Content-Range`, or `416 bad_range`. On
+Vercel an answer over 4 MB is `422 range_required` (with `limit_bytes` and `size`): ask for the file in ranges.
+`DELETE .../{sha256}` deletes it and appends `evidence_delete`. Without storage the list answers `200 {"configured":
+false, "files": []}` and every other route `503 {"evidence":"not_configured"}`; with storage but no
+`RUSETECT_UPLOAD_KEY` uploads and reads answer `503` with `detail.code` `upload_key_missing`.
 
 `POST /api/v2/ai/evidence/{sha256}/extract` with `{"question"}` asks the multimodal AI route about one upload and returns
 typed statements (`fact`, `model_output`, `interpretation`, `recommendation`), each with citations `{kind: "upload",
 sha256, page, line, quote, verification}`. Every statement is labelled `extracted_unverified`. Off by
 default: until `RUSETECT_AI_EVIDENCE_UPLOADS=1` is set, it answers `422` with `detail.code` `ai_uploads_off` for every
-file and sends nothing. Storage, retention,
-encryption and privacy: [EVIDENCE_UPLOADS.md](EVIDENCE_UPLOADS.md); the AI contract: [AI.md](AI.md) section 7.
+file and sends nothing. With it on, a file over 8 MB answers `422 ai_file_too_large`. Storage, retention, encryption and
+privacy: [EVIDENCE_UPLOADS.md](EVIDENCE_UPLOADS.md); the AI contract: [AI.md](AI.md) section 7.
 
 ## Agentic runs: /api/v2/ai/runs
 

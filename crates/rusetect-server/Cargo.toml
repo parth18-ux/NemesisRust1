@@ -49,6 +49,8 @@ base64.workspace = true
 # evidence uploads (docs/EVIDENCE_UPLOADS.md): AES-256-GCM at rest, PDF page text for quote checks
 aes-gcm = "0.10.3"
 lopdf = { version = "0.48", default-features = false }
+# the S3 calls to Cloudflare R2 (s3.rs): the HTTP client of rusetect-ai, with its blocking interface
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "blocking"] }
 
 [dev-dependencies]
 rusetect-ai = { path = "../rusetect-ai", features = ["mock"] }

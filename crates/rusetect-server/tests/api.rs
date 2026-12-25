@@ -1012,6 +1012,11 @@ fn compose_api_does_not_pin_demo_mode() {
     let f = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../deploy/docker-compose.yml")).unwrap();
     let line = f.lines().find(|l| l.trim_start().starts_with("RUSETECT_DEMO:")).expect("api passes RUSETECT_DEMO through");
     assert_eq!(line.trim(), "RUSETECT_DEMO:", "RUSETECT_DEMO must come from the shell, not be set in the compose file");
+    // and the variables of evidence uploads reach the server
+    use rusetect_server::evidence::{R2_VARS, UPLOAD_DIR, UPLOAD_KEY, UPLOAD_STORE, UPLOAD_TTL_DAYS};
+    for k in [UPLOAD_DIR, UPLOAD_KEY, UPLOAD_STORE, UPLOAD_TTL_DAYS].into_iter().chain(R2_VARS) {
+        assert!(f.lines().any(|l| l.trim() == format!("{k}:")), "{k} is not passed through");
+    }
 }
 
 /// The routes the threat model (section 7, gap G-13) listed with no HTTP test, in demo mode.
