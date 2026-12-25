@@ -28,7 +28,7 @@ session. Paths are relative to the repository root.
      - `Models::load()` reads the L1 XGBoost, L2 XGBoost and LightGBM, and the L0 onboarding model
      - `Hardening::load()` reads `service/models/hardening.json` and `hardening_xgb.json` (format-free second opinion, pooled over all payment datasets)
    - `MessageModel::load()` (scam text), typing verifier, consortium, signer, review desk
-   - `RateLimiter::new(RUSETECT_RATE_LIMIT or 240, 10 s)`
+   - `Shared::new()`: two `RateLimiter::new(RUSETECT_RATE_LIMIT or 240, 10 s)`, one for the payment webhook and one for all other routes
 4. `build_app()` builds the axum router: pages (`/`, `/console`, `/investigate`, `/report`, `/research`, `/docs`)
    and `/api/...` routes, wrapped in the `rate_limit` middleware and CORS.
 5. `axum::serve` (server) or `vercel_runtime::run` (Vercel).
@@ -36,7 +36,7 @@ session. Paths are relative to the repository root.
 ## A payment request: `POST /api/v2/payment`
 
 ```
-rate_limit (middleware)                       per-client token bucket; X-Forwarded-For trusted only on Vercel or RUSETECT_TRUST_PROXY=1
+rate_limit (middleware)                       per-client count of 10 s, here and (with Redis) over all instances; X-Forwarded-For trusted only on Vercel or RUSETECT_TRUST_PROXY=1
  └─ v2_payment
      ├─ parse_obj(PaymentIn::parse)           inputs.rs: required fields; format and currencies must be known values (422 otherwise)
      ├─ payment_of → Payment                  timestamp parsed to minutes
@@ -59,7 +59,8 @@ rate_limit (middleware)                       per-client token bucket; X-Forward
 ```
 
 `POST /api/v2/assess` adds the context layer: `context_rules::assess` on the message and payment context, then
-`combine` takes the stricter decision. `POST /api/v2/payments/batch` loops `score_with_context`.
+`combine` takes the stricter decision. `POST /api/v2/payments/batch` scores its payments
+in time order (`score_admitted`) and gives the lock back every few milliseconds (`in_turns`).
 
 ## An account-takeover check: `POST /api/v2/authenticate`
 

@@ -24,6 +24,12 @@ const PRIOR_LOG_AMT: f64 = 6.908754779315221; // ln(1 + 1000)
 const PRIOR_SD: f64 = 1.2;
 /// Bounds on remembered state (users, devices, IP addresses); new keys beyond them are not stored.
 const MAX_KEYS: usize = 2_000_000;
+/// The same for the devices, cities and failed challenges of one user, and for the users of one device or IP address. When
+/// full, the one not used for the longest time is forgotten, so a new one is always remembered. The model tells no counts
+/// apart that are this high.
+const MAX_PER_KEY: usize = 300;
+/// Payments of one user kept apart for the 24 h spend. Beyond it those of one minute are kept as one (1,441 minutes at most).
+const MAX_RECENT: usize = 1500;
 /// Pending challenges kept; when full the oldest is dropped, so new customers can always be challenged.
 const MAX_PENDING: usize = 100_000;
 
@@ -164,11 +170,12 @@ impl Device {
 struct User {
     devices: IndexMap<String, Device>,
     geo: Option<(f64, f64, f64)>,
-    cities: HashMap<String, u32>,
+    cities: HashMap<String, f64>,
     amt: (u64, f64, f64),
     payees: IndexMap<String, u32>,
     hours: [u32; 24],
-    recent: Vec<(f64, f64)>,
+    /// (time, amount, payments) of the last 24 h
+    recent: Vec<(f64, f64, u32)>,
     fails: Vec<f64>,
     n: u64,
 }
@@ -209,12 +216,21 @@ impl AuthState {
         map.get(key).map(|m| m.iter().filter(|(_, t)| now - **t <= window).map(|(u, t)| (u.clone(), *t)).collect()).unwrap_or_default()
     }
 
+    /// Remember `key` as used `now`; a full map forgets the one not used for the longest time.
+    fn remember(map: &mut HashMap<String, f64>, key: &str, now: f64) {
+        if map.len() >= MAX_PER_KEY && !map.contains_key(key) {
+            let oldest = map.iter().min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, _)| k.clone());
+            oldest.and_then(|k| map.remove(&k));
+        }
+        map.insert(key.to_string(), now);
+    }
+
     /// Every attempt, completed or not: which accounts each device and IP address touches.
     fn record_attempt(&mut self, uid: &str, device: Option<&str>, ip: Option<&str>, now: f64) {
         for (map, key, window) in [(&mut self.device_users, device, 30.0 * DAY), (&mut self.ip_users, ip, 3600.0)] {
             let Some(key) = key else { continue };
             let mut users = Self::recent(map, key, now, window);
-            users.insert(uid.to_string(), now);
+            Self::remember(&mut users, uid, now);
             if map.len() < MAX_KEYS || map.contains_key(key) {
                 map.insert(key.to_string(), users);
             }
@@ -226,6 +242,11 @@ impl AuthState {
         let mut u = self.user(uid);
         let (dev, net, tx) = (part(req, "device"), part(req, "network"), part(req, "transaction"));
         if let Some(id) = text(dev, "device_id") {
+            if u.devices.len() >= MAX_PER_KEY && !u.devices.contains_key(id) {
+                // a trusted device is forgotten only when all of them are trusted
+                let oldest = u.devices.iter().min_by(|(_, a), (_, b)| a.trusted_at(now).cmp(&b.trusted_at(now)).then(a.last.total_cmp(&b.last))).map(|(k, _)| k.clone());
+                oldest.and_then(|k| u.devices.shift_remove(&k));
+            }
             let d = u.devices.entry(id.to_string()).or_insert(Device { first: now, last: now, n: 0, trusted: false });
             d.last = now;
             d.n += 1;
@@ -235,7 +256,7 @@ impl AuthState {
             u.geo = Some((lat, lon, now));
         }
         if let Some(city) = text(net, "city") {
-            *u.cities.entry(city.to_string()).or_insert(0) += 1;
+            Self::remember(&mut u.cities, city, now);
         }
         let amount = num(tx, "amount").unwrap_or(0.0);
         if amount > 0.0 {
@@ -247,7 +268,21 @@ impl AuthState {
             m2 += delta * (x - mean);
             u.amt = (n, mean, m2);
             u.recent.retain(|r| now - r.0 <= DAY);
-            u.recent.push((now, amount));
+            u.recent.push((now, amount, 1));
+            if u.recent.len() > MAX_RECENT {
+                // one entry for each minute, at the time of its last payment: the sum stays, and a payment counts up to a
+                // minute longer than 24 h
+                u.recent.sort_by(|a, b| a.0.total_cmp(&b.0));
+                u.recent.dedup_by(|next, kept| {
+                    let same = (next.0 / 60.0).floor() == (kept.0 / 60.0).floor();
+                    if same {
+                        *kept = (next.0, kept.1 + next.1, kept.2 + next.2);
+                    }
+                    same
+                });
+                let extra = u.recent.len().saturating_sub(MAX_RECENT); // only with times that jump about
+                u.recent.drain(..extra);
+            }
             if let Some(pid) = text(tx, "payee_id") {
                 *u.payees.entry(pid.to_string()).or_insert(0) += 1;
                 if u.payees.len() > MAX_PAYEES {
@@ -269,6 +304,10 @@ impl AuthState {
         let mut u = self.user(uid);
         u.fails.retain(|t| now - t <= DAY);
         u.fails.push(now);
+        if u.fails.len() > MAX_PER_KEY {
+            u.fails.sort_by(f64::total_cmp); // only the latest one decides
+            u.fails.remove(0);
+        }
         self.put_user(uid, u);
     }
 
@@ -329,7 +368,7 @@ pub fn build(req: &Value, st: &AuthState) -> ([f64; 27], Ctx) {
     let amount = num(tx, "amount").unwrap_or(0.0);
     let (n, mean, m2) = u.amt;
     let (mu, sd) = if n >= 3 { (mean, (m2 / (n - 1) as f64).sqrt().max(0.35)) } else { (PRIOR_LOG_AMT, PRIOR_SD) };
-    let recent: Vec<&(f64, f64)> = u.recent.iter().filter(|r| now - r.0 <= DAY).collect();
+    let recent: Vec<&(f64, f64, u32)> = u.recent.iter().filter(|r| now - r.0 <= DAY).collect();
     if amount > 0.0 {
         f[fi("amt_z")] = (amount.ln_1p() - mu) / sd;
         f[fi("spend_24h_z")] = ((amount + recent.iter().map(|r| r.1).sum::<f64>()).ln_1p() - mu) / sd;
@@ -337,7 +376,7 @@ pub fn build(req: &Value, st: &AuthState) -> ([f64; 27], Ctx) {
     let pid = text(tx, "payee_id");
     f[fi("payee_new")] = b(pid.is_some_and(|p| !u.payees.contains_key(p)));
     f[fi("payee_risk")] = num(tx, "payee_risk").unwrap_or(f64::NAN);
-    f[fi("txn_count_1h")] = recent.iter().filter(|r| now - r.0 <= 3600.0).count() as f64;
+    f[fi("txn_count_1h")] = recent.iter().filter(|r| now - r.0 <= 3600.0).map(|r| r.2 as f64).sum();
     f[fi("hour_rarity")] = 1.0 - (u.hours[hour(now)] as f64 + 1.0) / (u.n as f64 + 24.0);
     f[fi("short_history")] = b(u.n < 5);
     f[fi("fails_24h")] = u.fails.iter().filter(|t| now - **t <= DAY).count() as f64;
@@ -573,6 +612,50 @@ mod tests {
         assert_eq!(p.choose_challenge(&f, &ctx), "passkey");
         let (a, c, _, _) = p.decide(0.3, 50_000.0, &f, &ctx);
         assert_eq!((a, c), ("challenge", Some("passkey")));
+    }
+
+    #[test]
+    fn a_full_history_forgets_the_longest_unused_and_keeps_the_new_and_the_trusted() {
+        let mut st = AuthState::default();
+        let req = |i: usize| json!({"user_id": "u", "ts": 1e9 + i as f64, "device": {"device_id": format!("d{i}")}, "network": {"city": format!("c{i}"), "ip": "1.1.1.1"}});
+        st.commit("u", &req(0), 1e9, true); // the oldest, but trusted
+        let n = MAX_PER_KEY + 5;
+        for i in 1..n {
+            st.record_attempt(&format!("u{i}"), Some("d"), Some("ip"), 1e9 + i as f64);
+            st.commit("u", &req(i), 1e9 + i as f64, false);
+        }
+        let u = &st.users["u"];
+        assert_eq!([st.device_users["d"].len(), st.ip_users["ip"].len(), u.devices.len(), u.cities.len()], [MAX_PER_KEY; 4]);
+        assert!(st.device_users["d"].contains_key(&format!("u{}", n - 1)) && !st.device_users["d"].contains_key("u1"));
+        let (f, ctx) = build(&req(n - 1), &st);
+        assert_eq!((f[fi("device_new")], f[fi("new_city")]), (0.0, 0.0), "the newest phone and city are known");
+        assert!(ctx.has_other_trusted_device && !u.devices.contains_key("d1"));
+    }
+
+    /// The bounded payments and failures give the features that the decision uses as if all had been kept.
+    #[test]
+    fn many_payments_and_failures_are_bounded_and_decide_as_before() {
+        let mut st = AuthState::default();
+        let req = |t: f64, amount: f64| json!({"user_id": "u", "ts": t, "transaction": {"amount": amount}});
+        let (mut all, t0, step) = (vec![], 1.6e9, 10.0);
+        for i in 0..20_000 {
+            let (t, amount) = (t0 + i as f64 * step, 10.0 + (i % 7) as f64);
+            if i % 997 == 0 {
+                let (f, _) = build(&req(t, 5.0), &st);
+                let u = st.user("u");
+                let spent = |window: f64| all.iter().filter(|p: &&(f64, f64)| t - p.0 <= window).map(|p| p.1).sum::<f64>();
+                let kept: f64 = u.recent.iter().filter(|r| t - r.0 <= DAY).map(|r| r.1).sum();
+                assert!(spent(DAY) - 1e-6 <= kept && kept <= spent(DAY + 60.0) + 1e-6, "{kept} of {} at {i}", spent(DAY));
+                let count = |window: f64| all.iter().filter(|p: &&(f64, f64)| t - p.0 <= window).count() as f64;
+                assert!((count(3600.0)..=count(3660.0)).contains(&f[fi("txn_count_1h")]));
+            }
+            st.commit("u", &req(t, amount), t, false);
+            all.push((t, amount));
+            st.record_failure("u", t);
+        }
+        let (u, last) = (st.user("u"), all.last().unwrap().0);
+        assert!(u.recent.len() <= MAX_RECENT && u.fails.len() <= MAX_PER_KEY, "{} {}", u.recent.len(), u.fails.len());
+        assert_eq!(build(&req(last + 7.0, 5.0), &st).1.last_fail_age_s, Some(7.0));
     }
 
     #[test]

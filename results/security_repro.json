@@ -51,5 +51,769 @@
    "answer_bytes": 388,
    "seconds": 0.0
   }
+ },
+ "before_pr90": {
+  "store": "memory",
+  "peak_rss_mb_at_start": 147,
+  "batch_2mib_of_empty_items": {
+   "status": 413,
+   "answer_bytes": 40,
+   "seconds": 0.05
+  },
+  "peak_rss_mb_after_batch": 201,
+  "duress_2mib_of_bad_contacts": {
+   "status": 422,
+   "answer_bytes": 10998,
+   "seconds": 0.14
+  },
+  "first_event": {
+   "status": 200,
+   "answer_bytes": 618,
+   "seconds": 0.0
+  },
+  "batch_8000_valid_payments_state_lock": {
+   "status": 200,
+   "answer_bytes": 198973,
+   "seconds": 8.49
+  },
+  "webhook_during_4_batches_of_8000": {
+   "batches": [
+    {
+     "status": 200,
+     "answer_bytes": 251289,
+     "seconds": 12.85
+    },
+    {
+     "status": 200,
+     "answer_bytes": 250124,
+     "seconds": 20.73
+    },
+    {
+     "status": 200,
+     "answer_bytes": 241657,
+     "seconds": 29.28
+    },
+    {
+     "status": 200,
+     "answer_bytes": 253029,
+     "seconds": 32.48
+    }
+   ],
+   "events_by_status": {
+    "200": 10
+   },
+   "event_median_seconds": 0.0013,
+   "event_slowest_seconds": 31.965
+  },
+  "webhook_50_senders": {
+   "allowed": {
+    "alone": {
+     "events_per_second": 2920,
+     "answers": {
+      "allow": 14624
+     }
+    },
+    "during_batch": {
+     "events_per_second": 24,
+     "answers": {
+      "allow": 204
+     },
+     "batch": {
+      "status": 200,
+      "answer_bytes": 255313,
+      "seconds": 8.34
+     }
+    }
+   },
+   "ledgered": {
+    "alone": {
+     "events_per_second": 616,
+     "answers": {
+      "verify": 3081
+     }
+    },
+    "during_batch": {
+     "events_per_second": 57,
+     "answers": {
+      "verify": 105
+     },
+     "batch": {
+      "status": 200,
+      "answer_bytes": 63531,
+      "seconds": 1.83
+     }
+    }
+   }
+  },
+  "peak_rss_mb_before_16_batches": 1088,
+  "batches_16_at_once": {
+   "bytes_each": 2085422,
+   "answers": [
+    {
+     "status": 200,
+     "answer_bytes": 211664,
+     "seconds": 8.31
+    },
+    {
+     "status": 200,
+     "answer_bytes": 267914,
+     "seconds": 11.41
+    },
+    {
+     "status": 200,
+     "answer_bytes": 248624,
+     "seconds": 14.67
+    },
+    {
+     "status": 200,
+     "answer_bytes": 249651,
+     "seconds": 18.34
+    },
+    {
+     "status": 200,
+     "answer_bytes": 251881,
+     "seconds": 22.06
+    },
+    {
+     "status": 200,
+     "answer_bytes": 254764,
+     "seconds": 25.76
+    },
+    {
+     "status": 200,
+     "answer_bytes": 255585,
+     "seconds": 29.76
+    },
+    {
+     "status": 200,
+     "answer_bytes": 257013,
+     "seconds": 33.69
+    },
+    {
+     "status": 200,
+     "answer_bytes": 256525,
+     "seconds": 37.43
+    },
+    {
+     "status": 200,
+     "answer_bytes": 260165,
+     "seconds": 41.1
+    },
+    {
+     "status": 200,
+     "answer_bytes": 261039,
+     "seconds": 44.72
+    },
+    {
+     "status": 200,
+     "answer_bytes": 262791,
+     "seconds": 48.3
+    },
+    {
+     "status": 200,
+     "answer_bytes": 264058,
+     "seconds": 51.94
+    },
+    {
+     "status": 200,
+     "answer_bytes": 265217,
+     "seconds": 55.86
+    },
+    {
+     "status": 200,
+     "answer_bytes": 265591,
+     "seconds": 57.45
+    },
+    {
+     "status": 200,
+     "answer_bytes": 263397,
+     "seconds": 57.46
+    }
+   ]
+  },
+  "peak_rss_mb_after_16_batches": 2721,
+  "message_a_dot_x2300": {
+   "status": 200,
+   "answer_bytes": 313,
+   "seconds": 0.27
+  },
+  "health_after": {
+   "status": 200,
+   "answer_bytes": 1148,
+   "seconds": 0.0
+  }
+ },
+ "after_pr90": {
+  "store": "memory",
+  "peak_rss_mb_at_start": 147,
+  "batch_2mib_of_empty_items": {
+   "status": 413,
+   "answer_bytes": 40,
+   "seconds": 0.05
+  },
+  "peak_rss_mb_after_batch": 202,
+  "duress_2mib_of_bad_contacts": {
+   "status": 422,
+   "answer_bytes": 10998,
+   "seconds": 0.13
+  },
+  "first_event": {
+   "status": 200,
+   "answer_bytes": 618,
+   "seconds": 0.0
+  },
+  "batch_8000_valid_payments_state_lock": {
+   "status": 200,
+   "answer_bytes": 198973,
+   "seconds": 9.23
+  },
+  "webhook_during_4_batches_of_8000": {
+   "batches": [
+    {
+     "status": 200,
+     "answer_bytes": 251289,
+     "seconds": 9.33
+    },
+    {
+     "status": 200,
+     "answer_bytes": 250124,
+     "seconds": 18.84
+    },
+    {
+     "status": 200,
+     "answer_bytes": 241657,
+     "seconds": 28.97
+    },
+    {
+     "status": 200,
+     "answer_bytes": 253029,
+     "seconds": 39.46
+    }
+   ],
+   "events_by_status": {
+    "200": 5944
+   },
+   "event_median_seconds": 0.0066,
+   "event_slowest_seconds": 0.032
+  },
+  "webhook_50_senders": {
+   "allowed": {
+    "alone": {
+     "events_per_second": 3055,
+     "answers": {
+      "allow": 15298
+     }
+    },
+    "during_batch": {
+     "events_per_second": 1802,
+     "answers": {
+      "allow": 11502
+     },
+     "batch": {
+      "status": 200,
+      "answer_bytes": 259100,
+      "seconds": 6.38
+     }
+    }
+   },
+   "ledgered": {
+    "alone": {
+     "events_per_second": 937,
+     "answers": {
+      "verify": 4690
+     }
+    },
+    "during_batch": {
+     "events_per_second": 773,
+     "answers": {
+      "verify": 9188
+     },
+     "batch": {
+      "status": 200,
+      "answer_bytes": 63531,
+      "seconds": 11.89
+     }
+    }
+   }
+  },
+  "peak_rss_mb_before_16_batches": 868,
+  "batches_16_at_once": {
+   "bytes_each": 2085422,
+   "answers": [
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.04
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.04
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.04
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.04
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.04
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.04
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 200,
+     "answer_bytes": 211664,
+     "seconds": 3.93
+    },
+    {
+     "status": 200,
+     "answer_bytes": 267914,
+     "seconds": 7.72
+    },
+    {
+     "status": 200,
+     "answer_bytes": 248624,
+     "seconds": 11.53
+    },
+    {
+     "status": 200,
+     "answer_bytes": 249651,
+     "seconds": 15.71
+    }
+   ]
+  },
+  "peak_rss_mb_after_16_batches": 955,
+  "message_a_dot_x2300": {
+   "status": 200,
+   "answer_bytes": 313,
+   "seconds": 0.33
+  },
+  "health_after": {
+   "status": 200,
+   "answer_bytes": 1148,
+   "seconds": 0.0
+  }
+ },
+ "after_pr90_redis": {
+  "store": "redis",
+  "peak_rss_mb_at_start": 273,
+  "batch_2mib_of_empty_items": {
+   "status": 413,
+   "answer_bytes": 40,
+   "seconds": 0.05
+  },
+  "peak_rss_mb_after_batch": 334,
+  "duress_2mib_of_bad_contacts": {
+   "status": 422,
+   "answer_bytes": 10998,
+   "seconds": 0.13
+  },
+  "first_event": {
+   "status": 200,
+   "answer_bytes": 619,
+   "seconds": 0.0
+  },
+  "batch_8000_valid_payments_state_lock": {
+   "status": 200,
+   "answer_bytes": 198973,
+   "seconds": 9.38
+  },
+  "webhook_during_4_batches_of_8000": {
+   "batches": [
+    {
+     "status": 200,
+     "answer_bytes": 251289,
+     "seconds": 9.54
+    },
+    {
+     "status": 200,
+     "answer_bytes": 250124,
+     "seconds": 19.23
+    },
+    {
+     "status": 200,
+     "answer_bytes": 241657,
+     "seconds": 29.4
+    },
+    {
+     "status": 200,
+     "answer_bytes": 253029,
+     "seconds": 39.46
+    }
+   ],
+   "events_by_status": {
+    "200": 4584
+   },
+   "event_median_seconds": 0.0071,
+   "event_slowest_seconds": 0.0165
+  },
+  "webhook_50_senders": {
+   "allowed": {
+    "alone": {
+     "events_per_second": 3799,
+     "answers": {
+      "allow": 19016
+     }
+    },
+    "during_batch": {
+     "events_per_second": 1112,
+     "answers": {
+      "allow": 13867
+     },
+     "batch": {
+      "status": 200,
+      "answer_bytes": 255313,
+      "seconds": 12.47
+     }
+    }
+   },
+   "ledgered": {
+    "alone": {
+     "events_per_second": 1031,
+     "answers": {
+      "verify": 5157
+     }
+    },
+    "during_batch": {
+     "events_per_second": 195,
+     "answers": {
+      "verify": 2338
+     },
+     "batch": {
+      "status": 200,
+      "answer_bytes": 257670,
+      "seconds": 11.97
+     }
+    }
+   }
+  },
+  "peak_rss_mb_before_16_batches": 532,
+  "batches_16_at_once": {
+   "bytes_each": 2085422,
+   "answers": [
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.06
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.06
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.06
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.06
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.05
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.06
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.06
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.07
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.06
+    },
+    {
+     "status": 503,
+     "answer_bytes": 68,
+     "seconds": 0.06
+    },
+    {
+     "status": 200,
+     "answer_bytes": 247318,
+     "seconds": 12.65
+    },
+    {
+     "status": 200,
+     "answer_bytes": 256339,
+     "seconds": 25.77
+    },
+    {
+     "status": 200,
+     "answer_bytes": 250678,
+     "seconds": 38.99
+    },
+    {
+     "status": 200,
+     "answer_bytes": 252326,
+     "seconds": 52.07
+    }
+   ]
+  },
+  "peak_rss_mb_after_16_batches": 745,
+  "message_a_dot_x2300": {
+   "status": 200,
+   "answer_bytes": 313,
+   "seconds": 0.28
+  },
+  "health_after": {
+   "status": 200,
+   "answer_bytes": 1144,
+   "seconds": 0.0
+  }
+ },
+ "before_pr90_redis": {
+  "store": "redis",
+  "peak_rss_mb_at_start": 159,
+  "batch_2mib_of_empty_items": {
+   "status": 413,
+   "answer_bytes": 40,
+   "seconds": 0.05
+  },
+  "peak_rss_mb_after_batch": 220,
+  "duress_2mib_of_bad_contacts": {
+   "status": 422,
+   "answer_bytes": 10998,
+   "seconds": 0.14
+  },
+  "first_event": {
+   "status": 200,
+   "answer_bytes": 619,
+   "seconds": 0.0
+  },
+  "batch_8000_valid_payments_state_lock": {
+   "status": 200,
+   "answer_bytes": 198973,
+   "seconds": 7.89
+  },
+  "webhook_during_4_batches_of_8000": {
+   "batches": [
+    {
+     "status": 200,
+     "answer_bytes": 251289,
+     "seconds": 12.9
+    },
+    {
+     "status": 200,
+     "answer_bytes": 250124,
+     "seconds": 20.79
+    },
+    {
+     "status": 200,
+     "answer_bytes": 241657,
+     "seconds": 30.0
+    },
+    {
+     "status": 200,
+     "answer_bytes": 253029,
+     "seconds": 33.94
+    }
+   ],
+   "events_by_status": {
+    "200": 7
+   },
+   "event_median_seconds": 0.0018,
+   "event_slowest_seconds": 33.4258
+  },
+  "webhook_50_senders": {
+   "allowed": {
+    "alone": {
+     "events_per_second": 3749,
+     "answers": {
+      "allow": 18773
+     }
+    },
+    "during_batch": {
+     "events_per_second": 25,
+     "answers": {
+      "allow": 243
+     },
+     "batch": {
+      "status": 200,
+      "answer_bytes": 255313,
+      "seconds": 9.55
+     }
+    }
+   },
+   "ledgered": {
+    "alone": {
+     "events_per_second": 594,
+     "answers": {
+      "verify": 2972
+     }
+    },
+    "during_batch": {
+     "events_per_second": 7,
+     "answers": {
+      "verify": 65
+     },
+     "batch": {
+      "status": 200,
+      "answer_bytes": 257670,
+      "seconds": 9.33
+     }
+    }
+   }
+  },
+  "peak_rss_mb_before_16_batches": 1011,
+  "batches_16_at_once": {
+   "bytes_each": 2085422,
+   "answers": [
+    {
+     "status": 200,
+     "answer_bytes": 247318,
+     "seconds": 16.24
+    },
+    {
+     "status": 200,
+     "answer_bytes": 256339,
+     "seconds": 27.21
+    },
+    {
+     "status": 200,
+     "answer_bytes": 250678,
+     "seconds": 38.14
+    },
+    {
+     "status": 200,
+     "answer_bytes": 252326,
+     "seconds": 49.33
+    },
+    {
+     "status": 200,
+     "answer_bytes": 250079,
+     "seconds": 60.34
+    },
+    {
+     "status": 200,
+     "answer_bytes": 251824,
+     "seconds": 71.2
+    },
+    {
+     "status": 200,
+     "answer_bytes": 259777,
+     "seconds": 82.33
+    },
+    {
+     "status": 200,
+     "answer_bytes": 262625,
+     "seconds": 93.33
+    },
+    {
+     "status": 200,
+     "answer_bytes": 262462,
+     "seconds": 103.74
+    },
+    {
+     "status": 200,
+     "answer_bytes": 265339,
+     "seconds": 114.23
+    },
+    {
+     "status": 200,
+     "answer_bytes": 266572,
+     "seconds": 124.76
+    },
+    {
+     "status": 200,
+     "answer_bytes": 266889,
+     "seconds": 135.4
+    },
+    {
+     "status": 200,
+     "answer_bytes": 267672,
+     "seconds": 145.87
+    },
+    {
+     "status": 200,
+     "answer_bytes": 268870,
+     "seconds": 156.4
+    },
+    {
+     "status": 200,
+     "answer_bytes": 269065,
+     "seconds": 166.85
+    },
+    {
+     "status": 200,
+     "answer_bytes": 270283,
+     "seconds": 172.48
+    }
+   ]
+  },
+  "peak_rss_mb_after_16_batches": 3629,
+  "message_a_dot_x2300": {
+   "status": 200,
+   "answer_bytes": 313,
+   "seconds": 0.27
+  },
+  "health_after": {
+   "status": 200,
+   "answer_bytes": 1144,
+   "seconds": 0.0
+  }
  }
 }

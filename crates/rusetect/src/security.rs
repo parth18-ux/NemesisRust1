@@ -170,62 +170,80 @@ pub fn allowed(role: &str, action: &str) -> bool {
     }
 }
 
+/// How long a used nonce is remembered (seconds), here and in Redis.
+pub const NONCE_TTL_S: u64 = 600;
+/// Nonces one process remembers at once.
+pub const MAX_NONCES: usize = if cfg!(test) { 3 } else { 100_000 };
+
+/// A nonce that can be used: 8 to 128 characters.
+pub fn nonce_ok(nonce: &str) -> bool {
+    (8..=128).contains(&nonce.chars().count())
+}
+
 pub struct NonceCache {
     ttl: f64,
     seen: HashMap<String, f64>,
+    pruned: f64,
 }
 
 impl Default for NonceCache {
     fn default() -> Self {
-        Self::new(600.0)
+        Self::new(NONCE_TTL_S as f64)
     }
 }
 
 impl NonceCache {
     pub fn new(ttl_s: f64) -> Self {
-        NonceCache { ttl: ttl_s, seen: HashMap::new() }
+        NonceCache { ttl: ttl_s, seen: HashMap::new(), pruned: 0.0 }
     }
 
-    /// True if the nonce is fresh (and records it); false if missing, too short or reused.
+    /// True if the nonce is fresh (and records it); false if missing, too short, reused, or the cache is [`full`](Self::full).
     pub fn use_nonce(&mut self, nonce: Option<&str>) -> bool {
         let now = time_time();
-        if self.seen.len() > 50_000 {
+        if (now - self.pruned).abs() > self.ttl / 10.0 {
             let ttl = self.ttl;
             self.seen.retain(|_, t| now - *t < ttl);
+            self.pruned = now;
         }
-        let Some(n) = nonce else { return false };
-        let len = n.chars().count();
-        if !(8..=128).contains(&len) {
+        let Some(n) = nonce.filter(|n| nonce_ok(n)) else { return false };
+        if self.full() || self.seen.get(n).is_some_and(|t| now - t < self.ttl) {
             return false;
-        }
-        if let Some(t) = self.seen.get(n) {
-            if now - t < self.ttl {
-                return false;
-            }
         }
         self.seen.insert(n.to_string(), now);
         true
     }
+
+    /// No further nonce can be remembered now. An old one is not forgotten to make room: it could be used again.
+    pub fn full(&self) -> bool {
+        self.seen.len() >= MAX_NONCES
+    }
 }
+
+/// Clients one process counts apart at once.
+const MAX_CLIENTS: usize = if cfg!(test) { 3 } else { 50_000 };
 
 pub struct RateLimiter {
     pub limit: usize,
     per: f64,
     hits: HashMap<String, VecDeque<f64>>,
+    pruned: f64,
 }
 
 impl RateLimiter {
     pub fn new(limit: usize, per_s: f64) -> Self {
-        RateLimiter { limit, per: per_s, hits: HashMap::new() }
+        RateLimiter { limit, per: per_s, hits: HashMap::new(), pruned: 0.0 }
     }
 
-    pub fn allow(&mut self, client: &str) -> bool {
+    /// Count a request that costs `cost`. A client with room left always gets one through, however much it costs.
+    pub fn allow(&mut self, client: &str, cost: usize) -> bool {
         let now = time_time();
-        if self.hits.len() > 50_000 {
-            // bound memory: forget clients with no hit inside the window
+        if (now - self.pruned).abs() > self.per {
             let per = self.per;
-            self.hits.retain(|_, q| q.back().map(|t| *t > now - per).unwrap_or(false));
+            self.hits.retain(|_, q| q.back().is_some_and(|t| *t > now - per));
+            self.pruned = now;
         }
+        // the clients that do not fit share one count until the next prune
+        let client = if self.hits.len() < MAX_CLIENTS || self.hits.contains_key(client) { client } else { "" };
         let q = self.hits.entry(client.to_string()).or_default();
         while q.front().map(|t| *t <= now - self.per).unwrap_or(false) {
             q.pop_front();
@@ -233,7 +251,7 @@ impl RateLimiter {
         if q.len() >= self.limit {
             return false;
         }
-        q.push_back(now);
+        q.extend(std::iter::repeat_n(now, cost));
         true
     }
 }
@@ -422,7 +440,30 @@ mod tests {
         let mut n = NonceCache::default();
         assert!(n.use_nonce(Some("abcdefgh1")) && !n.use_nonce(Some("abcdefgh1")) && !n.use_nonce(Some("short")));
         let mut r = RateLimiter::new(2, 60.0);
-        assert!(r.allow("x") && r.allow("x") && !r.allow("x"));
+        assert!(r.allow("x", 1) && r.allow("x", 1) && !r.allow("x", 1));
         assert!(allowed("analyst", "approve_block") && !allowed("viewer", "hold"));
+    }
+
+    #[test]
+    fn a_costly_request_passes_once_and_uses_up_the_window() {
+        let mut r = RateLimiter::new(3, 60.0);
+        assert!(r.allow("x", 1) && r.allow("x", 100) && !r.allow("x", 1) && r.allow("y", 1));
+    }
+
+    #[test]
+    fn the_nonce_cache_and_the_rate_limiter_are_bounded() {
+        let mut n = NonceCache::new(0.2);
+        assert!((0..MAX_NONCES).all(|i| n.use_nonce(Some(&format!("nonce-000{i}")))));
+        assert!(n.full() && !n.use_nonce(Some("nonce-more")), "refused, no old nonce forgotten");
+        assert_eq!(n.seen.len(), MAX_NONCES);
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert!(n.use_nonce(Some("nonce-more")) && n.seen.len() == 1, "the old ones expired");
+
+        let mut r = RateLimiter::new(1, 0.2);
+        assert!((0..MAX_CLIENTS).all(|i| r.allow(&i.to_string(), 1)));
+        assert!(r.allow("a", 1) && !r.allow("b", 1) && !r.allow("0", 1), "the clients that do not fit share one count");
+        assert_eq!(r.hits.len(), MAX_CLIENTS + 1);
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert!(r.allow("b", 1) && r.hits.len() == 1);
     }
 }

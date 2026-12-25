@@ -773,13 +773,13 @@ pub(crate) fn store(app: &AppRef) -> Result<Arc<Uploads>, PyJson> {
 }
 
 /// The caller's key (checked here too, so demo mode is covered), its role, and a fresh `X-Nonce` when `nonce`.
-pub(crate) fn caller(app: &AppRef, h: &HeaderMap, role_ok: fn(&str) -> bool, refusal: &'static str, nonce: bool) -> Result<Analyst, ApiError> {
+pub(crate) async fn caller(app: &AppRef, h: &HeaderMap, role_ok: fn(&str) -> bool, refusal: &'static str, nonce: bool) -> Result<Analyst, ApiError> {
     let who = analyst_for(header(h, "x-analyst-key").as_deref()).ok_or_else(|| ApiError::new(401, "missing or unknown X-Analyst-Key"))?;
     if !role_ok(&who.role) {
         return Err(ApiError::new(403, refusal));
     }
-    if nonce && !app.state.lock().unwrap_or_else(|p| p.into_inner()).nonces.use_nonce(header(h, "x-nonce").as_deref()) {
-        return Err(ApiError::new(409, "X-Nonce missing or already used"));
+    if nonce {
+        crate::use_nonce_async(app, h).await?;
     }
     Ok(who)
 }
@@ -855,7 +855,7 @@ async fn upload_inner(app: AppRef, req: Request) -> Result<Response, Response> {
     let st = store(&app).map_err(IntoResponse::into_response)?;
     let e = |e: ApiError| e.into_response();
     st.cipher().map_err(e)?;
-    let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).map_err(e)?;
+    let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).await.map_err(e)?;
     let max = st.max.min(FS_MAX);
     if req.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<usize>().ok()).is_some_and(|n| n > ROUTE_LIMIT) {
         return Err(e(too_large(max)));
@@ -922,7 +922,7 @@ pub async fn part(State(app): State<AppRef>, Path((sha, n)): Path<(String, Strin
     let run = async {
         let e = |e: ApiError| e.into_response();
         let st = checked(&app, &sha).await?;
-        let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).map_err(e)?;
+        let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).await.map_err(e)?;
         let last = st.max_parts();
         let n = n.parse().ok().filter(|n| (1..=last).contains(n)).ok_or_else(|| e(refused(422, "bad_part", format!("a part number from 1 to {last}"))))?;
         let b = axum::body::to_bytes(req.into_body(), PART_MAX).await.map_err(|_| e(too_large(PART_MAX)))?;
@@ -959,7 +959,7 @@ pub async fn complete(State(app): State<AppRef>, Path(sha): Path<String>, req: R
     let run = async {
         let e = |e: ApiError| e.into_response();
         let st = checked(&app, &sha).await?;
-        let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).map_err(e)?;
+        let who = caller(&app, req.headers(), analyst_plus, ANALYST_ONLY, true).await.map_err(e)?;
         let b = axum::body::to_bytes(req.into_body(), 64 * 1024).await.map_err(|_| e(ApiError::new(413, "body too large")))?;
         let input: CompleteIn = serde_json::from_slice(&b).map_err(|x| e(ApiError::new(422, format!("body: {x}"))))?;
         if !(1..=st.max_parts()).contains(&input.parts) {
@@ -1010,7 +1010,7 @@ pub const LIST_MAX: usize = 200;
 /// own links, so it survives a restart: `{configured, limit_bytes, ai_extraction, files, more, unreadable}`, where
 /// `ai_extraction` is [`ai_uploads`]. Without storage it answers `200 {"configured": false, "files": []}`, so opening a case is no error.
 pub async fn list(State(app): State<AppRef>, uri: axum::http::Uri, h: HeaderMap) -> Result<PyJson, ApiError> {
-    let who = caller(&app, &h, any_role, "", false)?;
+    let who = caller(&app, &h, any_role, "", false).await?;
     let case = case_param(&uri).filter(|c| crate::copilot::id_segment(c)).ok_or_else(|| ApiError::new(422, "case_id: a plain case id"))?;
     let Ok(st) = store(&app) else { return Ok(PyJson(StatusCode::OK, json!({"configured": false, "files": []}))) };
     let limit = st.max;
@@ -1024,7 +1024,7 @@ pub async fn list(State(app): State<AppRef>, uri: axum::http::Uri, h: HeaderMap)
 pub async fn meta(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderMap) -> Response {
     let run = async {
         let st = checked(&app, &sha).await?;
-        let who = caller(&app, &h, any_role, "", false).map_err(IntoResponse::into_response)?;
+        let who = caller(&app, &h, any_role, "", false).await.map_err(IntoResponse::into_response)?;
         let m = tokio::task::spawn_blocking(move || st.meta(&sha)).await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
         match m {
             Ok(Some(m)) => Ok(PyJson(StatusCode::OK, visible(m, &who.role)).into_response()),
@@ -1054,7 +1054,7 @@ fn range(header: Option<&str>, size: usize) -> Result<Option<std::ops::Range<usi
 pub async fn content(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderMap) -> Response {
     let run = async {
         let st = checked(&app, &sha).await?;
-        caller(&app, &h, analyst_plus, ANALYST_ONLY, false).map_err(IntoResponse::into_response)?;
+        caller(&app, &h, analyst_plus, ANALYST_ONLY, false).await.map_err(IntoResponse::into_response)?;
         let s2 = sha.clone();
         let turn = WHOLE_FILES.acquire().await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
         let got = tokio::task::spawn_blocking(move || {
@@ -1095,7 +1095,7 @@ pub async fn content(State(app): State<AppRef>, Path(sha): Path<String>, h: Head
 pub async fn remove(State(app): State<AppRef>, Path(sha): Path<String>, h: HeaderMap) -> Response {
     let run = async {
         let st = checked(&app, &sha).await?;
-        let who = caller(&app, &h, supervisor, "deleting an upload needs a supervisor key", true).map_err(IntoResponse::into_response)?;
+        let who = caller(&app, &h, supervisor, "deleting an upload needs a supervisor key", true).await.map_err(IntoResponse::into_response)?;
         // one blocking task, which goes on when the client disconnects: a file that is deleted is ledgered
         let done = tokio::task::spawn_blocking(move || {
             if !st.remove(&sha)? {

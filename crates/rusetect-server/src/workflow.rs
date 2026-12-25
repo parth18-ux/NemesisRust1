@@ -17,7 +17,7 @@
 //!   alert or investigation and enter the ledger as hashes.
 //! * With Redis the investigations live in `live:cases`, live alerts in `live:alerts` and the ledger entries in the
 //!   audit log (audit.rs), shared by every instance.
-use crate::{blocking, header, int_query, live, ok, parse_obj, require_reader, review_err, ApiError, ApiResult, AppRef, AppState, Shared};
+use crate::{blocking, header, int_query, live, ok, parse_obj, require_reader, review_err, use_nonce, ApiError, ApiResult, AppRef, AppState, Shared};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -66,10 +66,6 @@ fn reviewer(h: &HeaderMap) -> Result<Analyst, ApiError> {
         return Err(ApiError::new(403, format!("role {} cannot do case work", who.role)));
     }
     Ok(who)
-}
-
-fn use_nonce(s: &mut AppState, nonce: Option<&str>) -> Result<(), ApiError> {
-    if s.nonces.use_nonce(nonce) { Ok(()) } else { Err(ApiError::new(409, "X-Nonce missing or already used")) }
 }
 
 /// Work goes to a known analyst or supervisor; an analyst can only take it themselves.
@@ -121,8 +117,8 @@ pub async fn v2_triage(State(app): State<AppRef>, Path(alert_id): Path<String>, 
         if let Some(a) = &assignee {
             may_assign(&who, a)?;
         }
-        let nonce = header(&h, "x-nonce");
-        live::act_on_alert(&app, &alert_id, None, |s| use_nonce(s, nonce.as_deref()), |s| {
+        use_nonce(&app, &h)?;
+        live::act_on_alert(&app, &alert_id, None, |s| {
             let cur = s.desk.alerts.get(&alert_id).ok_or_else(|| ApiError::new(404, "unknown alert"))?;
             let mut ch = Map::new();
             match (&sla, &priority) {
@@ -153,7 +149,7 @@ fn record(s: &mut AppState, c: &mut Value, analyst: &str, action: &str, detail: 
 
 /// Put an alert into an investigation, or (`add` false) take it out again. An alert is in one investigation at a time.
 fn tag(app: &Shared, alert_id: &str, case_id: &str, add: bool) -> Result<(), ApiError> {
-    live::act_on_alert(app, alert_id, None, |_| Ok(()), |s| {
+    live::act_on_alert(app, alert_id, None, |s| {
         let a = s.desk.alerts.get(alert_id).ok_or_else(|| ApiError::new(404, format!("unknown alert {alert_id}")))?;
         match a["case_id"].as_str() {
             Some(cur) if cur != case_id => return Err(ApiError::new(409, format!("alert {alert_id} is already in investigation {cur}"))),
@@ -189,9 +185,9 @@ pub async fn v2_investigation_open(State(app): State<AppRef>, h: HeaderMap, b: B
         if let Some(a) = &assignee {
             may_assign(&who, a)?;
         }
+        use_nonce(&app, &h)?;
         {
             let mut s = lock(&app.state);
-            use_nonce(&mut s, header(&h, "x-nonce").as_deref())?;
             if s.cases.len() >= MAX_CASES {
                 let old = s.cases.iter().find(|(_, c)| c["status"] == "closed").map(|(k, _)| k.clone())
                     .ok_or_else(|| ApiError::new(503, "too many open investigations; close some first"))?;
@@ -256,7 +252,7 @@ pub async fn v2_investigation_action(State(app): State<AppRef>, Path(case_id): P
         if action == "reopen" && who.role != "supervisor" {
             return Err(ApiError::new(403, "reopening a closed investigation needs a supervisor key"));
         }
-        use_nonce(&mut lock(&app.state), header(&h, "x-nonce").as_deref())?;
+        use_nonce(&app, &h)?;
         let closed = || ApiError::new(409, "the investigation is closed (a supervisor can reopen it; comments stay open)");
         if action == "add_alert" {
             // the alert is tagged before the investigation lists it (act_on_case must not call act_on_alert)

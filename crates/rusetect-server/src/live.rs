@@ -34,17 +34,18 @@
 //! (audit.rs). Memory mode stays one locked call.
 use crate::inputs::{unscored, AssessIn};
 use crate::scale::{redis_state::RedisState, worker::{abstain, score_one}};
-use crate::{assess, check_auth_request, header, parse_obj, payment_of, require_reader, AppRef, AppState, ApiError, PyJson};
+use crate::{assess, check_auth_request, header, parse_obj, payment_of, require_reader, AppRef, AppState, ApiError, PyJson, RATE_WINDOW_S};
 use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hmac::{Hmac, Mac};
 use indexmap::IndexMap;
-use rusetect::context_rules::RULESET_VERSION;
-use rusetect::engine::{decision_rank, DECISIONS, NOT_SCORED};
+use rusetect::context_rules::{entity_hash, RULESET_VERSION};
+use rusetect::engine::{decision_rank, CascadeConfig, DECISIONS, NOT_SCORED};
 use rusetect::pyfmt::{jf, py_round, utc_now_z};
 use rusetect::review::{evidence_pack, hash_obj, ReviewDesk};
+use rusetect::security::NONCE_TTL_S;
 use rusetect::{paths, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -212,6 +213,14 @@ pub fn verify_signature(secrets: &[&[u8]], ts: Option<&str>, sig: Option<&str>, 
 
 /// The longest a connection to the store may take to open, and one command on it to answer.
 pub(crate) const STORE_LIMIT: Duration = Duration::from_secs(5);
+/// The same for the check of an X-Nonce: an action that cannot be checked in this time is refused.
+const NONCE_LIMIT: Duration = Duration::from_secs(1);
+/// The longest a request waits to be counted in the store, and how long the store is not asked after one that waited in vain.
+const COUNT_LIMIT: Duration = Duration::from_millis(250);
+const COUNT_REST: Duration = Duration::from_secs(5);
+/// Add ARGV[1] to the count KEYS[1], which ends ARGV[2] seconds after its first request.
+const COUNT: &str = "local n = redis.call('INCRBY', KEYS[1], ARGV[1]) \
+    if n == tonumber(ARGV[1]) then redis.call('EXPIRE', KEYS[1], ARGV[2]) end return n";
 
 pub struct Durable {
     client: redis::Client,
@@ -242,6 +251,10 @@ pub struct Durable {
     listing: Mutex<Listing>,
     /// The stored audit log (audit.rs).
     pub(crate) audit: crate::audit::Store,
+    /// requests being counted at once (`shared_count`), so a burst does not open a connection for each
+    counting: tokio::sync::Semaphore,
+    /// no request is counted here before this time: the last one waited in vain
+    count_rest: Mutex<Option<Instant>>,
 }
 
 /// Thin rows of every live alert at the cached revision and its write marker.
@@ -292,7 +305,8 @@ impl Durable {
         Durable { client, px: px.into(), idle: Mutex::new(vec![]), slots: Arc::new(tokio::sync::Semaphore::new(size)), size,
                   reachable: AtomicU8::new(0), eng: OnceLock::new(), stripes: std::array::from_fn(|_| Mutex::new(())),
                   ledger_order: Mutex::new(()), alert_io: RwLock::new(()), fault: AtomicU8::new(0),
-                  indexed_alerts, listing: Mutex::new(Listing::default()), audit: Default::default() }
+                  indexed_alerts, listing: Mutex::new(Listing::default()), audit: Default::default(),
+                  counting: tokio::sync::Semaphore::new(size), count_rest: Mutex::new(None) }
     }
 
     /// Test hook: make the next commit fail as `fault` describes (see the field).
@@ -314,19 +328,23 @@ impl Durable {
         Ok(self.eng.get_or_init(|| Arc::new(e)).clone())
     }
 
-    /// A new connection, ready within [`STORE_LIMIT`]. The redis crate logs in before a timeout can be set, so a store that
+    /// Load the scoring engine in the background, so that the first event does not wait for it.
+    pub(crate) fn preload(self: &Arc<Self>) {
+        let d = self.clone();
+        std::thread::spawn(move || d.engine().map(|_| ()));
+    }
+
+    /// A new connection, ready within `limit`. The redis crate logs in before a timeout can be set, so a store that
     /// accepts and never answers would hold it for ever: it opens the connection without credentials (then it sends
     /// nothing, and TLS starts with the first command), and the login is done here.
-    fn connect(&self) -> redis::RedisResult<RedisState> {
-        let cfg = self.engine()?.cfg.clone();
+    fn connect(&self, limit: Duration) -> redis::RedisResult<RedisState> {
         let start = Instant::now();
+        // only the configuration: the first request to be counted must not wait for the models
+        let cfg = CascadeConfig::load(&paths::models_dir())
+            .map_err(|e| redis::RedisError::from((redis::ErrorKind::ClientError, "scoring configuration unavailable", format!("{e:#}"))))?;
         let redis::ConnectionInfo { addr, redis: login } = self.client.get_connection_info().clone();
-        let mut con = redis::Client::open(redis::ConnectionInfo { addr, redis: Default::default() })?.get_connection_with_timeout(STORE_LIMIT)?;
-        let limit = |t: Duration| {
-            con.set_read_timeout(Some(t))?;
-            con.set_write_timeout(Some(t))
-        };
-        limit(STORE_LIMIT.saturating_sub(start.elapsed()).max(Duration::from_millis(1)))?;
+        let mut con = redis::Client::open(redis::ConnectionInfo { addr, redis: Default::default() })?.get_connection_with_timeout(limit)?;
+        set_timeout(&con, limit.saturating_sub(start.elapsed()))?;
         if let Some(password) = &login.password {
             let auth = |c: &mut redis::Connection, user: &Option<String>| redis::cmd("AUTH").arg(user).arg(password).query::<()>(c);
             match auth(&mut con, &login.username) {
@@ -338,36 +356,45 @@ impl Durable {
         if login.db != 0 {
             redis::cmd("SELECT").arg(login.db).query::<()>(&mut con)?;
         }
-        con.set_read_timeout(Some(STORE_LIMIT))?;
-        con.set_write_timeout(Some(STORE_LIMIT))?;
         Ok(RedisState::new(con, cfg, &self.px))
     }
 
-    fn call<T>(&self, con: &mut Option<RedisState>, f: &mut impl FnMut(&mut RedisState) -> redis::RedisResult<T>) -> redis::RedisResult<T> {
+    fn call<T>(&self, limit: Duration, con: &mut Option<RedisState>, f: &mut impl FnMut(&mut RedisState) -> redis::RedisResult<T>) -> redis::RedisResult<T> {
+        let start = Instant::now();
         if con.is_none() {
-            *con = Some(self.connect()?);
+            *con = Some(self.connect(limit)?);
         }
-        f(con.as_mut().unwrap())
+        let st = con.as_mut().unwrap();
+        set_timeout(&st.con, limit.saturating_sub(start.elapsed()))?;
+        f(st)
     }
 
     /// Run `f` on a pooled connection. A warm function instance outlives idle sockets, so when `retry` is set and a pooled
     /// connection turns out dropped, reconnect once and run `f` again (no PING per request: the free plan counts every
     /// command). A connection goes back to the pool only after success; one with an I/O error (a timeout included: its
     /// late reply would desync it) is dropped.
-    fn run<T>(&self, retry: bool, mut f: impl FnMut(&mut RedisState) -> redis::RedisResult<T>) -> redis::RedisResult<T> {
+    fn run<T>(&self, retry: bool, f: impl FnMut(&mut RedisState) -> redis::RedisResult<T>) -> redis::RedisResult<T> {
+        self.run_within(STORE_LIMIT, retry, f)
+    }
+
+    /// `run` with another limit than [`STORE_LIMIT`] for the connection and for each command.
+    fn run_within<T>(&self, limit: Duration, retry: bool, mut f: impl FnMut(&mut RedisState) -> redis::RedisResult<T>) -> redis::RedisResult<T> {
         let mut con = lock(&self.idle).pop();
         let kept = con.is_some();
-        let mut r = self.call(&mut con, &mut f);
+        let mut r = self.call(limit, &mut con, &mut f);
         if let Err(e) = &r {
             if e.is_io_error() || e.is_connection_dropped() {
                 con = None;
                 if retry && kept && !e.is_timeout() {
-                    r = self.call(&mut con, &mut f);
+                    r = self.call(limit, &mut con, &mut f);
                 }
             }
         }
         let down = r.as_ref().err().is_some_and(|e| e.is_io_error() || e.is_connection_dropped() || e.is_connection_refusal());
-        self.reachable.store(if down { 2 } else { 1 }, Ordering::Relaxed);
+        // too slow for a shorter limit is not down
+        if limit == STORE_LIMIT || !r.as_ref().err().is_some_and(|e| e.is_timeout()) {
+            self.reachable.store(if down { 2 } else { 1 }, Ordering::Relaxed);
+        }
         if let (Ok(_), Some(c)) = (&r, con) {
             let mut idle = lock(&self.idle);
             if idle.len() < self.size {
@@ -380,6 +407,15 @@ impl Durable {
     /// One command on the pool, outside the scoring path (the AI gateway's config and token counters, ai_ops.rs).
     pub(crate) fn with_con<T>(&self, mut f: impl FnMut(&mut redis::Connection) -> redis::RedisResult<T>) -> redis::RedisResult<T> {
         self.run(true, |st| f(&mut st.con))
+    }
+
+    /// Take `nonce` for `who` for every instance: false when it was taken before. The key is a hash of both.
+    pub(crate) fn claim_nonce(&self, who: &str, nonce: &str) -> redis::RedisResult<bool> {
+        let key = self.prefixed(&format!("nonce:{}", hash_obj(&json!([who, nonce]))));
+        let set: Option<String> = self.run_within(NONCE_LIMIT, true, |st| {
+            redis::cmd("SET").arg(&key).arg(1).arg("NX").arg("EX").arg(NONCE_TTL_S).query(&mut st.con)
+        })?;
+        Ok(set.is_some())
     }
 
     /// The last command in this instance could not reach the store.
@@ -520,6 +556,35 @@ impl Durable {
         let rows: Vec<String> = self.run(true, |st| redis::cmd("LRANGE").arg(&key).arg(0).arg(n as i64 - 1).query(&mut st.con)).map_err(store_err)?;
         Ok(rows.iter().filter_map(|r| serde_json::from_str(r).ok()).collect())
     }
+}
+
+fn set_timeout(con: &redis::Connection, t: Duration) -> redis::RedisResult<()> {
+    let t = Some(t.max(Duration::from_millis(1))); // zero is refused
+    con.set_read_timeout(t)?;
+    con.set_write_timeout(t)
+}
+
+/// Count a request that costs `cost` for `client`: the client's count in its current window over every instance, this
+/// request included. None when the store did not answer in COUNT_LIMIT, or was not asked because it did not lately.
+pub(crate) async fn shared_count(d: &Arc<Durable>, client: &str, cost: usize) -> Option<usize> {
+    {
+        let (mut rest, now) = (lock(&d.count_rest), Instant::now());
+        match *rest {
+            Some(until) if now < until => return None,
+            // this request asks again; the others do not wait with it
+            Some(_) => *rest = Some(now + COUNT_REST),
+            None => {}
+        }
+    }
+    let (d2, key) = (d.clone(), d.prefixed(&format!("rate:{}", entity_hash("client", client))));
+    let n = tokio::time::timeout(COUNT_LIMIT, async {
+        let _slot = d.counting.acquire().await.ok()?;
+        tokio::task::spawn_blocking(move || d2.run_within(COUNT_LIMIT, true, |st| {
+            redis::cmd("EVAL").arg(COUNT).arg(1).arg(&key).arg(cost).arg(RATE_WINDOW_S).query(&mut st.con)
+        }).ok()).await.ok()?
+    }).await.ok().flatten();
+    *lock(&d.count_rest) = n.is_none().then(|| Instant::now() + COUNT_REST);
+    n
 }
 
 #[derive(Default)]
@@ -1002,23 +1067,21 @@ fn check_version(s: &AppState, id: &str, expected: Option<usize>) -> Result<(), 
     }
 }
 
-/// An analyst action on a live alert: `pre` (the nonce check) under the state lock, then as `with_alert` with `act`, then
+/// An analyst action on a live alert, whose nonce the caller has checked: as `with_alert` with `act`, then
 /// (Redis mode) the acted alert is written back to `live:alerts` (other alerts are left alone). Redis I/O runs without
 /// the state lock; one instance's actions on live alerts are applied one at a time (alert_io). `expected` is the alert
 /// version the client saw: a stale one is refused (409) before `act`, so nothing reaches the ledger. In Redis mode the
 /// write-back is a compare-and-set on the stored alert, so a concurrent action on another instance cannot be lost: the
 /// later one is refused (409) and its ledger entries stay, named by an `alert_action_void` entry.
-pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
-                       act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<T, ApiError> {
-    act_on_alert_stored(app, id, expected, pre, act).map(|(out, _)| out)
+pub fn act_on_alert<T>(app: &crate::Shared, id: &str, expected: Option<usize>, act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<T, ApiError> {
+    act_on_alert_stored(app, id, expected, act).map(|(out, _)| out)
 }
 
 /// `act_on_alert`, also returning the acted alert as stored (in Redis mode with its actions' ids) for a response body.
-pub fn act_on_alert_stored<T>(app: &crate::Shared, id: &str, expected: Option<usize>, pre: impl FnOnce(&mut AppState) -> Result<(), ApiError>,
-                              act: impl FnOnce(&mut AppState) -> Result<T, ApiError>) -> Result<(T, Option<Value>), ApiError> {
+pub fn act_on_alert_stored<T>(app: &crate::Shared, id: &str, expected: Option<usize>, act: impl FnOnce(&mut AppState) -> Result<T, ApiError>)
+                              -> Result<(T, Option<Value>), ApiError> {
     let d = {
         let mut s = lock(&app.state);
-        pre(&mut s)?;
         match store_of(&mut s)? {
             Some(d) => d,
             None => {
@@ -1401,6 +1464,27 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         None
+    }
+
+    #[test]
+    fn the_engine_is_loaded_before_the_first_event() {
+        let d = Live::redis("redis://127.0.0.1:1/0", "p:").unwrap().redis.unwrap();
+        assert!(d.eng.get().is_none());
+        d.preload();
+        assert!((0..1000).any(|_| { std::thread::sleep(Duration::from_millis(20)); d.eng.get().is_some() }));
+    }
+
+    /// After a request that the store did not count in time, the others do not wait for it until the rest is over.
+    #[tokio::test]
+    async fn a_store_that_did_not_count_in_time_is_left_alone_for_a_while() {
+        let Some(srv) = server() else { return };
+        let d = Live::redis(&srv.1, "c:").unwrap().redis.unwrap();
+        assert_eq!((shared_count(&d, "x", 1).await, shared_count(&d, "x", 5).await), (Some(1), Some(6)));
+        *lock(&d.count_rest) = Some(Instant::now() + COUNT_REST);
+        assert_eq!(shared_count(&d, "x", 1).await, None);
+        *lock(&d.count_rest) = Some(Instant::now());
+        assert_eq!(shared_count(&d, "x", 1).await, Some(7), "asked again: the request in the rest was not counted");
+        assert!(lock(&d.count_rest).is_none());
     }
 
     /// An unwind voids only its entries whose (seq, hash) still match: after a desk reset it appends no void, whether

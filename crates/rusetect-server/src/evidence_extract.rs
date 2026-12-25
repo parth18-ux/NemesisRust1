@@ -136,7 +136,7 @@ async fn run(app: AppRef, sha: String, req: Request) -> Result<Response, Respons
     let e = |e: ApiError| e.into_response();
     let st = store(&app).map_err(IntoResponse::into_response)?;
     let (parts, body) = req.into_parts();
-    caller(&app, &parts.headers, analyst_plus, ANALYST_ONLY, true).map_err(e)?;
+    caller(&app, &parts.headers, analyst_plus, ANALYST_ONLY, true).await.map_err(e)?;
     let (Some(router), redis) = handles(&app) else { return Ok(PyJson(StatusCode::SERVICE_UNAVAILABLE, json!({"ai": "not_configured"})).into_response()) };
     if let Some(d) = redis {
         let r = router.clone();
