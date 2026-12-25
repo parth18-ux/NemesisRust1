@@ -1,6 +1,7 @@
 //! Live ingest: an outside system pushes a payment event to a signed webhook, and the same request scores it, decides
 //! the action (allow / verify / hold / block), opens a review alert when a person must look, appends a ledger entry and
-//! commits the result. No background worker is needed, so it runs as a serverless function (Vercel). See docs/live.md.
+//! commits the result. A payment whose rail or currency the models never saw is stored unscored (shadow_review): no
+//! decision, no alert, no account state (inputs::unscored). No background worker is needed, so it runs as a serverless function (Vercel). See docs/live.md.
 //!
 //! Signature (Stripe style): X-RuseTect-Timestamp is epoch seconds; X-RuseTect-Signature is `v1=<hex>`, the
 //! HMAC-SHA256 of `{timestamp}.{raw body}` under RUSETECT_WEBHOOK_SECRET (several comma separated `v1=` values are
@@ -30,23 +31,23 @@
 //! `allow` holds `ledger_order` from before that lock through the commit, so live:ledger receives the desk's hash chain in
 //! order. Lock order: ledger_order, then state; alert_io, then state. Per event: four Redis round trips (claim and seq,
 //! account-state read, account-state write with pair window, commit). Memory mode stays one locked call.
-use crate::inputs::AssessIn;
-use crate::scale::{redis_state::RedisState, worker::score_one};
+use crate::inputs::{unscored, AssessIn};
+use crate::scale::{redis_state::RedisState, worker::{abstain, score_one}};
 use crate::{assess, check_auth_request, header, parse_obj, payment_of, require_reader, AppRef, AppState, ApiError, PyJson};
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hmac::{Hmac, Mac};
 use indexmap::IndexMap;
 use rusetect::context_rules::RULESET_VERSION;
-use rusetect::engine::{decision_rank, DECISIONS};
+use rusetect::engine::{decision_rank, DECISIONS, NOT_SCORED};
 use rusetect::pyfmt::{jf, py_round, utc_now_z};
 use rusetect::review::{hash_obj, ReviewDesk};
 use rusetect::{paths, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
@@ -66,7 +67,12 @@ const EVENT_TTL_S: u64 = 7 * 86_400;
 pub const CLAIM_TTL_S: u64 = 60;
 /// Entries kept in `live:ledger` (oldest trimmed first).
 pub const LEDGER_MAX: usize = 100_000;
+/// The action of each decision, by decision_rank.
 pub const ACTIONS: [&str; 4] = ["allow", "verify", "hold", "block"];
+/// The action of an event the payment model did not score (inputs::unscored): RuseTect gives no decision.
+pub const SHADOW_REVIEW: &str = "shadow_review";
+/// Every action a stored event can have.
+pub const EVENT_ACTIONS: [&str; 5] = [ACTIONS[0], ACTIONS[1], ACTIONS[2], ACTIONS[3], SHADOW_REVIEW];
 const STRIPES: usize = 64;
 /// Claim the event id and take its sequence number in one round trip; the claim is `pending:<seq>`, unique to this
 /// request. A known id returns what is stored (a result, or another request's `pending:` claim).
@@ -76,7 +82,8 @@ const CLAIM_AND_SEQ: &str = "local v = redis.call('GET', KEYS[1]) if v then retu
 const RELEASE: &str = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
 /// Key types the side records need (none: not created yet); a key of another type is refused before anything is written.
 const CHECK_TYPES: &str = "if bad_type(KEYS[2], 'list') or bad_type(KEYS[3], 'list') or bad_type(KEYS[4], 'hash') \
-    or bad_type(KEYS[5], 'hash') or not alert_index_ok(KEYS[6], KEYS[7], KEYS[8]) then return {2, false} end ";
+    or bad_type(KEYS[5], 'hash') or not alert_index_ok(KEYS[6], KEYS[7], KEYS[8]) \
+    or bad_type(KEYS[9], 'list') then return {2, false} end ";
 /// Keep a bounded history of unique write markers so readers can detect a restored or divergent Redis history.
 const MARK_ALERT: &str = r#"
 local function bad_type(k, want)
@@ -97,10 +104,12 @@ end
 "#;
 /// Apply the side records listed in repair:{id} (KEYS[5]), each removed from it once written; returns how many are
 /// still missing. Shared by COMMIT and REPAIR, so a retry completes exactly the records a commit could not write.
+/// The feed record of an unscored event also goes to its own list (KEYS[9]), so other payments cannot push it out.
 const APPLY: &str = "local function apply(feed_last, ledger_first, fail, marker) local left = 0 \
     for _, f in ipairs({'feed', 'ledger', 'alert'}) do local v = redis.call('HGET', KEYS[5], f) if v then local r \
     if f == fail then r = {err = 'injected fault'} \
     elseif f == 'feed' then r = redis.pcall('LPUSH', KEYS[2], v) redis.pcall('LTRIM', KEYS[2], 0, feed_last) \
+    if cjson.decode(v).action == 'shadow_review' then redis.pcall('LPUSH', KEYS[9], v) redis.pcall('LTRIM', KEYS[9], 0, feed_last) end \
     elseif f == 'ledger' then r = redis.pcall('RPUSH', KEYS[3], v) redis.pcall('LTRIM', KEYS[3], ledger_first, -1) \
     else local aid = redis.call('HGET', KEYS[5], 'alert_id') \
     mark_alert(KEYS[6], KEYS[7], KEYS[8], aid, marker) r = redis.pcall('HSET', KEYS[4], aid, v) end \
@@ -111,7 +120,7 @@ const APPLY: &str = "local function apply(feed_last, ledger_first, fail, marker)
 /// written and struck off the list: {1, records still missing}. A result is never stored without its repair list, so
 /// a missing record is completed by the next replay (REPAIR). Not ours: {0, what ev:{id} holds} (a result, another
 /// request's claim, or nil when the claim expired), having written nothing.
-/// KEYS ev feed ledger alerts repair alerts_rev alerts_n alerts_history.
+/// KEYS ev feed ledger alerts repair alerts_rev alerts_n alerts_history shadow.
 /// ARGV token record event_ttl feed_last ledger_entry ledger_first alert_id alert fault marker.
 const COMMIT: &str = "local v = redis.call('GET', KEYS[1]) if v ~= ARGV[1] then return {0, v} end ";
 /// Replay of a stored result: complete its missing side records ({2} on a key of the wrong type, else {1, still
@@ -348,10 +357,10 @@ impl Durable {
     }
 
     /// KEYS of COMMIT and REPAIR for the event whose ev: key is `key`.
-    fn side_keys(&self, key: &str) -> [String; 8] {
+    fn side_keys(&self, key: &str) -> [String; 9] {
         let id = key.rsplit_once("live:ev:").map(|x| x.1).unwrap_or(key);
         [key.to_string(), self.key("feed"), self.key("ledger"), self.key("alerts"), self.key(&format!("repair:{id}")), self.key("alerts_rev"),
-         self.key("alerts_n"), self.key("alerts_history")]
+         self.key("alerts_n"), self.key("alerts_history"), self.key("shadow")]
     }
 
     /// The COMMIT script: (1, side records still missing) when the result was stored, (2, _) when a side-record key has
@@ -442,9 +451,9 @@ impl Durable {
         Ok(ix)
     }
 
-    /// Latest live decisions, newest first.
-    fn feed(&self, n: usize) -> Result<Vec<Value>, ApiError> {
-        let key = self.key("feed");
+    /// Latest live decisions, newest first: of the `list` "feed" (every action) or "shadow" (unscored events only).
+    fn feed(&self, list: &str, n: usize) -> Result<Vec<Value>, ApiError> {
+        let key = self.key(list);
         let rows: Vec<String> = self.run(true, |st| redis::cmd("LRANGE").arg(&key).arg(0).arg(n as i64 - 1).query(&mut st.con)).map_err(store_err)?;
         Ok(rows.iter().filter_map(|r| serde_json::from_str(r).ok()).collect())
     }
@@ -609,8 +618,8 @@ fn settle_unknown(s: &mut AppState, ev_id: &str) {
     }
 }
 
-fn action_of(decision: &str) -> &'static str {
-    ACTIONS[decision_rank(decision)]
+pub(crate) fn action_of(decision: &str) -> &'static str {
+    if decision == NOT_SCORED { SHADOW_REVIEW } else { ACTIONS[decision_rank(decision)] }
 }
 
 /// Memory mode: score, decide, act and commit one event in one locked call. Returns (stored result, replayed).
@@ -627,7 +636,8 @@ fn ingest(s: &mut AppState, ev: &Event) -> Result<(Value, bool), ApiError> {
     }
     s.live.seq += 1;
     let seq = s.live.seq;
-    let (mut rec, _, _) = decide(s, ev, &d, seq, None)?;
+    let abstained = unscored(&d).map(|why| abstain(None, why));
+    let (mut rec, _, _) = decide(s, ev, &d, seq, abstained.as_ref())?;
     rec["latency_ms"] = jf(py_round(t0.elapsed().as_secs_f64() * 1000.0, 2));
     // 5. commit
     s.live.events.insert(ev.id.clone(), rec.clone());
@@ -748,7 +758,8 @@ fn stored(v: Option<String>) -> Result<(Value, bool), ApiError> {
 }
 
 /// 2-4: score with the engine, apply PRAMAAN, open the alert, append the ledger entry. Returns (record, alert, entry).
-/// `scored` is the bank-scale result in Redis mode (scored before the state lock), None in memory mode.
+/// `scored` is the bank-scale result in Redis mode (scored before the state lock); in memory mode None, or the abstention
+/// of a payment the model must not score. An abstention only PRAMAAN can raise; not raised, it opens no alert.
 fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64, scored: Option<&Value>) -> Result<(Value, Option<Value>, Value), ApiError> {
     let inputs = ev.a.dump_without_message();
     // 2. score: in memory the full /v2/assess path (cascade, hardening, pair window, lures, context, session, alert);
@@ -761,6 +772,10 @@ fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64
             (json!({"final_decision": out["final_decision"], "payment_decision": out["payment_decision"], "risk": out["payment"]["risk"],
                     "context_band": out["context_band"], "context": {"ruleset": out["context"]["ruleset"]}}),
              out["alert_id"].as_str().map(String::from), out["payment"]["reasons"].clone())
+        }
+        Some(r) if r["unscored"].is_string() => {
+            (json!({"final_decision": r["final_decision"], "payment_decision": r["payment_decision"], "risk": null, "context_band": null,
+                    "context": {"ruleset": null}, "unscored": r["unscored"]}), None, json!([]))
         }
         Some(r) => {
             if let Some(m) = s.drift.as_mut() {
@@ -778,6 +793,9 @@ fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64
         let cur = decision_rank(assessed["final_decision"].as_str().unwrap_or("Approve"));
         if rank > cur {
             assessed["final_decision"] = json!(DECISIONS[rank]);
+            if cur == 0 {
+                assessed["raised_by_pramaan"] = json!(true); // nothing else raised it: the STR draft must not name the score
+            }
             if let Some(aid) = &alert_id {
                 s.desk.set_field(aid, "shown_decision", json!(if rank == 3 { "Hold + recommend block" } else { DECISIONS[rank] }));
             }
@@ -792,10 +810,13 @@ fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64
     let action = action_of(&final_decision);
     let payment: serde_json::Map<String, Value> = ["timestamp", "from_bank", "from_account", "to_bank", "to_account", "amount_paid", "payment_currency", "payment_format"]
         .iter().map(|k| (k.to_string(), inputs.get(*k).cloned().unwrap_or(Value::Null))).collect();
-    let event = json!({"type": "live_decision", "event_id": ev.id, "event_seq": seq, "action": action, "final_decision": final_decision,
+    let mut event = json!({"type": "live_decision", "event_id": ev.id, "event_seq": seq, "action": action, "final_decision": final_decision,
                        "alert_id": alert_id, "inputs_hash": hash_obj(&Value::Object(payment.clone()))});
-    let entry = if s.live.configured() && action == "allow" {
-        // with Redis, allow decisions go to live:ledger only (seq null): this instance's chain would otherwise grow
+    if assessed["unscored"].is_string() {
+        event["unscored"] = assessed["unscored"].clone();
+    }
+    let entry = if s.live.configured() && (action == "allow" || action == SHADOW_REVIEW) {
+        // with Redis, allow decisions and unscored events go to live:ledger only (seq null): this instance's chain would otherwise grow
         // with every payment, and the desk log cannot be trimmed without breaking its hash chain
         let mut e = event;
         e["at"] = json!(utc_now_z());
@@ -812,7 +833,7 @@ fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64
     let durable = s.live.configured();
     let rec = json!({"event_id": ev.id, "seq": seq, "source": "live", "received_at": utc_now_z(), "action": action,
                      "final_decision": final_decision, "payment_decision": assessed["payment_decision"], "risk": assessed["risk"],
-                     "context_band": assessed["context_band"], "reasons": reasons, "pramaan": pramaan, "alert_id": alert_id,
+                     "unscored": assessed["unscored"], "context_band": assessed["context_band"], "reasons": reasons, "pramaan": pramaan, "alert_id": alert_id,
                      "ledger": {"seq": entry["seq"], "hash": entry["hash"]}, "payment": payment, "durable": durable,
                      "store": if durable { "redis" } else { "memory" }});
     Ok((rec, alert, entry))
@@ -1091,7 +1112,7 @@ pub(crate) fn recent(app: &crate::Shared, n: usize) -> Result<(Vec<Value>, u64, 
     };
     let k = du.key("seq");
     let seq: Option<u64> = du.run(true, |st| redis::cmd("GET").arg(&k).query(&mut st.con)).map_err(store_err)?;
-    Ok((du.feed(n.min(FEED))?, seq.unwrap_or(0), FEED))
+    Ok((du.feed("feed", n.min(FEED))?, seq.unwrap_or(0), FEED))
 }
 
 /// One stored live decision by event id (with Redis for EVENT_TTL_S after it was ingested); None when unknown or
@@ -1208,7 +1229,7 @@ async fn events_payment(app: AppRef, h: HeaderMap, b: Bytes) -> Result<Response,
         if o.get("event_id").is_some_and(|v| v.is_string()) {
             o.check_len(e, "event_id", &id, Some(1), Some(128));
         }
-        Event { id, a: AssessIn::parse(o, e), auth: o.get("auth").filter(|v| !v.is_null()).cloned() }
+        Event { id, a: AssessIn::parse_event(o, e), auth: o.get("auth").filter(|v| !v.is_null()).cloned() }
     })?;
     if let Some(a) = &ev.auth {
         check_auth_request(a).map_err(|e| ApiError { detail: json!(format!("auth.{}", e.detail.as_str().unwrap_or(""))), ..e })?;
@@ -1241,19 +1262,28 @@ async fn events_payment(app: AppRef, h: HeaderMap, b: Bytes) -> Result<Response,
     Ok(r)
 }
 
-/// GET /api/v2/live: the latest live decisions (newest first) for the console, which polls it. The LRANGE runs without
-/// the state lock.
-pub async fn v2_live(State(app): State<AppRef>, h: HeaderMap) -> Result<PyJson, ApiError> {
+/// GET /api/v2/live: the latest live decisions (newest first) for the console, which polls it. With `action`, only the
+/// stored events with that action: of every event in memory mode, of the newest FEED with Redis, except shadow_review,
+/// which has a list of its own there. The LRANGE runs without the state lock.
+pub async fn v2_live(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Result<PyJson, ApiError> {
     require_reader(&h)?;
+    let action = crate::intel::q_one_of(&q, "action", &EVENT_ACTIONS)?;
     tokio::task::spawn_blocking(move || {
         let (du, mem) = {
             let mut st = lock(&app.state);
             st.need_engine()?;
-            (st.live.redis.clone(), st.live.feed.iter().take(50).cloned().collect::<Vec<_>>())
+            let mem: Vec<Value> = match (&st.live.redis, &action) {
+                (Some(_), _) => vec![],
+                (None, None) => st.live.feed.iter().take(50).cloned().collect(),
+                (None, Some(a)) => st.live.events.values().rev().filter(|e| e["action"] == a.as_str()).take(FEED).cloned().collect(),
+            };
+            (st.live.redis.clone(), mem)
         };
-        let events = match du {
-            Some(d) => d.feed(50)?,
-            None => mem,
+        let events = match (du, action) {
+            (Some(d), None) => d.feed("feed", 50)?,
+            (Some(d), Some(a)) if a == SHADOW_REVIEW => d.feed("shadow", FEED)?,
+            (Some(d), Some(a)) => d.feed("feed", FEED)?.into_iter().filter(|e| e["action"] == a.as_str()).collect(),
+            (None, _) => mem,
         };
         let st = lock(&app.state);
         Ok(PyJson(StatusCode::OK, json!({"durable": st.live.durable(), "store": st.live.store_json(), "events": events})))

@@ -1,6 +1,7 @@
 // Network intelligence (section E): data mapping and filters, kept apart from the components so Vitest can check them.
 // Ported from service/static/assets/js/network.js. Every number shown comes from GET /api/v2/graph or /api/v2/cases;
 // highlights come from the backend's indicators (motif reason codes, ring cases) only, nothing here infers a structure.
+import {isFlagged} from "./alerts";
 import {api} from "./api";
 
 export type GNode = Record<string, any>;
@@ -15,7 +16,7 @@ export const acctOf = (id: string) => id.replace(/^account:/, "");
 export const isPay = (e: GEdge) => e.type === "payment";
 export const toInput = (t: string) => (t ? t.replace(" ", "T") : "");
 export const fromInput = (v: string) => (v ? v.replace("T", " ") : "");
-const BAND_RANK = ["allow", "verify", "hold", "block"];
+const BAND_RANK = ["shadow_review", "allow", "verify", "hold", "block"];
 
 export function graphPath(q: Query, account = q.account, bank = q.bank, depth = q.depth): string {
   const p = new URLSearchParams({account, depth: String(depth)});
@@ -69,7 +70,7 @@ export function relTypes(edges: Iterable<GEdge>): string[] {
 }
 
 const relOk = (e: GEdge, rel: string) =>
-  !rel || (rel === "flagged" ? !!e.band && e.band !== "allow" : rel === "motif" ? !!e.typologies?.length : (e.typologies ?? []).includes(rel.slice(2)));
+  !rel || (rel === "flagged" ? isFlagged(e.band) : rel === "motif" ? !!e.typologies?.length : (e.typologies ?? []).includes(rel.slice(2)));
 
 /** The payments and accounts the filters keep. Direction follows money from (out) or back to (in) the seed account. */
 export function visible(L: Loaded, f: Filters) {
@@ -100,8 +101,8 @@ export function stats(L: Loaded, id: string) {
     const side = e.from === id ? s.out : s.in, other = e.from === id ? e.to : e.from, cur = e.currency || "";
     side.n++;
     side.amt[cur] = (side.amt[cur] || 0) + (e.amount || 0);
-    if (e.band && e.band !== "allow") s.flagged++;
-    const c = s.cps.get(other) || {sent: 0, received: 0, amt: 0, cur, risk: 0, band: "allow", motifs: new Set<string>()};
+    if (isFlagged(e.band)) s.flagged++;
+    const c = s.cps.get(other) || {sent: 0, received: 0, amt: 0, cur, risk: 0, band: e.band ?? "allow", motifs: new Set<string>()};
     c[e.from === id ? "sent" : "received"]++;
     c.amt += e.amount || 0;
     c.risk = Math.max(c.risk, e.risk ?? 0);
@@ -192,6 +193,6 @@ export const fetchRings = (): Promise<Ring[]> => api("/v2/cases?limit=50");
 export async function pickStart() {
   const t = await api("/v2/transactions?limit=200");
   const rows: any[] = t.transactions || [];
-  const r = rows.find((x) => x.band && x.band !== "allow") || rows[0];
-  return r ? {account: r.to_account as string, bank: r.to_bank as string, why: r.band !== "allow" ? "the payee of the newest flagged payment" : "the payee of the newest payment"} : null;
+  const r = rows.find((x) => isFlagged(x.band)) || rows[0];
+  return r ? {account: r.to_account as string, bank: r.to_bank as string, why: isFlagged(r.band) ? "the payee of the newest flagged payment" : "the payee of the newest payment"} : null;
 }

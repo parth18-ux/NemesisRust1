@@ -10,6 +10,21 @@ pub const PAYMENT_FORMATS: [&str; 7] = ["ACH", "Bitcoin", "Cash", "Cheque", "Cre
 pub const CURRENCIES: [&str; 15] = ["Australian Dollar", "Bitcoin", "Brazil Real", "Canadian Dollar", "Euro", "Mexican Peso",
     "Ruble", "Rupee", "Saudi Riyal", "Shekel", "Swiss Franc", "UK Pound", "US Dollar", "Yen", "Yuan"];
 
+/// Whether an unknown rail or currency is fit to be stored and shown as a name.
+pub fn is_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().count() <= 64 && !s.chars().any(char::is_control)
+}
+
+/// Why the payment model must not score `p`: the fields whose value it never saw in training. None: it can score it.
+/// A receiving currency equal to the payment currency (the default when it is not sent) is not named twice.
+pub fn unscored(p: &Payment) -> Option<String> {
+    let fields = [("payment_format", &p.payment_format, &PAYMENT_FORMATS[..]), ("payment_currency", &p.payment_currency, &CURRENCIES[..]),
+                  ("receiving_currency", &p.receiving_currency, &CURRENCIES[..])];
+    let unknown: Vec<String> = fields.iter().filter(|(_, v, known)| !known.contains(&v.as_str()))
+        .filter(|(f, v, _)| *f != "receiving_currency" || **v != p.payment_currency).map(|(f, v, _)| format!("{f} {v:?}")).collect();
+    (!unknown.is_empty()).then(|| format!("the payment model was not trained on {}", unknown.join(", ")))
+}
+
 #[derive(Debug, Clone)]
 pub struct PaymentIn {
     pub timestamp: String,
@@ -25,6 +40,11 @@ pub struct PaymentIn {
 
 impl PaymentIn {
     pub fn parse(o: &Obj, e: &mut Errors) -> Self {
+        Self::read(o, e, false)
+    }
+
+    /// `unknown_ok`: a rail or currency the models never saw is kept, for the caller to leave unscored (`unscored`).
+    fn read(o: &Obj, e: &mut Errors, unknown_ok: bool) -> Self {
         let p = PaymentIn {
             timestamp: o.req_str(e, "timestamp"),
             from_bank: o.req_str(e, "from_bank"),
@@ -44,11 +64,12 @@ impl PaymentIn {
         for (f, v) in [("from_bank", &p.from_bank), ("from_account", &p.from_account), ("to_bank", &p.to_bank), ("to_account", &p.to_account)] {
             o.check_len(e, f, v, None, Some(128));
         }
-        o.one_of(e, "payment_format", &p.payment_format, &PAYMENT_FORMATS);
+        let mut known = |f, v: &str, allowed| if !(unknown_ok && is_name(v)) { o.one_of(e, f, v, allowed) };
+        known("payment_format", &p.payment_format, &PAYMENT_FORMATS);
         // An unknown currency used to be converted to USD at rate 1.0 and given a missing currency code.
-        o.one_of(e, "payment_currency", &p.payment_currency, &CURRENCIES);
+        known("payment_currency", &p.payment_currency, &CURRENCIES);
         if let Some(rc) = &p.receiving_currency {
-            o.one_of(e, "receiving_currency", rc, &CURRENCIES);
+            known("receiving_currency", rc, &CURRENCIES);
         }
         if o.get("amount_paid").is_some() {
             o.gt(e, "amount_paid", p.amount_paid, 0.0);
@@ -191,7 +212,16 @@ pub struct AssessIn {
 
 impl AssessIn {
     pub fn parse(o: &Obj, e: &mut Errors) -> Self {
-        let payment = PaymentIn::parse(o, e);
+        Self::read(o, e, false)
+    }
+
+    /// The signed webhook's body: `parse`, but an unknown rail or currency is kept, to be recorded unscored.
+    pub fn parse_event(o: &Obj, e: &mut Errors) -> Self {
+        Self::read(o, e, true)
+    }
+
+    fn read(o: &Obj, e: &mut Errors, unknown_ok: bool) -> Self {
+        let payment = PaymentIn::read(o, e, unknown_ok);
         let message = o.opt_str(e, "message");
         if let Some(m) = &message {
             o.check_len(e, "message", m, None, Some(5000));
@@ -210,5 +240,21 @@ impl AssessIn {
         m.insert("use_intent_model".into(), json!(self.use_intent_model));
         m.insert("session".into(), self.session.as_ref().map(|s| s.dump()).unwrap_or(Value::Null));
         m
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unscored_names_each_unknown_value_once_and_matches_exactly() {
+        let why = |format: &str, paid: &str, received: &str| unscored(&Payment { from_bank: "1".into(), from_account: "A".into(), to_bank: "2".into(),
+            to_account: "B".into(), amount_paid: 1.0, payment_currency: paid.into(), receiving_currency: received.into(),
+            payment_format: format.into(), tmin: 0, eid: None }).map(|w| w.replace("the payment model was not trained on ", ""));
+        assert_eq!(why("ACH", "Rupee", "Euro"), None);
+        assert_eq!(why("ach", "Rupee", "Rupee").as_deref(), Some("payment_format \"ach\""));
+        assert_eq!(why("ACH", "Dirham", "Dirham").as_deref(), Some("payment_currency \"Dirham\""));
+        assert_eq!(why("UPI", "Dirham", "Taka").as_deref(), Some("payment_format \"UPI\", payment_currency \"Dirham\", receiving_currency \"Taka\""));
     }
 }

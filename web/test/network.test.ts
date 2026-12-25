@@ -72,6 +72,13 @@ describe("stats and related accounts", () => {
     const s = stats(L(), "account:02:MULE");
     expect([s.in.n, s.in.amt.Rupee, s.out.n, s.out.amt.Rupee, s.flagged, s.cps.size, s.first]).toEqual([1, 900, 2, 805, 2, 3, "2026-01-02 10:00"]);
   });
+  it("an unscored payment is neither flagged nor an allowed band", () => {
+    const l = L(), id = "account:02:MULE", e = {...[...l.edges.values()][0], band: "shadow_review", risk: null};
+    const only = {...l, edges: new Map([[e.id, e]])};
+    expect(stats(only, id).flagged).toBe(0);
+    expect(related(only, id, [e]).map((x) => x.band)).toEqual(["shadow_review"]);
+    expect(visible(only, {...NO_FILTERS, rel: "flagged"}).pays).toEqual([]);
+  });
   it("lists counterparties riskiest first with the worst band, motifs and ring indicator", () => {
     const l = L(), r = related(l, "account:02:MULE", visible(l, NO_FILTERS).pays);
     expect(r.map((x) => [x.account, x.score, x.band])).toEqual([["COLL", 0.95, "block"], ["V1", 0.8, "hold"], ["V2", 0.1, "allow"]]);

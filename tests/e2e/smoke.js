@@ -235,7 +235,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       const file = (await a.textContent()).trim().replace(/^\[\d+\] /, "");
       assert((await page.locator(`.sources-panel li#${target} code`).textContent()) === file, `${id} citation resolves`);
     }
-    for (const id of ["pl-drift", "pl-latency", "pl-volume", "ops-health"]) assert(await page.locator("#" + id).count() === 1, id + " live card");
+    for (const id of ["pl-drift", "pl-latency", "pl-volume", "pl-unscored", "ops-health"]) assert(await page.locator("#" + id).count() === 1, id + " live card");
     assert(await page.locator("#ops-health tbody tr").count() >= 1, "models_sha256 rows");
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(over <= 0, `page scrolls sideways by ${over}px`);

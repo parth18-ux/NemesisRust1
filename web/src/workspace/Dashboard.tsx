@@ -7,10 +7,11 @@ import {api} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {funnel} from "../lib/facts";
+import {bandLabel, isFlagged} from "../lib/alerts";
 import {fixed, money, num, words} from "../lib/transactions";
 import {
   BANDS, EMPTY_REPLAY, addBatch, afterReset, cascade, entries, fail, feedBand, flaggedIn, highIn, lureLine, muleSummary, pctOf, resetReplay, ring,
-  seriesOf, share, spark, stream, sum, type Replay,
+  scoredIn, seriesOf, share, spark, stream, sum, type Replay,
 } from "../lib/dashboard";
 
 type Res<T = any> = {ok: true; v: T} | {ok: false; e: string};
@@ -18,7 +19,7 @@ const settle = <T,>(p: Promise<T>): Promise<Res<T>> => p.then((v) => ({ok: true 
 const pc = (v: unknown, d = 1) => (typeof v === "number" ? (v * 100).toFixed(d) + "%" : "n/a");
 const Err = ({r}: {r: Res}) => (r.ok ? null : <div className="banner err" role="alert">{r.e}</div>);
 const Cap = ({children}: {children?: ReactNode}) => (children ? <p className="src">Source: {children}</p> : null);
-const Pill = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{band}</span> : <span className="muted">n/a</span>);
+const Pill = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{bandLabel(band)}</span> : <span className="muted">n/a</span>);
 const DemoPill = () => <span className="pill p-demo plain" title="Demonstration data">Demo</span>;
 
 export type Data = {dash: any; drift: Res; mc: Res; tx: Res; stats: Res; lure: Res};
@@ -65,7 +66,7 @@ function Activity({series, bucket}: {series: any[]; bucket: string}) {
         let acc = 0;
         const x = L + i * bw;
         return (
-          <g className="col" key={p.t}><title>{`${p.t} UTC: ${p.total} total, ${BANDS.map((b) => `${b} ${p[b] || 0}`).join(", ")}`}</title>
+          <g className="col" key={p.t}><title>{`${p.t} UTC: ${p.total} total, ${BANDS.map((b) => `${bandLabel(b)} ${p[b] || 0}`).join(", ")}`}</title>
             <rect className="hit" x={x} y={T} width={bw} height={H - T - B} />
             {BANDS.map((b) => {
               const v = p[b] || 0;
@@ -85,8 +86,8 @@ function Split({byBand}: {byBand: Record<string, number>}) {
   let x = 0;
   return (
     <>
-      <svg className="dsplit" viewBox="0 0 100 14" preserveAspectRatio="none" role="img" aria-label={BANDS.map((b) => `${b} ${byBand[b] || 0}`).join(", ")}>
-        {BANDS.filter((b) => byBand[b]).map((b) => { const w = (100 * byBand[b]) / total, at = x; x += w; return <rect key={b} className={`b-${b}`} x={at} width={w} height="14"><title>{`${b}: ${byBand[b]}`}</title></rect>; })}</svg>
+      <svg className="dsplit" viewBox="0 0 100 14" preserveAspectRatio="none" role="img" aria-label={BANDS.map((b) => `${bandLabel(b)} ${byBand[b] || 0}`).join(", ")}>
+        {BANDS.filter((b) => byBand[b]).map((b) => { const w = (100 * byBand[b]) / total, at = x; x += w; return <rect key={b} className={`b-${b}`} x={at} width={w} height="14"><title>{`${bandLabel(b)}: ${byBand[b]}`}</title></rect>; })}</svg>
       <BarList items={BANDS.map((b) => ({name: b, count: byBand[b] || 0}))} cls={(x) => "f-" + x.name} label={(x) => <Pill band={x.name} />} />
     </>);
 }
@@ -168,7 +169,7 @@ function Detection({det, mc}: {det: any; mc: Res}) {
 }
 
 function AlertQueue({tx}: {tx: Res}) {
-  const rows = tx.ok ? (tx.v.transactions || []).filter((r: any) => r.band && r.band !== "allow").slice(0, 8) : [];
+  const rows = tx.ok ? (tx.v.transactions || []).filter((r: any) => isFlagged(r.band)).slice(0, 8) : [];
   return (
     <article className="card" id="dash-queue">
       <div className="card-h"><h2>Recent suspicious activity</h2><a className="btn" href="#/alerts">Open alert management</a></div>
@@ -275,7 +276,7 @@ export function DashboardView({data, bucket, setBucket, isDemo, onData}: {data: 
         <span>{kind === "mixed" ? "Live events and " : ""}replayed IBM AMLworld (synthetic) payments: {num(d.data.demo_payments_replayed)} replayed on this instance. {d.data.note}</span></div>}
       {kind === "none" && <div className="banner" role="note">No payment is stored yet. Live events arrive through the signed webhook.{isDemo ? " Use the demo replay below to load demonstration data." : ""}</div>}
       <section className="grid kpis" aria-label="Key figures">
-        <Kpi label="Payments scored" m={p.scored} sub={`${num(p.seen.value)} seen incl. warm-up history`} values={seriesOf(series, (b) => b.total)} id="scored" />
+        <Kpi label="Payments scored" m={p.scored} sub={`${num(p.seen.value)} seen incl. warm-up history`} values={seriesOf(series, scoredIn)} id="scored" />
         <Kpi label="Flagged and stored" m={p.flagged} sub={`${num(p.stored.value)} stored decisions read`} values={seriesOf(series, flaggedIn)} id="flagged" />
         <Kpi label="High risk (hold, block)" m={note("", (byBand.hold || 0) + (byBand.block || 0), "stored decisions in the hold and block bands (see window)")} values={seriesOf(series, highIn)} id="high" />
         <Kpi label="Confirmed fraud" m={{value: d.detection.confirmed_fraud, source: d.detection.source, note: d.detection.confirmed_fraud_note}} id="confirmed" />
@@ -289,7 +290,7 @@ export function DashboardView({data, bucket, setBucket, isDemo, onData}: {data: 
       <div className="grid cols-2" id="row1">
         <article className="card">
           <div className="card-h"><h2>Activity</h2>
-            <div className="legend">{BANDS.map((b) => <span key={b}><i className={`sw-${b}`} />{b}</span>)}</div>
+            <div className="legend">{BANDS.map((b) => <span key={b}><i className={`sw-${b}`} />{bandLabel(b)}</span>)}</div>
             <div className="seg" role="group" aria-label="Bucket">{["hour", "day"].map((b) => <button type="button" key={b} data-bucket={b} aria-pressed={b === bucket} onClick={() => setBucket(b)}>{b}</button>)}</div></div>
           <Activity series={series} bucket={bucket} />
           <Cap>{d.activity.source}</Cap>

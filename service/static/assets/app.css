@@ -139,12 +139,12 @@ textarea{width:100%;resize:vertical;min-height:64px}
 .chart text{font:400 10.5px var(--mono);fill:var(--ink-3)}
 .chart .gl{stroke:var(--rule-2);stroke-width:1}
 .chart .ax{stroke:var(--rule);stroke-width:1}
-.b-allow{fill:var(--ok)} .b-verify{fill:var(--info)} .b-hold{fill:var(--warn)} .b-block{fill:var(--bad)} .b-n{fill:var(--accent)}
+.b-allow{fill:var(--ok)} .b-verify{fill:var(--info)} .b-hold{fill:var(--warn)} .b-block{fill:var(--bad)} .b-shadow_review{fill:var(--ink-3)} .b-n{fill:var(--accent)}
 .chart rect.hit{fill:transparent}
 .chart g.col:hover rect.hit{fill:var(--mute-soft);opacity:.6}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
-.sw-allow{background:var(--ok)} .sw-verify{background:var(--info)} .sw-hold{background:var(--warn)} .sw-block{background:var(--bad)}
+.sw-allow{background:var(--ok)} .sw-verify{background:var(--info)} .sw-hold{background:var(--warn)} .sw-block{background:var(--bad)} .sw-shadow_review{background:var(--ink-3)}
 .bars{display:grid;gap:8px}
 .bar-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;font-size:13px}
 .bar-row .n{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--ink-2)}
@@ -249,7 +249,7 @@ input[type=number],input[type=datetime-local]{min-height:32px;padding:5px 9px;bo
 .lg-ind{background:var(--accent-soft);border:2px solid var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
 .nw-legend i.lg-bank{border-radius:3px;background:var(--mute-soft);border:1px solid var(--ink-3);width:14px}
 .nw-legend i.lg-held{border-radius:0;height:0;width:16px;border-top:1.5px dashed var(--ink-3);vertical-align:3px}
-.nw-legend .sw-allow,.nw-legend .sw-verify,.nw-legend .sw-hold,.nw-legend .sw-block{border-radius:0;height:3px;width:16px;vertical-align:3px}
+.nw-legend .sw-allow,.nw-legend .sw-verify,.nw-legend .sw-hold,.nw-legend .sw-block,.nw-legend .sw-shadow_review{border-radius:0;height:3px;width:16px;vertical-align:3px}
 .nw-list{margin-top:12px}
 .nw-list summary{cursor:pointer;margin-bottom:8px}
 @media (max-width:1100px){.nw-grid{grid-template-columns:minmax(0,1fr)}.nw-panel{max-height:none}.nw-graph{height:clamp(320px,56vh,560px)}}
@@ -489,7 +489,7 @@ progress.nw-score::-moz-progress-bar{background:var(--warn)}
 /* ---- executive dashboard (section A): charts are SVG, so no style attribute is needed */
 svg.dtrack{grid-column:1/-1;display:block;width:100%;height:6px;border-radius:3px;background:var(--rule-2)}
 .dtrack rect{fill:var(--accent)}
-.dtrack rect.f-allow{fill:var(--ok)} .dtrack rect.f-verify{fill:var(--info)} .dtrack rect.f-hold{fill:var(--warn)} .dtrack rect.f-block{fill:var(--bad)}
+.dtrack rect.f-allow{fill:var(--ok)} .dtrack rect.f-verify{fill:var(--info)} .dtrack rect.f-hold{fill:var(--warn)} .dtrack rect.f-block{fill:var(--bad)} .dtrack rect.f-shadow_review{fill:var(--ink-3)}
 svg.dsplit{display:block;width:100%;height:14px;border-radius:4px;margin-bottom:12px;background:var(--rule-2)}
 svg.spark{display:block;width:100%;height:30px;margin-top:8px}
 .spark polyline{fill:none;stroke:var(--accent);stroke-width:1.5;vector-effect:non-scaling-stroke}

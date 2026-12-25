@@ -43,7 +43,7 @@ function NodePanel({L, id, onPick, onExpand, onRing, onDownload, depth}: {L: Loa
       <dt>Position</dt><dd>{n.seed ? "seed account" : `${n.depth} hop${n.depth > 1 ? "s" : ""} from the seed`}</dd>
       <dt>Money in</dt><dd className="num">{totals(s.in)}</dd>
       <dt>Money out</dt><dd className="num">{totals(s.out)}</dd>
-      <dt>Flagged</dt><dd>{s.flagged} of {s.in.n + s.out.n} loaded payments not in the allow band</dd>
+      <dt>Flagged</dt><dd>{s.flagged} of {s.in.n + s.out.n} loaded payments in the verify, hold or block band</dd>
       <dt>Seen</dt><dd className="mono small">{s.first || "n/a"} to {s.last || "n/a"}</dd>
     </dl>
     <div className="row-btns"><button className="btn" type="button" data-expand={id} onClick={() => onExpand(id)}>Expand one hop</button><a className="btn" href={centre}>Centre here</a></div>
@@ -316,7 +316,7 @@ export default function Network() {
               <div className="field" role="group" aria-label="Hops from seed">Hops from seed
                 <div className="seg">{[1, 2, 3].map((d) => <button key={d} type="button" data-hops={d} aria-pressed={q.depth === d} onClick={() => q.depth !== d && setQ({...q, depth: d})}>{d}</button>)}</div></div>
               <label className="field">Relationship type<select id="nw-rel" value={f.rel} onChange={(e) => set({rel: e.target.value})}>
-                <option value="">All payments</option><option value="flagged">Flagged (not allow)</option><option value="motif">Any motif</option>
+                <option value="">All payments</option><option value="flagged">Flagged (verify, hold, block)</option><option value="motif">Any motif</option>
                 {types.map((t) => <option key={t} value={"t:" + t}>{words(t)}</option>)}</select></label>
               <label className="field">Min amount<input id="nw-min" type="number" min="0" step="any" inputMode="decimal" value={f.min || ""} placeholder="0" onChange={(e) => set({min: Math.max(0, +e.target.value || 0)})} /></label>
               <label className="field">Direction<select id="nw-dir" value={f.dir} onChange={(e) => set({dir: e.target.value as Filters["dir"]})}>
@@ -336,7 +336,7 @@ export default function Network() {
             <div className="legend nw-legend" aria-label="Legend">
               <span><i className="lg-seed" />seed account</span><span><i className="lg-acct" />account</span><span><i className="lg-flag" />has flagged payments</span>
               <span><i className="lg-ind" />backend motif or ring indicator</span><span><i className="lg-bank" />bank</span>
-              <span><i className="sw-allow" />allow</span><span><i className="sw-verify" />verify</span><span><i className="sw-hold" />hold</span><span><i className="sw-block" />block</span>
+              <span><i className="sw-allow" />allow</span><span><i className="sw-verify" />verify</span><span><i className="sw-hold" />hold</span><span><i className="sw-block" />block</span><span><i className="sw-shadow_review" />not scored</span>
               <span><i className="lg-held" />held at (dashed)</span><span className="muted">Arrows run payer to payee; a thick edge carries a motif reason code. Labels: amount and time.</span>
             </div>
           </div>
