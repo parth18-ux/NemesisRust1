@@ -1,7 +1,7 @@
 {
   "rust_profile": "release",
   "allow_debug": false,
-  "server_revision": "9c71120514f28aea0dcf3c4dff742df7b90ce526-dirty",
+  "server_revision": "08c73a85128e500e6c3342d307e04ebcee34338c",
   "pass": true,
   "fixture_payments": 2000,
   "durable_records": {
@@ -11,7 +11,7 @@
     "audit_entries": 93,
     "audit_chains": 1
   },
-  "snapshot_sha256": "fd4632586db3e6e2252fdb31c9567bb63fc3610c2c6c515c02e115d860fb55a4",
+  "snapshot_sha256": "6044db63b20614b2c9a067b70d065dc93ddf1c58c5c20353b85e4136d28c6df5",
   "store": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6",
   "replayed": 2000,
   "authorization": {
