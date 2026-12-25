@@ -12,7 +12,7 @@ database or key prefix (`RUSETECT_REDIS_PREFIX`), never one a real deployment wr
 
 | Signal | Where |
 |---|---|
-| `GET /api/health`: `ready`, `durable`, `store.kind`, `store.configured`, `store.reachable`, `store.note`, `engine_loaded`, `auth`, `models_sha256`. `ready` needs a loaded engine and, when Redis is configured, a reachable one; `store.kind` is `"memory"` in memory mode and `"redis"` otherwise | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
+| `GET /api/health`: `ready`, `durable`, `store.kind`, `store.configured`, `store.reachable`, `store.note`, `audit.stored`, `audit.unsaved`, `engine_loaded`, `auth`, `models_sha256`. `ready` needs a loaded engine and, when Redis is configured, a reachable one; `store.kind` is `"memory"` in memory mode and `"redis"` otherwise | the service itself (`health` in `crates/rusetect-server/src/lib.rs`) |
 | `GET /api/v2/drift` (any key): `status`, `reasons`, `score_psi`, `features`, `bands`; `/api/health` `drift` | the service itself (`crates/rusetect/src/drift.rs`) |
 | Webhook status codes (`401`, `403`, `409`, `429`, `503`) and their `detail`; `403` with `detail.code` `demo_mode_ingress_refused` means the deployment runs in demo mode (`RUSETECT_DEMO=1`), which refuses real payments | the sender's logs; the request log in Vercel |
 | Process log (stderr): start-up failures, `live store: ...`, refused API keys (`auth_failure_line`, key fingerprint only) | Vercel dashboard → project → Logs, or `vercel logs <deployment-url>`; under `deploy/`, `docker compose logs api` |
@@ -39,7 +39,9 @@ Steps:
 2. Check the Upstash status page and the database in the Upstash console (region, paused, deleted).
 3. Tell senders their retries are expected to fail for now; they must keep events queued (`docs/live.md` section 4).
 4. When Redis answers again, health returns `"ready": true` on the next request; watch the senders' queues drain.
-5. Do not unset `KV_URL` to "fix" it: the service would then accept events into one instance's memory and lose them on
+5. Do not restart an instance while its `/api/health` shows `audit.unsaved` above 0: those audit entries wait in its memory and
+   are lost with the process. They are stored within a second after Redis answers (`docs/live.md`, "The audit log").
+6. Do not unset `KV_URL` to "fix" it: the service would then accept events into one instance's memory and lose them on
    a cold start.
 
 ## 2. Redis full or over quota (Upstash free tier)
@@ -56,9 +58,10 @@ Steps:
 3. Storage full: `live:alerts` has no expiry. Export, then `HDEL` final alerts (status `released` or `blocked`):
    `redis-cli -u "$KV_URL" HGETALL rusetect:live:alerts > alerts-$(date +%F).jsonl`, then
    `redis-cli -u "$KV_URL" HDEL rusetect:live:alerts <alert_id> ...`. `live:ledger`, `live:feed` and `live:shadow` are already trimmed;
-   `live:ev:*` and account keys expire on their own.
+   `live:ev:*` and account keys expire on their own. Never delete or trim an `audit:*` key: the log has no expiry on
+   purpose, and `chain_valid` turns `false` when an entry is missing. Move to a larger plan instead.
 4. Keep the eviction policy `noeviction` (as in `deploy/docker-compose.yml`): evicting `live:ev:*` keys would break
-   idempotency and could commit an event twice.
+   idempotency and could commit an event twice, and evicting an `audit:*` key would lose the audit log.
 
 ## 3. Webhook signature failures spike
 
@@ -93,9 +96,17 @@ API keys (`RUSETECT_ANALYST_KEYS`, a JSON object `{key: {"analyst": name, "role"
    fingerprint, which tells you who has not switched.
 4. A leaked key: remove it and redeploy at once; check the log for its fingerprint to see what it was used for.
 
-Other secrets (`RUSETECT_SIGNING_KEY`, `RUSETECT_CONSORTIUM_SECRET`, `RUSETECT_HASH_SALT`) have no overlap mode.
-Changing the signing key makes earlier verdict signatures unverifiable with the new public key: publish the old public
-key (`GET /api/v2/keys/public` before the change) with its date range. Changing the salt or consortium secret changes
+Signing key (`RUSETECT_SIGNING_KEY`; test `audit_heads_signed_with_an_earlier_key_still_verify`):
+1. Save the old public key: `public_key_b64` of `GET /api/v2/keys/public`. Give it, with its date range, to everyone who
+   checks your signatures.
+2. Add it to `RUSETECT_SIGNING_PUBLIC_KEYS_PREVIOUS` (all earlier public keys, comma separated) and set the new
+   `RUSETECT_SIGNING_KEY`. Redeploy every instance.
+3. Keep the old public key there for good. Without it `GET /api/v2/audit` answers `chain_valid: false`, and
+   `/api/v2/verify` refuses old evidence packs. An instance that still runs with the old settings also answers `false` until
+   it is redeployed.
+4. If the old private key leaked, its holder can still sign with it. Export the audit log before the change and keep that copy.
+
+`RUSETECT_CONSORTIUM_SECRET` and `RUSETECT_HASH_SALT` have no overlap mode: changing one changes
 every hashed identifier, so do it only with every party at once.
 
 ## 5. Deploy rollback on Vercel
@@ -131,6 +142,27 @@ visibility of updates from older writers during a rolling deployment. Indexed st
 3. Before reintroducing an older writer, redeploy every indexed reader with the flag unset or set to `0` and drain
    the indexed instances. Keep the Redis alert hash and metadata. If restoring alert data from backup, restore
    `live:alerts`, `live:alerts_rev`, `live:alerts_n` and `live:alerts_history` together from the same snapshot.
+
+### Audit log in backup and restore
+
+The audit log is in `audit:log`, `audit:n`, `audit:by` and `audit:heads` under the prefix. It is part of every backup.
+
+1. Use a Redis that writes to disk and has backups. `deploy/docker-compose.yml` writes to disk once a second (append-only file, in
+   the `redis-data` volume), but nothing backs that volume up. `docker compose down -v` deletes it.
+2. Back up the four keys together with the `live:*` keys, in one snapshot. Keep the signing key and the earlier public keys
+   apart from it: without them the restored log does not verify.
+3. Note `total` of `GET /api/v2/audit` with each backup, outside Redis. The check cannot know that an old copy was put back.
+4. To restore, stop every instance, restore the whole prefix, then start them. A process that ran before the restore has read
+   newer entries and rightly answers `chain_valid: false`.
+5. Check `chain_valid: true`, `chain_signed: true` and `total`. `tools/standalone_restore.py` rehearses this
+   (`docs/STANDALONE.md`).
+
+After a failover, `chain_valid` is `false` until each running instance has stored its lost entries again, which it does with its
+next entry. If it stays `false`, note `total`, restart the instances and check again. If it is `true` after that, entries of a
+process that had already ended were lost: compare `total` with the last backup.
+
+`chain_valid: false` with no restore, no failover and no missing earlier public key means that the store was changed. Treat it as an incident (section 6): copy the
+Redis data before anything else, and compare it with the last backup.
 
 ## 6. Incident checklist
 
@@ -196,7 +228,7 @@ Every environment variable the code reads, from
 `grep -rhoE '(var|var_os|option_env!|rev_of|env)\("[A-Z][A-Z0-9_]*"' --include=*.rs crates api | sort -u`.
 Rerun it after adding a variable. It misses names read through a constant: `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 `RUSETECT_AI_SELFHOSTED_*` (`KEY_VARS` and the constants in `crates/rusetect-ai/src/config.rs`) and
-`RUSETECT_AI_DAILY_TOKENS` (`crates/rusetect-server/src/ai_ops.rs`) and the `RUSETECT_UPLOAD_*` and `RUSETECT_R2_*` names
+`RUSETECT_AI_DAILY_TOKENS` (`crates/rusetect-server/src/ai_ops.rs`), `RUSETECT_SIGNING_PUBLIC_KEYS_PREVIOUS` (`security.rs`) and the `RUSETECT_UPLOAD_*` and `RUSETECT_R2_*` names
 (constants in `crates/rusetect-server/src/evidence.rs`), listed below. Defaults are named where the code sets them, not
 copied here. `check_config` (`crates/rusetect-server/src/lib.rs`) refuses to start on a missing production secret or an unusable Redis URL.
 
@@ -209,7 +241,8 @@ copied here. `check_config` (`crates/rusetect-server/src/lib.rs`) refuses to sta
 | `VERCEL` | unset | set by Vercel; when present the server trusts `X-Forwarded-For` like `RUSETECT_TRUST_PROXY=1` (`TRUST_PROXY`, `lib.rs`), and a download over 4 MB must be asked for in ranges (`422 range_required`; `content`, `evidence.rs`) |
 | `PARTITION` | `0` | worker partition when `--partition` is not given (`bin/worker.rs`) |
 | `RUSETECT_ANALYST_KEYS` | none: start-up refused unless `RUSETECT_DEMO=1` | JSON `{key: {analyst, role}}` for the review desk (`security.rs`) |
-| `RUSETECT_SIGNING_KEY` | per-process key, health reports `ephemeral`; required with analyst keys | base64 32-byte Ed25519 seed for signed verdicts and evidence packs (`Signer::from_env`, `security.rs`) |
+| `RUSETECT_SIGNING_KEY` | per-process key, health reports `ephemeral`; required with analyst keys | base64 32-byte Ed25519 seed for signed verdicts, evidence packs and the end of each audit chain (`Signer::from_env`, `security.rs`) |
+| `RUSETECT_SIGNING_PUBLIC_KEYS_PREVIOUS` | none | public keys (base64, comma separated) of earlier signing keys; what they signed still verifies (section 4; `Signer::from_env`, `security.rs`). A malformed value stops the start-up |
 | `RUSETECT_CONSORTIUM_SECRET` | published demo secret; required with analyst keys | consortium ledger secret (`Consortium::new`, `consortium.rs`) |
 | `RUSETECT_HASH_SALT` | published demo salt; required with analyst keys | salts hashed identifiers (`SALT`, `context_rules.rs`) |
 | `RUSETECT_WEBHOOK_SECRET` | none: the ingest webhook answers `503` | HMAC secret for `/api/v2/events/payment`, 16+ characters (`events_payment`, `live.rs`) |

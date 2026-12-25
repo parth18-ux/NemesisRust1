@@ -1387,6 +1387,30 @@ allow decisions they go to `live:ledger` without entering the instance's hash ch
 interactive routes (`/payment`, `/assess`, batch) still answer `422`. No model, map or threshold changed. The untouched
 confirmation stays blocked under ML-04.
 
+**8ay. The audit log is stored and shared (P-02, P-04, S-05, 2026-12-25).** Before, the hash-chained audit log lived only in the
+memory of each server process. After a restart it was empty, an instance could not see the actions taken on another one, and a
+regenerated evidence pack had no audit entries and another hash. Now, with Redis, every entry is stored before the request that
+made it is answered, and every page reads the stored log. `results/standalone_restore.json` records a restore with the audit log
+and the evidence pack unchanged. How it works and its limits: [live.md](live.md), "The audit log".
+Choices. (1) One chain for each process run, not one shared chain: a shared chain would make every instance wait for one lock in
+Redis on every action. The cost is that a `seq` no longer names an entry alone; the hash does, so voids, the narrative and the
+website match by hash. (2) The entry is stored after the action and before the answer, in one place around all routes. When Redis is
+down the action keeps its own answer and the entry waits in memory; the alternative, to refuse every action that needs no Redis,
+would stop more work than it protects. What is lost if the process ends then is written down, not hidden. (3) A signed end for each
+chain, with the key that signs evidence packs, instead of signing every entry: it finds the same edits and costs one signature for
+each write. (4) `chain_valid` checks a bounded part for each call and can answer `null`: a full check of a large log in one request would
+block it. (5) Earlier public keys come from the environment and not from Redis, because the person this check is for can write to
+Redis. (6) Nothing is trimmed (Parth's decision in P-01), and entries of the time before this change are not invented. (7) The
+process keeps its own part of the log in memory too: settling and voiding need it, and it fills the gap when Redis comes back
+without its newest writes. Not done: anchoring outside the server, and a check on a schedule.
+A review of this change against the release binary found faults that are fixed here: a Redis that accepted connections and never
+answered stopped the server; a normal stop lost the entries of the last second; the pack of a live alert named alerts of
+`/api/v2/assess` that only one instance has; packs signed entries changed in Redis; running instances kept answering
+`chain_valid: false` after a failover. Choices there: after a failed check the whole log is read again, and the answer is good only
+when every entry seen before is still there, so this cannot hide a cut. Requests leave a store that is down to the timer. A pack
+names what it refused instead of failing, because the rest of it is still needed. Linked alerts are found by an index of accounts
+instead of reading every stored alert. The Redis of `deploy/docker-compose.yml` now writes to disk.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).

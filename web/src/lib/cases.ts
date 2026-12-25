@@ -1,6 +1,6 @@
 // Investigations (section G) and the template narrative (section H): data mapping and rules, apart from the components so Vitest
 // can check them. Ported from service/static/assets/js/investigations.js and assistant.js. Every number shown comes from the API.
-import {api, pages, voidedSeqs} from "./api";
+import {api, voidReasons} from "./api";
 
 export const enc = encodeURIComponent;
 export const words = (s: unknown) => String(s ?? "").replace(/_/g, " ");
@@ -73,30 +73,23 @@ export const postAction = (id: string, body: Record<string, unknown>) => api(`/v
 
 // ---- the ledger
 
-export type Audit = {entries: any[]; chainValid: boolean; total: number};
-/** Every ledger page by the `before` cursor, oldest first. chain_valid is the server's check of the entries appended since its last check. */
+/** The server's chain check: true, false (an entry was changed or removed), or null while it has not reached the end of the log. */
+export type Audit = {chainValid: boolean | null; checked: number; signed: boolean; total: number};
 export async function fetchAudit(): Promise<Audit> {
-  let rows: any[] = [], valid = true, total = 0;
-  for await (const page of pages("/v2/audit", (p) => { valid = valid && p.chain_valid === true; total = p.total ?? total; })) rows = page.concat(rows);
-  return {entries: rows, chainValid: valid, total};
+  const p = await api("/v2/audit?limit=1");
+  return {chainValid: p.chain_valid, checked: p.chain_checked, signed: p.chain_signed, total: p.total};
 }
-export const CHAIN_NOTE = "Chain check: the entries appended since the last check verified (the server re-hashes only the new entries plus the checked prefix's last hash).";
+export const chainState = (valid: boolean | null) => (valid ? "chain valid" : valid === null ? "chain check not finished" : "chain NOT valid");
+export const CHAIN_NOTE = "Chain check: the server checks the hash of every entry and its link to the entry before it.";
 
-/** The case's own ledger entries, those of its alerts, and the deletes (which name no case) of files uploaded to it. Entries oldest first. */
-export function caseLedger(entries: any[], caseId: string, alertIds: Iterable<string>) {
-  const mine = new Set(alertIds);
-  const files = new Set<string>();
-  return entries.filter((e) => {
-    if (e.type === "evidence_upload" && e.case_id === caseId) files.add(e.sha256);
-    return e.case_id === caseId || mine.has(e.alert_id) || (e.type === "evidence_delete" && files.has(e.sha256));
-  });
-}
+/** The page key of a ledger entry: entries of several server processes can share a seq, so the start of the hash is in it. */
+export const ledgerKey = (seq: unknown, hash: unknown) => `ledger-${seq}-${String(hash ?? "").slice(0, 8)}`;
 /** Who made a ledger entry; evidence uploads and deletes name them under their own fields. */
 export const actorOf = (e: any): string | undefined => e.analyst || (e.type === "evidence_upload" ? e.uploader : e.type === "evidence_delete" ? e.by : undefined);
 /** What a ledger entry records; an AI report's steps are named as such, since a bare "approve" reads as a decision on the case. */
 export const entryText = (e: any) => (e.type === "ai_report" ? "AI report: " : "") + words(e.action || e.type);
-export const voidLabel = (voided: Map<number, string | undefined>, seq: number) => (voided.has(seq) ? `voided (${voided.get(seq)})` : null);
-export {voidedSeqs};
+export const voidLabel = (voided: Map<string, string | undefined>, e: any) => (voided.has(e.hash) ? `voided (${voided.get(e.hash)})` : null);
+export {voidReasons};
 
 // ---- the merged timeline
 
@@ -108,13 +101,13 @@ export type TlEvent = {t: string; kind: string; who: string; text: string; link?
 /** Payments, the alerts' ledger entries, case actions and comments, newest first. */
 export function timeline(inv: Inv, alerts: Inv[], txns: Map<string, any>, money: (v: unknown, c?: string) => string): TlEvent[] {
   const ev: TlEvent[] = [];
-  const voided = voidedSeqs([...txns.values()].flatMap((d) => d.timeline || []));
+  const voided = voidReasons([...txns.values()].flatMap((d) => d.timeline || []));
   for (const a of alerts) {
     if (a.payment) ev.push({t: iso(a.payment.timestamp), kind: "payment", who: "", text: payLine(a.payment, money), link: {href: `#/transactions/${enc(a.event_id || a.alert_id)}`, label: a.event_id || a.alert_id}});
   }
   for (const d of txns.values()) for (const e of d.timeline || []) {
     ev.push({t: e.at, kind: words(e.type), who: e.analyst || "", text: String(e.decision || e.action || ""),
-      link: e.alert_id ? {href: `#/alerts/${enc(e.alert_id)}`, label: e.alert_id} : undefined, voided: voidLabel(voided, e.seq)});
+      link: e.alert_id ? {href: `#/alerts/${enc(e.alert_id)}`, label: e.alert_id} : undefined, voided: voidLabel(voided, e)});
   }
   for (const h of inv.history || []) ev.push({t: h.at, kind: "case: " + words(h.action), who: h.analyst, text: detailText(h.detail)});
   for (const c of inv.comments || []) ev.push({t: c.at, kind: "comment", who: c.analyst, text: c.text});
@@ -142,7 +135,7 @@ export function sourceLink(caseId: string, s: Record<string, any>): {href: strin
   switch (s.kind) {
     case "alert": return {href: `#/alerts/${enc(s.id)}`, label: `alert ${s.id}`, focus: ""};
     case "transaction": return {href: `#/transactions/${enc(s.id)}`, label: `txn ${s.id}`, focus: ""};
-    case "ledger": return {href: ws(`ledger-${s.seq}`), label: `ledger #${s.seq}`, focus: `ledger-${s.seq}`};
+    case "ledger": return {href: ws(ledgerKey(s.seq, s.hash)), label: `ledger #${s.seq}`, focus: ledgerKey(s.seq, s.hash)};
     case "evidence_pack": return {href: ws(`pack-${s.alert_id}`), label: `pack ${String(s.pack_hash).slice(0, 10)}… (${s.alert_id})`, focus: `pack-${s.alert_id}`};
     case "comment": return {href: ws(`comment-${s.index}`), label: `comment ${s.index + 1}`, focus: `comment-${s.index}`};
     default: return {href: "", label: String(s.kind), focus: ""};

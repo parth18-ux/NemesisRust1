@@ -1,6 +1,6 @@
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, reset} from "./setup";
-import {allVerified, chainVerdict, gather, latest, notesOf, packVerdict, relationships, reportData, reportLedger, roleText, seedsOf, strRows, strSections, show, keyRows, verifyBody, stamp} from "../src/lib/reports";
+import {allVerified, chainVerdict, gather, latest, notesOf, packVerdict, relationships, reportData, roleText, seedsOf, strRows, strSections, show, keyRows, verifyBody, stamp} from "../src/lib/reports";
 
 beforeEach(reset);
 const pack = {pack_hash: "h".repeat(64), signature: {alg: "Ed25519", key_id: "k1", signature: "sig"}, alert: {actions: [{analyst: "ana", action: "hold", note: "looks mule", at: "t"}]}};
@@ -13,11 +13,12 @@ describe("verdicts", () => {
     expect(packVerdict({ok: pack}, {ok: {valid: false}}).text).toBe("Not verified: POST /api/v2/verify answered valid: false.");
     expect(packVerdict({ok: pack}, {err: "boom"})).toEqual({ok: false, text: "Not verified: boom"});
   });
-  it("the chain wording names the entries appended since the last check", () => {
-    const v = chainVerdict({ok: {entries: [], chainValid: true, total: 7}});
-    expect(v.ok).toBe(true);
-    expect(v.text).toContain("the entries appended since the last check verified");
-    expect(chainVerdict({ok: {entries: [], chainValid: false, total: 7}}).ok).toBe(false);
+  it("the chain wording says what the server checked, and an unfinished check is not a pass", () => {
+    const a = {chainValid: true, checked: 7, signed: true, total: 7};
+    expect(chainVerdict({ok: a})).toMatchObject({ok: true, text: expect.stringMatching(/hash of 7 entries.*signed end of every chain/)});
+    expect(chainVerdict({ok: {...a, signed: false}}).text).not.toContain("signed");
+    expect(chainVerdict({ok: {...a, chainValid: false}}).ok).toBe(false);
+    expect(chainVerdict({ok: {...a, chainValid: null, checked: 5}})).toMatchObject({ok: false, text: expect.stringContaining("checked 5 of 7 entries")});
     expect(chainVerdict({err: "audit store down"}).text).toBe("Not verified: audit store down");
   });
   it("the headline needs the chain and at least one pack, all verified", () => {
@@ -36,7 +37,7 @@ describe("the verify flow", () => {
     reply(200, {risk: {score: 0.5}});            // transaction
     reply(200, pack);                            // evidence
     reply(200, {generated_by: "template v1"});   // narrative
-    reply(200, {entries: [{seq: 1}], chain_valid: true, total: 1, next: null}); // audit
+    reply(200, {entries: [{seq: 1}], chain_valid: true, chain_checked: 1, chain_signed: true, total: 1, next: null}); // audit
     reply(200, {valid: true});                   // verify
     const R = await gather("INV-1");
     expect(R.alerts.map((a) => a.alert_id)).toEqual(["A1"]);
@@ -74,11 +75,6 @@ describe("report mappings", () => {
   });
   it("notes: case comments, closure reason and alert action notes", () => {
     expect(notesOf(inv, [alert], [{ok: pack}]).map((n) => n.where)).toEqual(["case comment", "closure reason", "alert A1: hold"]);
-  });
-  it("ledger: this case and its alerts when the audit call worked, else the case's own entries", () => {
-    const entries = [{seq: 1, case_id: "INV-1"}, {seq: 2, alert_id: "A1"}, {seq: 3, alert_id: "other"}];
-    expect(reportLedger({ok: {entries, chainValid: true, total: 3}}, inv, [alert], []).map((e) => e.seq)).toEqual([1, 2]);
-    expect(reportLedger({err: "x"}, inv, [alert], [{seq: 9}])).toEqual([{seq: 9}]);
   });
   it("the JSON holds the data shown, errors as {error}", () => {
     const R: any = {d: {investigation: inv}, alerts: [alert], txns: [{err: "t"}], packs: [{ok: pack}], narr: {err: "n"}, audit: {err: "a"}, verify: [], renderedAt: "now"};
