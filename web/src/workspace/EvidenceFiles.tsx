@@ -4,18 +4,13 @@ import {getKey} from "../lib/api";
 import {saveBlob} from "../lib/alerts";
 import {shortTime, type Me} from "../lib/cases";
 import {TYPES} from "../lib/copilot";
+import {useLive} from "../lib/store";
 import {toast} from "../lib/toast";
 import {AI_OFF, NOT_CONFIGURED, QUESTION_MAX, deleteFile, evidenceError, extract, fileName, getContent, kindOf, listFiles, sizeText, uploadFile,
   type Citation, type Extraction, type FileList, type Meta} from "../lib/evidenceFiles";
 
 /** `ok` null: neither done nor failed, the server is set up not to do it. */
 type Note = {ok: boolean | null; text: string} | null;
-
-function useLive() {
-  const live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  return live;
-}
 
 const NoteLine = ({n}: {n: Note}) => n && <p className={n.ok === null ? "banner" : `msg ${n.ok ? "ok" : "err"}`} role={n.ok === false ? "alert" : undefined}>{n.text}</p>;
 

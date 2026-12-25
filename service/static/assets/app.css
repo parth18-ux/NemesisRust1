@@ -226,7 +226,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end}
   .chips .opt{display:none}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-@media print{.side,.top,.page-meta,.sources-panel,#toast{display:none}.shell{display:block;padding:0}.page-h{padding:0 0 12px}}
+@media print{.side,.top,.page-meta,.sources-panel,.copilot,#toast{display:none}.shell{display:block;padding:0}.page-h{padding:0 0 12px}}
 
 /* ---- network intelligence (E) */
 .__________cytoscape_container{position:relative}
@@ -356,6 +356,8 @@ a.src-link:hover,a.src-link:focus-visible{text-decoration:underline}
   a{color:#000;text-decoration:none}
   .src-link{background:none;border:1px solid #999}
   .rp-graph{height:260px;break-inside:avoid}
+  .air-prov::details-content{content-visibility:visible;block-size:auto}
+  .rp .air-banner{border:2px solid #000}
 }
 
 /* ---- scam (C) and behavioural (D) views */
@@ -374,6 +376,8 @@ td.sc-wrap,td.bh-wrap{white-space:normal;min-width:220px;overflow-wrap:anywhere}
 .top-end{justify-self:end;display:flex;align-items:center;gap:10px;min-width:0}
 .top-search{min-width:0}
 .top-search input{width:clamp(150px,20vw,280px);max-width:100%}
+/* one line from 1101px: flex, since the grid's equal side columns let the right side cover the links; it wraps beside the docked copilot */
+@media (min-width:1101px){.top-in{display:flex;flex-wrap:wrap}.links{gap:clamp(20px,2vw,28px);margin-inline:auto}.top-end{margin-left:auto}.top-search input{width:clamp(165px,calc(40vw - 276px),280px)}}
 .top-end .pill{flex:none}
 .chips .chip.demo{border-color:var(--warn);color:var(--warn-ink);background:var(--warn-soft)}
 details.models{position:relative}
@@ -570,3 +574,35 @@ svg.dgraph{width:120px;height:84px;flex:none}
 .ar-kv{grid-template-columns:110px minmax(0,1fr)}
 .ar-kv progress{width:100%;display:block;accent-color:var(--accent)}
 @media (max-width:1100px){.ar-grid{grid-template-columns:minmax(0,1fr)}}
+/* AI report drafts (web/src/workspace/AiReport.tsx): the card on the case page and the report page */
+.air-new{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:8px 24px;margin-bottom:10px}
+.air-new p{margin:0 0 6px}
+#air>#air-msg>p{margin:0 0 10px}
+.air-row>div{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.air-banner{margin:0}
+.air-banner b{font-size:15px}
+.air-act #air-msg:focus,.air-confirm:focus{outline:none}
+.air-act p{margin:0 0 10px}
+.air-confirm{margin-top:10px;padding:12px;border:1px solid var(--warn);border-radius:var(--radius);background:var(--warn-soft);color:var(--warn-ink)}
+.rp .air-list li{grid-template-columns:132px minmax(0,1fr)}
+.air-list .nb{justify-self:start}
+.air-dl{margin-top:10px}
+#air-dropped,#air-files .rp-list{margin:6px 0 8px}
+#air-files p{margin:0}
+.air-st{display:grid;gap:6px;min-width:0;justify-items:start}
+.air-st p{margin:0}
+.air-st>.btn{min-height:28px;padding:3px 12px;font-size:12px}
+.air-st .ar-refs,.air-prov .ar-refs{overflow-wrap:anywhere;min-width:0}
+.air-edited{color:var(--warn-ink)}
+.air-edit{width:100%;display:grid;gap:6px}
+/* the sticky save bar must not cover the box that has the focus */
+.air-edit textarea{scroll-margin:90px 0 110px}
+.air-edit .row-btns{align-items:center}
+.air-save{position:sticky;bottom:0;z-index:5;padding:12px 16px;border:1px solid var(--accent);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow-lg)}
+.air-save p{margin:0 0 8px}
+.air-prov summary{cursor:pointer}
+.air-prov summary h3{display:inline;margin:0}
+.air-prov>.kv{margin-top:12px}
+.air-prov h4{margin:14px 0 4px;font-size:13px}
+@media (max-width:860px){.air-new{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:620px){.rp .air-list li{grid-template-columns:minmax(0,1fr)}}

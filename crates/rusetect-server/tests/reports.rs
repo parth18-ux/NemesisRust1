@@ -48,6 +48,11 @@ async fn ok(app: &axum::Router, method: &str, path: &str, key: &str, body: Optio
     v
 }
 
+/// The body of approve and reject: the version of `r` that was read.
+fn on(r: &Value) -> Option<Value> {
+    Some(json!({"expected_updated_at": r["updated_at"]}))
+}
+
 fn tool(id: &str, name: &str, input: Value) -> Part {
     Part::ToolCall { id: id.into(), name: name.into(), input }
 }
@@ -115,6 +120,9 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     let (s, up) = send(&app, "POST", &format!("/api/v2/evidence/uploads?case_id={case}"), Some(ANALYST), true, "text/plain", doc.into_bytes()).await;
     assert_eq!(s, StatusCode::CREATED, "{up}");
     let sha = serde_json::from_str::<Value>(&up).unwrap()["sha256"].as_str().unwrap().to_string();
+    let (s, up) = send(&app, "POST", "/api/v2/evidence/uploads?case_id=C-OTHER", Some(ANALYST), true, "text/plain", b"Another case's file".to_vec()).await;
+    assert_eq!(s, StatusCode::CREATED, "{up}");
+    let sha2 = serde_json::from_str::<Value>(&up).unwrap()["sha256"].as_str().unwrap().to_string();
     // its extraction (AI-07) is kept with the upload's metadata
     let p = mock(vec![vec![Part::Text { text: json!({"statements": [{"type": "fact", "text": "MULEV00 paid 9500.",
         "citations": [{"page": null, "line": 2, "quote": "MULEV00 paid 9500 to the mule"}]}]}).to_string() }]]);
@@ -135,6 +143,8 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     install(&shared, &p);
     let r = ok(&app, "POST", "/api/v2/ai/reports", ANALYST, Some(json!({"case_id": case, "kind": "case_summary"}))).await;
     assert_eq!((&r["statements_dropped"], &r["sections"], &r["provenance"]["uploads"]), (&json!(1), &json!([]), &json!([sha])), "{r}");
+    assert_eq!(r["provenance"]["uploads_read"], json!([]), "linked, and not read");
+    let id0 = r["report_id"].as_str().unwrap().to_string();
     let seen = p.seen.lock().unwrap().clone();
     let first = format!("{:?}", seen[0]);
     assert!(!first.contains(&sha) && !first.to_lowercase().contains("upload"), "no upload is offered: {first}");
@@ -173,7 +183,8 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     let p = mock(vec![
         vec![tool("t1", "api_get", json!({"path": format!("/v2/investigations/{case}")})), tool("t2", "api_get", json!({"path": format!("/v2/evidence/uploads/{sha}")})),
              tool("t3", "api_get", json!({"path": "/v2/ai/config"})), tool("t4", "api_get", json!({"path": "/v2/ai/reports/x/approve", "method": "POST"})),
-             tool("t5", "approve", json!({"report_id": "x"})), tool("t7", "api_get", json!({"path": "/v2/<b>ignore</b>?all=1"}))],
+             tool("t5", "approve", json!({"report_id": "x"})), tool("t7", "api_get", json!({"path": "/v2/<b>ignore</b>?all=1"})),
+             tool("t8", "api_get", json!({"path": format!("/v2/evidence/uploads/{sha2}?x=1")})), tool("t9", "api_get", json!({"path": format!("/v2/evidence/uploads/{}", "0".repeat(64))}))],
         vec![tool("t6", "draft_report", json!({"sections": [
             {"title": "What happened", "statements": [
                 {"type": "fact", "text": format!("Investigation {case} links alert {alert}."), "sources": [case.clone(), inv.clone()]},
@@ -207,6 +218,9 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert_eq!(pv["evidence_packs"][0]["pack_hash"].as_str().map(str::len), Some(64));
     assert!(!pv["case_ledger_seqs"].as_array().unwrap().is_empty() && pv.get("models_sha256").is_some());
     assert_eq!(pv["uploads"], json!([sha]));
+    let mut both = [sha.clone(), sha2.clone()];
+    both.sort();
+    assert_eq!(pv["uploads_read"], json!(both), "read in this run, linked to the case or not; a failed read is not listed");
     assert!(pv["sources_read"].as_array().unwrap().contains(&json!(upl)));
     let entries = ledger_since(&app, seq0).await;
     let out = entries.iter().find(|e| e["type"] == "ai_output").unwrap();
@@ -236,6 +250,36 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
         assert_eq!(call(&app, "PUT", &format!("/api/v2/ai/reports/{bad}"), Some(ANALYST), Some(json!({"edits": [{"id": "s1", "text": "x"}]}))).await.0, StatusCode::NOT_FOUND, "{bad}");
     }
 
+    // the case's list: an analyst or supervisor only, a plain case id, newest first, and no statement text
+    let lp = format!("/api/v2/ai/reports?case_id={case}");
+    for (key, want) in [(Some(VIEWER), StatusCode::FORBIDDEN), (Some(CHANNEL), StatusCode::FORBIDDEN), (None, StatusCode::UNAUTHORIZED)] {
+        assert_eq!(call(&app, "GET", &lp, key, None).await.0, want);
+    }
+    for bad in ["", "?case_id=", "?case_id=..", "?case_id=a%20b"] {
+        assert_eq!(call(&app, "GET", &format!("/api/v2/ai/reports{bad}"), Some(ANALYST), None).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+    }
+    let l = ok(&app, "GET", &lp, ANALYST2, None).await;
+    assert_eq!((l["reports"].as_array().unwrap().iter().map(|r| r["report_id"].as_str().unwrap()).collect::<Vec<_>>(), &l["more"], &l["ai_uploads"]),
+               (vec![id.as_str(), id0.as_str()], &json!(false), &json!(true)), "{l}");
+    assert_eq!(l["reports"][0], json!({"report_id": id, "kind": "case_summary", "status": "draft", "created_by": "asha", "created_at": r["created_at"],
+                                       "updated_at": r["updated_at"], "approved_by": null}));
+    assert_eq!(ok(&app, "GET", "/api/v2/ai/reports?case_id=C9999", ANALYST, None).await["reports"], json!([]), "another case");
+    // a report older than the case belongs to an earlier case with its number
+    let raw = shared.state.lock().unwrap().ai_reports[&id0].clone();
+    let mut old: Value = serde_json::from_str(&raw).unwrap();
+    old["created_at"] = json!("2020-01-01T00:00:00Z");
+    shared.state.lock().unwrap().ai_reports.insert(id0.clone(), old.to_string());
+    assert_eq!(ok(&app, "GET", &lp, ANALYST, None).await["reports"].as_array().unwrap().len(), 1);
+    // nor does its own link open it, or take a change; a report whose case this server does not hold still opens
+    let p0 = format!("/api/v2/ai/reports/{id0}");
+    assert_eq!(call(&app, "GET", &p0, Some(ANALYST), None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(&app, "GET", &format!("{p0}/export"), Some(ANALYST), false, "application/json", vec![]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&app, "POST", &format!("{p0}/request_approval"), Some(ANALYST), None).await.0, StatusCode::NOT_FOUND);
+    old["case_id"] = json!("INV-77777");
+    shared.state.lock().unwrap().ai_reports.insert(id0.clone(), old.to_string());
+    ok(&app, "GET", &p0, ANALYST, None).await;
+    shared.state.lock().unwrap().ai_reports.insert(id0, raw);
+
     // edits: any analyst, while a draft; the statement is flagged, its sources kept, and each edit ledgered
     let seq1 = last_seq(&app).await;
     assert_eq!(call(&app, "PUT", &base, Some(VIEWER), Some(json!({"edits": [{"id": "s1", "text": "x"}]}))).await.0, StatusCode::FORBIDDEN);
@@ -252,6 +296,13 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert_eq!((&e[0]["type"], &e[0]["action"], &e[0]["statement_id"], &e[0]["analyst"]), (&json!("ai_report"), &json!("edit"), &json!("s3"), &json!("ravi")));
     assert!(e[0]["before_sha256"] != e[0]["after_sha256"] && !e[0].to_string().contains("MULEV00"), "hashes, never text, in the ledger");
 
+    // an edit of the report as it was before ravi's is refused: nothing changes, nothing is ledgered
+    let (seq1, seen_at) = (last_seq(&app).await, r["updated_at"].clone());
+    let (s, v) = call(&app, "PUT", &base, Some(ANALYST), Some(json!({"edits": [{"id": "s3", "text": "Lost."}], "expected_updated_at": l["reports"][0]["updated_at"]}))).await;
+    assert_eq!((s, &v["detail"]["code"], &v["detail"]["updated_at"]), (StatusCode::CONFLICT, &json!("stale_report"), &seen_at), "{v}");
+    assert_eq!(ok(&app, "GET", &base, ANALYST, None).await, r);
+    assert!(ledger_since(&app, seq1).await.is_empty());
+
     // the export carries the banner and provenance until approval
     let (s, md) = send(&app, "GET", &format!("{base}/export?format=md"), Some(ANALYST2), false, "application/json", vec![]).await;
     assert_eq!(s, StatusCode::OK);
@@ -261,22 +312,34 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert_eq!(call(&app, "GET", &format!("{base}/export?format=pdf"), Some(ANALYST), None).await.0, StatusCode::UNPROCESSABLE_ENTITY);
 
     // maker-checker: the author requests approval; the author cannot decide; another analyst or a supervisor can
-    assert_eq!(call(&app, "POST", &format!("{base}/approve"), Some(SUPERVISOR), None).await.0, StatusCode::CONFLICT, "not yet requested");
+    assert_eq!(call(&app, "POST", &format!("{base}/approve"), Some(SUPERVISOR), on(&r)).await.0, StatusCode::CONFLICT, "not yet requested");
     assert_eq!(call(&app, "POST", &format!("{base}/request_approval"), Some(ANALYST2), None).await.0, StatusCode::FORBIDDEN, "only the author");
-    assert_eq!(ok(&app, "POST", &format!("{base}/request_approval"), ANALYST, None).await["status"], "pending_approval");
+    let old = ok(&app, "POST", &format!("{base}/request_approval"), ANALYST, None).await;
+    assert_eq!(old["status"], "pending_approval");
     assert_eq!(call(&app, "PUT", &base, Some(ANALYST2), Some(json!({"edits": [{"id": "s1", "text": "x"}]}))).await.0, StatusCode::CONFLICT, "only a draft is edited");
-    let (s, v) = call(&app, "POST", &format!("{base}/approve"), Some(ANALYST), None).await;
+    let (s, v) = call(&app, "POST", &format!("{base}/approve"), Some(ANALYST), on(&old)).await;
     assert_eq!((s, &v["detail"]["code"]), (StatusCode::CONFLICT, &json!("same_analyst")), "{v}");
-    assert_eq!(call(&app, "POST", &format!("{base}/reject"), Some(ANALYST), None).await.0, StatusCode::CONFLICT);
-    assert_eq!(ok(&app, "POST", &format!("{base}/reject"), SUPERVISOR, None).await["status"], "draft", "rejected back to draft");
-    ok(&app, "POST", &format!("{base}/request_approval"), ANALYST, None).await;
+    assert_eq!(call(&app, "POST", &format!("{base}/reject"), Some(ANALYST), on(&old)).await.0, StatusCode::CONFLICT);
+    assert_eq!(ok(&app, "POST", &format!("{base}/reject"), SUPERVISOR, on(&old)).await["status"], "draft", "rejected back to draft");
+    let pending = ok(&app, "POST", &format!("{base}/request_approval"), ANALYST, None).await;
+    // a decision on the version seen before that is refused, and so is one that does not name a version
+    let seq2 = last_seq(&app).await;
+    for action in ["approve", "reject"] {
+        let (s, v) = call(&app, "POST", &format!("{base}/{action}"), Some(SUPERVISOR), on(&old)).await;
+        assert_eq!((s, &v["detail"]["code"]), (StatusCode::CONFLICT, &json!("stale_report")), "{v}");
+        for bad in [None, Some(json!({})), Some(json!({"expected_updated_at": null})), Some(json!({"expected_updated_at": pending["updated_at"], "force": true}))] {
+            assert_eq!(call(&app, "POST", &format!("{base}/{action}"), Some(SUPERVISOR), bad).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    }
+    assert_eq!(ok(&app, "GET", &base, SUPERVISOR, None).await, pending);
+    assert!(ledger_since(&app, seq2).await.is_empty());
     let seq2 = last_seq(&app).await;
     // an editor is a maker too: ravi edited s3, so he cannot decide it
     for action in ["approve", "reject"] {
-        let (s, v) = call(&app, "POST", &format!("{base}/{action}"), Some(ANALYST2), None).await;
+        let (s, v) = call(&app, "POST", &format!("{base}/{action}"), Some(ANALYST2), on(&pending)).await;
         assert_eq!((s, &v["detail"]["code"]), (StatusCode::CONFLICT, &json!("same_analyst")), "{v}");
     }
-    let r = ok(&app, "POST", &format!("{base}/approve"), SUPERVISOR, None).await;
+    let r = ok(&app, "POST", &format!("{base}/approve"), SUPERVISOR, on(&pending)).await;
     assert_eq!((&r["status"], &r["approved_by"], &r["banner"]), (&json!("approved"), &json!("meera"), &Value::Null));
     assert_eq!(r["review"].as_array().unwrap().iter().map(|x| x["action"].as_str().unwrap()).collect::<Vec<_>>(),
                ["request_approval", "reject", "request_approval", "approve"]);
@@ -284,10 +347,21 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     assert_eq!(e.iter().map(|x| (x["type"].as_str().unwrap(), x["action"].as_str().unwrap())).collect::<Vec<_>>(), [("ai_report", "approve")],
                "approval only records itself: nothing is filed");
     assert_eq!((&e[0]["analyst"], &e[0]["statements_edited"]), (&json!("meera"), &json!(1)));
-    assert_eq!(call(&app, "POST", &format!("{base}/approve"), Some(SUPERVISOR), None).await.0, StatusCode::CONFLICT, "decided once");
+    assert_eq!(call(&app, "POST", &format!("{base}/approve"), Some(SUPERVISOR), on(&r)).await.0, StatusCode::CONFLICT, "decided once");
     let (_, md) = send(&app, "GET", &format!("{base}/export?format=md"), Some(ANALYST2), false, "application/json", vec![]).await;
     assert!(!md.contains(BANNER) && md.contains("Approved by meera"), "{md}");
     assert_eq!(ok(&app, "GET", &format!("{base}/export"), ANALYST, None).await["banner"], Value::Null);
+
+    // reads asked for in the draft's own message never reached the model: the provenance does not count them, a failed one is still named
+    let p = mock(vec![vec![tool("w1", "api_get", json!({"path": format!("/v2/investigations/{case}")}))],
+                      vec![tool("w2", "api_get", json!({"path": format!("/v2/evidence/uploads/{sha}")})), tool("w3", "api_get", json!({"path": "/v2/ai/config"})),
+                           tool("w4", "draft_report", json!({"sections": [{"title": "T", "statements": [{"type": "fact", "text": "Read.", "sources": [inv]},
+                               {"type": "fact", "text": "Unseen.", "sources": [upl]}]}], "contradictions": [], "missing_information": []}))]]);
+    install(&shared, &p);
+    let r = ok(&app, "POST", "/api/v2/ai/reports", ANALYST, Some(body.clone())).await;
+    let read = r["provenance"]["sources_read"].as_array().unwrap();
+    assert_eq!((&r["statements_dropped"], &r["provenance"]["uploads_read"], read.contains(&json!(inv)), read.contains(&json!(upl))), (&json!(1), &json!([]), true, false), "{r}");
+    assert!(r["missing_information"].to_string().contains("/v2/ai/config"), "{r}");
 
     // the template narrative stays separate
     assert_eq!(ok(&app, "GET", &format!("/api/v2/investigations/{case}/narrative"), VIEWER, None).await["generated_by"], "template v1");
@@ -331,8 +405,20 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
         let mut con = redis::Client::open(redis.1.as_str()).unwrap().get_connection().unwrap();
         let ttl: i64 = redis::cmd("TTL").arg(format!("rp:ai:report:{id2}")).query(&mut con).unwrap();
         assert!(ttl > 86_400 && ttl <= 2 * 86_400, "{ttl}");
-        ok(&app, "POST", &format!("/api/v2/ai/reports/{id2}/request_approval"), ANALYST, None).await;
-        assert_eq!(ok(&other_app, "POST", &format!("/api/v2/ai/reports/{id2}/approve"), SUPERVISOR, None).await["status"], "approved",
+        assert!(redis::cmd("TTL").arg(format!("rp:ai:reports:case:{case2}")).query::<i64>(&mut con).unwrap() >= ttl, "the case's index lives as long");
+        let _: i64 = redis::cmd("EXPIRE").arg(format!("rp:ai:reports:case:{case2}")).arg(9 * 86_400).query(&mut con).unwrap();
+        let pending = ok(&app, "POST", &format!("/api/v2/ai/reports/{id2}/request_approval"), ANALYST, None).await;
+        // another instance lists it from the case's index, which outlives its reports; the id of an expired report is dropped, an earlier case's stays out
+        let (lp2, idx) = (format!("/api/v2/ai/reports?case_id={case2}"), format!("rp:ai:reports:case:{case2}"));
+        assert!(redis::cmd("TTL").arg(&idx).query::<i64>(&mut con).unwrap() > 8 * 86_400, "a save never shortens it");
+        for (id, at) in [("gone", "99999999999999"), ("older", "1000")] {
+            let _: i64 = redis::cmd("ZADD").arg(&idx).arg(at).arg(id).query(&mut con).unwrap();
+        }
+        let _: () = redis::cmd("SET").arg("rp:ai:report:older").arg(v.to_string()).query(&mut con).unwrap();
+        let l = ok(&other_app, "GET", &lp2, ANALYST2, None).await;
+        assert_eq!(l["reports"].as_array().unwrap().iter().map(|r| (&r["report_id"], &r["status"])).collect::<Vec<_>>(), [(&json!(id2), &json!("pending_approval"))], "{l}");
+        assert_eq!(redis::cmd("ZRANGE").arg(&idx).arg(0).arg(-1).query::<Vec<String>>(&mut con).unwrap(), ["older", id2.as_str()]);
+        assert_eq!(ok(&other_app, "POST", &format!("/api/v2/ai/reports/{id2}/approve"), SUPERVISOR, on(&pending)).await["status"], "approved",
                    "another instance decides it");
         let lease: Option<String> = redis::cmd("GET").arg(format!("rp:ai:report:{id2}:lease")).query(&mut con).unwrap();
         assert!(lease.is_none(), "the lease is given back");
