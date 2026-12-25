@@ -1,14 +1,15 @@
 // Section I, Reports and evidence. #/reports: STR drafts, the signing key, evidence-pack verification, the audit trail and the case
-// reports. #/reports/{case}: the case report. #/reports/str/{alert}: one STR draft.
+// reports. #/reports/{case}: the case report. #/reports/{case}?ai={id}: one AI report draft. #/reports/str/{alert}: one STR draft.
 import {Fragment, useEffect, useState, type ReactNode} from "react";
 import {api} from "../lib/api";
-import {CHAIN_NOTE, actorOf, enc, shortTime, words} from "../lib/cases";
+import {CHAIN_NOTE, actorOf, enc, entryText, shortTime, words} from "../lib/cases";
 import {STATUS_CLS} from "../lib/cases";
 import {fetchKey, keyRows, latest, reason, strRows} from "../lib/reports";
 import {toast} from "../lib/toast";
 import {useRoute} from "../lib/router";
 import {PrioPill} from "./CasePills";
 import {Evidence} from "./Evidence";
+import {AiReport} from "./AiReport";
 import CaseReport from "./CaseReport";
 import StrDraft from "./StrDraft";
 
@@ -70,7 +71,7 @@ function AuditCard() {
       <Wait s={s}>{(a) => <>
         <div className="table-wrap"><table aria-label="Latest ledger entries"><thead><tr><th scope="col" className="r">Seq</th><th scope="col">Time (UTC)</th><th scope="col">Actor</th><th scope="col">Event</th><th scope="col">Hash</th></tr></thead>
           <tbody>{latest(a.entries || [], 10).map((e: any) => <tr key={e.seq}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{actorOf(e) ?? <span className="muted">system</span>}</td>
-            <td>{words(e.action || e.type)}</td><td className="mono small" title={e.hash}>{String(e.hash).slice(0, 16)}…</td></tr>)}</tbody></table></div>
+            <td>{entryText(e)}</td><td className="mono small" title={e.hash}>{String(e.hash).slice(0, 16)}…</td></tr>)}</tbody></table></div>
         <p className="src">Latest 10 of {a.total} entries, GET /api/v2/audit. {CHAIN_NOTE}</p></>}</Wait>
     </section>
   );
@@ -107,6 +108,6 @@ function Overview() {
 }
 
 export default function Reports() {
-  const [a, b] = useRoute().params;
-  return a === "str" && b ? <StrDraft key={b} id={b} /> : a ? <CaseReport key={a} id={a} /> : <Overview />;
+  const {params: [a, b], query} = useRoute(), ai = query.get("ai");
+  return a === "str" && b ? <StrDraft key={b} id={b} /> : a && ai ? <AiReport key={`${a} ${ai}`} caseId={a} id={ai} /> : a ? <CaseReport key={a} id={a} /> : <Overview />;
 }

@@ -653,20 +653,35 @@ missing_information, statements_dropped, provenance, review, approved_by, approv
 
 `provenance` is written by the server: `evidence_packs` (`{alert_id, pack_hash}` for each alert of the case, from the
 desk), `case_ledger_seqs` (the case's history entries), `ruleset`, `models_sha256` (the served model files), `uploads` (sha256
-ids linked to the case, listed whether or not the model could read them),
+ids linked to the case, listed whether or not the model could read them), `uploads_read` (every upload the model did read in
+this run, that is a successful `api_get` of `/v2/evidence/uploads/<sha256>`, linked to the case or not: the audit ledger names
+the files of other cases too; always empty without `RUSETECT_AI_EVIDENCE_UPLOADS=1`. It read the metadata with the saved
+extraction, never the file),
 `provider`, `model`, `model_version`, `config_rev`, `fallback_from`, `task` (`report_{kind}`), `generated_at`, `usage`,
-`sources_read` (refs read, those naming an identifier left out) and `ai_output` (`ledger_seq`, `output_sha256` of the
-model call's entry). `ledger` lists the report's own `ai_report` entries (`{seq, action, by, at}`).
+`sources_read` (the `GET ...` entries are the paths read; the other entries are ids found in their answers, and an id there does not
+mean that its record or file was opened; entries naming an identifier are left out) and `ai_output` (`ledger_seq`, `output_sha256` of the
+model call's entry). `sources_read` and `uploads_read` hold only reads whose result was sent to the model before it drafted: a
+read asked for in the same message as the draft counts for neither. `ledger` lists the report's own `ai_report` entries (`{seq, action, by, at}`).
 
 ### Draft, edit, approve
 
 | Route | Who | Effect |
 | --- | --- | --- |
+| `GET /api/v2/ai/reports?case_id=` | analyst or supervisor | the case's reports without their text, newest first, at most 200: `{reports: [{report_id, kind, status, created_by, created_at, updated_at, approved_by}], more, ai_uploads}`; `422` without a plain case id |
 | `PUT /api/v2/ai/reports/{id}` `{"edits": [{"id", "text"}]}` | any analyst or supervisor, while `draft` | statement text replaced (1 to 50 edits, text 1 to 2000 bytes); sources kept; `edited_by_human: true` and `edits [{by, at, before_sha256, after_sha256}]` on the statement; one `ai_report` `edit` entry each |
 | `POST .../request_approval` | the author only (`403 not_author`) | `draft` to `pending_approval` |
-| `POST .../approve` | another analyst or a supervisor; the author or an editor `409 same_analyst` | `approved`, with `approved_by` and `approved_at`; nothing is filed or sent |
-| `POST .../reject` | another analyst or a supervisor; the author or an editor `409 same_analyst` | back to `draft` |
+| `POST .../approve` `{"expected_updated_at"}` | another analyst or a supervisor; the author or an editor `409 same_analyst` | `approved`, with `approved_by` and `approved_at`; nothing is filed or sent |
+| `POST .../reject` `{"expected_updated_at"}` | another analyst or a supervisor; the author or an editor `409 same_analyst` | back to `draft` |
 | `GET .../{id}`, `GET .../{id}/export?format=json\|md` | analyst or supervisor (a report quotes upload extractions and may be an STR draft); viewer and channel `403` | the report; the export is an attachment with the provenance block |
+
+`expected_updated_at` is the `updated_at` of the report the analyst read. `approve` and `reject` require it (`422` without it);
+for `PUT` it is optional, and without it the later edit wins. When the stored one differs the answer is `409`
+`{code: "stale_report", updated_at, message}`, with nothing changed and no ledger entry, so nobody approves text that changed
+after they read the report. `updated_at` is set once per change, to the microsecond.
+
+The list leaves out reports created before the case the server holds under that number was opened: without Redis, or after
+a demo reset, case numbers start again. Such a report is also `404` on every other route; one whose case the server does not
+hold still opens. `ai_uploads` is whether `RUSETECT_AI_EVIDENCE_UPLOADS=1`.
 
 Every step appends a hash-chained `ai_report` entry (report, case, kind, analyst, action, status; for edits the
 statement id and hashes; for decisions the output hash and how many statements were edited) under the report's lease
@@ -676,9 +691,20 @@ only the report's `ledger` list is short. Report ids outside the plain id charac
 `"AI-generated draft — not approved"` and the Markdown export starts with it; both lose it once approved. In Markdown,
 model and analyst text is escaped so it cannot add links, images or headings. PDF stays the browser's print.
 
+### Screens
+
+The case page (`#/investigations/{case}`) lists the case's reports, those waiting for approval marked, and drafts a new
+one; it says what is sent to the provider. The report page (`#/reports/{case}?ai={report_id}`) shows the draft banner
+(also in print), the statements with their sources, contradictions, missing information, the review history and the
+provenance, where files the AI read and files only linked to the case are separate lists, as are the paths it opened and the ids
+found in them. It edits, requests approval,
+approves or rejects (sending `expected_updated_at`) and downloads the export.
+
 ### Storage
 
-Redis `{prefix}ai:report:{id}` for `RUSETECT_AI_REPORT_TTL_DAYS` days (default 90, 1 to 3650), else this instance's
+Redis `{prefix}ai:report:{id}` for `RUSETECT_AI_REPORT_TTL_DAYS` days (default 90, 1 to 3650), with its id in the sorted set
+`ai:reports:case:{case_id}` (scored by creation time, kept as long as its reports and written with them in one transaction; ids of expired reports are removed when the
+list is read; a report saved before this index existed is listed once it is changed), else this instance's
 memory (at most 1000 reports, oldest dropped, no expiry). The report holds restored text, so identifiers; the
 conversation is not kept.
 
@@ -705,6 +731,9 @@ wrongly-typed statement dropped, a refused read listed as missing information (i
 `ai_output` and `ai_report` entries; the prompt injection; an edit flagged, sources kept and ledgered with hashes only;
 the export banner before approval and gone after; request by the author only, `409 same_analyst`, reject back to
 draft, approval by another analyst that adds only an `ai_report` entry; the template narrative unchanged; a model that
-never drafts (`502 round_limit`); with `redis-server`, the configured TTL and another instance deciding the report.
+never drafts (`502 round_limit`); the list (roles, `422`, newest first, no text, an earlier case's report left out and `404` by
+its id); `uploads_read` with the flag on and off, for another case's file, and not for a read in the draft's own message; approve and reject
+without `expected_updated_at` `422`; a stale approve, reject and edit refused with nothing changed or ledgered; with
+`redis-server`, the configured TTL, the case index and another instance listing and deciding the report.
 `reports.rs` unit tests: the source check across sections and the Markdown escaping and banner. `security.rs`: the
 gate rule.

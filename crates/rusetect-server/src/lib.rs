@@ -534,7 +534,7 @@ pub fn build_app(app: AppRef) -> Router {
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/approve", post(runs::approve))
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/reject", post(runs::reject))
         .route("/v2/ai/runs/{run_id}/checkpoints/{checkpoint_id}/performed", post(runs::performed))
-        .route("/v2/ai/reports", post(reports::create))
+        .route("/v2/ai/reports", get(reports::list).post(reports::create))
         .route("/v2/ai/reports/{report_id}", get(reports::read).put(reports::edit))
         .route("/v2/ai/reports/{report_id}/request_approval", post(reports::request_approval))
         .route("/v2/ai/reports/{report_id}/approve", post(reports::approve))

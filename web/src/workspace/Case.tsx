@@ -3,13 +3,14 @@
 // each), comments and evidence. Closing takes two people: the requester's Approve and Reject are off, and the server enforces it too.
 import {useCallback, useEffect, useRef, useState, type FormEvent} from "react";
 import {api, getKey} from "../lib/api";
-import {CHAIN_NOTE, PRIOS, STAGES, actionBody, actorOf, caseLedger, closureGate, enc, fetchAudit, postAction, seedAccounts, shortTime, slaOf, timeline, voidLabel, voidedSeqs, words, type Audit, type Inv, type Me} from "../lib/cases";
+import {CHAIN_NOTE, PRIOS, STAGES, actionBody, actorOf, caseLedger, closureGate, enc, entryText, fetchAudit, postAction, seedAccounts, shortTime, slaOf, timeline, voidLabel, voidedSeqs, words, type Audit, type Inv, type Me} from "../lib/cases";
 import {money} from "../lib/alerts";
-import {session} from "../lib/session";
+import {session, useMe} from "../lib/session";
 import {useStore} from "../lib/store";
 import {useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
 import {Evidence} from "./Evidence";
+import {AiReports} from "./AiReport";
 import {EvidenceFiles} from "./EvidenceFiles";
 import {NarrativePanel, focusKey} from "./Assistant";
 import {PrioPill, Progress, SlaPill, StatusPill, fail} from "./CasePills";
@@ -99,9 +100,7 @@ export default function Case({id}: {id: string}) {
   const [d, setD] = useState<Data | {error: string; notFound: boolean} | null>(null);
   const [extra, setExtra] = useState<{txns: Map<string, any>; audit: Audit | null; free: string[]} | null>(null);
   const [msg, setMsg] = useState(""); // one message line for the actions and the comment form (#ws-msg)
-  // in demo mode the session store does not follow the chosen key, so ask the server who it is (a new key remounts the section)
-  const [me, setMe] = useState<Me>(null);
-  useEffect(() => { if (getKey()) api("/v2/whoami").then(setMe, () => setMe(null)); }, []);
+  const who = useMe(), me: Me = who ?? null;
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
@@ -160,6 +159,7 @@ export default function Case({id}: {id: string}) {
         <a className="btn" href={`#/assistant/${enc(inv.case_id)}`}>Open on its own page</a>
         <a className="btn" id="ws-agent" href={`#/assistant?view=agent&case=${enc(inv.case_id)}`}>Run an agent investigation</a></div>
         <NarrativePanel caseId={inv.case_id} onAccepted={async (saved) => { await load(); location.hash = `#/investigations/${enc(id)}?focus=ledger-${(saved.history || []).at(-1)?.ledger_seq}`; }} /></section>
+      <AiReports key={`ai-${inv.case_id}`} caseId={inv.case_id} me={who} />
       <div className="ws-grid">
         <div className="ws-col">
           <section className="card" aria-labelledby="ws-a"><div className="card-h"><h2 id="ws-a">Alerts and their payments</h2></div>
@@ -191,7 +191,7 @@ export default function Case({id}: {id: string}) {
               <th scope="col">Status</th><th scope="col">Hash</th></tr></thead>
               <tbody>{ledger.map((e) => (
                 <tr key={e.seq} data-focus={`ledger-${e.seq}`}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{actorOf(e) ?? <span className="muted">system</span>}</td>
-                  <td>{words(e.action || e.type)}{!e.case_id && <> <span className="small muted mono">{e.alert_id}</span></>}</td>
+                  <td>{entryText(e)}{!e.case_id && <> <span className="small muted mono">{e.alert_id}</span></>}</td>
                   <td>{words(e.status ?? e.decision ?? "")}{voidLabel(voided, e.seq) && <> <span className="pill p-bad">{voidLabel(voided, e.seq)}</span></>}</td>
                   <td className="mono small" title={e.hash}>{String(e.hash).slice(0, 16)}…</td></tr>))}</tbody></table></div>
             <p className="src">{d.auditSource}{audit ? "; the case's entries and its alerts' entries, from GET /api/v2/audit" : ""}. {audit && CHAIN_NOTE} Comment and reason texts enter the ledger as SHA-256 hashes.</p></section>

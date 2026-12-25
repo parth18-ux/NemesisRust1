@@ -20,7 +20,7 @@ export const TABS: Array<[string, string, (c: Inv) => boolean]> = [
 ];
 export const tabOf = (k: string | null) => TABS.find((t) => t[0] === k) ?? TABS[0];
 
-export const shortTime = (t: unknown) => String(t || "").replace("T", " ").replace(/:\d\dZ$/, " UTC");
+export const shortTime = (t: unknown) => String(t || "").replace("T", " ").replace(/:\d\d(\.\d+)?Z$/, " UTC");
 /** A ledger "YYYY-MM-DD HH:MM" time as ISO, so it sorts with the others. */
 export const iso = (t: unknown) => (/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(String(t || "")) ? String(t).replace(" ", "T") + ":00Z" : String(t || ""));
 
@@ -93,6 +93,8 @@ export function caseLedger(entries: any[], caseId: string, alertIds: Iterable<st
 }
 /** Who made a ledger entry; evidence uploads and deletes name them under their own fields. */
 export const actorOf = (e: any): string | undefined => e.analyst || (e.type === "evidence_upload" ? e.uploader : e.type === "evidence_delete" ? e.by : undefined);
+/** What a ledger entry records; an AI report's steps are named as such, since a bare "approve" reads as a decision on the case. */
+export const entryText = (e: any) => (e.type === "ai_report" ? "AI report: " : "") + words(e.action || e.type);
 export const voidLabel = (voided: Map<number, string | undefined>, seq: number) => (voided.has(seq) ? `voided (${voided.get(seq)})` : null);
 export {voidedSeqs};
 

@@ -4,11 +4,13 @@
 //! RUSETECT_AI_EVIDENCE_UPLOADS is `1`), run with the caller's own key, and drafts sections of typed statements
 //! (`fact`, `model_output`, `interpretation`, `recommendation`), each with sources. The server drops every statement
 //! whose sources were not returned by a read of this run, and keeps contradictions and missing information as separate lists.
+//! `GET /api/v2/ai/reports?case_id=` lists a case's reports, so another analyst finds the one that waits for approval.
 //!
 //! A report is always a draft until approved (maker-checker, as for `approve_close`): its author requests approval,
 //! and a different analyst or a supervisor approves or rejects it; the author gets `409 same_analyst`. Approval only
 //! changes the status: nothing is filed anywhere. While a report is a draft any analyst may edit statement text; the
-//! sources stay and the statement is flagged `edited_by_human`. Every step appends an `ai_report` ledger entry (ids
+//! sources stay and the statement is flagged `edited_by_human`. An approval or rejection must, and an edit may, name the
+//! `updated_at` it was decided on (`expected_updated_at`); a report changed since gets `409 stale_report`. Every step appends an `ai_report` ledger entry (ids
 //! and hashes only) and the model call an `ai_output` entry.
 //!
 //! The deterministic narrative (`GET /v2/investigations/{id}/narrative`, generated_by "template v1") is separate and
@@ -47,6 +49,8 @@ pub const TTL_DAYS: u64 = 90;
 const MEM_MAX: usize = 1000;
 const MAX_TEXT: usize = 2000;
 const MAX_EDITS: usize = 50;
+/// Most reports one list answers.
+pub const LIST_MAX: usize = 200;
 
 const SYSTEM: &str = "You are the RuseTect report writer. You draft a report on one fraud investigation for an analyst, who \
 reviews and approves it; you decide nothing. You can only read: call api_get with one of the allowed GET paths (the case, its \
@@ -226,6 +230,16 @@ pub fn ttl_s() -> u64 {
     std::env::var(TTL_ENV).ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|d| (1..=3650).contains(d)).unwrap_or(TTL_DAYS) * 86_400
 }
 
+/// The reports of one case: a sorted set of report ids scored by creation time (ms). It lives as long as the last report
+/// saved for the case; ids of expired reports are removed when the list is read.
+fn case_key(case: &str) -> String {
+    format!("ai:reports:case:{case}")
+}
+
+/// Let the index live for ARGV[1] seconds from now, never shortening it. A script, as elsewhere, not EXPIRE NX and GT: those need
+/// Redis 7, and a store without them would refuse every save.
+const EXTEND: &str = "if redis.call('TTL', KEYS[1]) < tonumber(ARGV[1]) then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return 1";
+
 fn load(app: &AppRef, redis: Option<&Durable>, id: &str) -> Result<Report, ApiError> {
     if !id_segment(id) {
         return Err(ApiError::new(404, "unknown report"));
@@ -235,15 +249,26 @@ fn load(app: &AppRef, redis: Option<&Durable>, id: &str) -> Result<Report, ApiEr
             .map_err(|e| ApiError::new(503, format!("report not read: Redis error ({e})")))?,
         None => app.state.lock().unwrap_or_else(|p| p.into_inner()).ai_reports.get(id).cloned(),
     };
-    raw.and_then(|s| serde_json::from_str(&s).ok()).ok_or_else(|| ApiError::new(404, "unknown report"))
+    // as in the list, a report older than the case this server holds under its number belongs to an earlier case; a case this
+    // server does not hold hides nothing (opened_ms 0)
+    let r: Option<Report> = raw.and_then(|s| serde_json::from_str(&s).ok());
+    match r {
+        Some(r) if created_ms(&r) >= crate::evidence::opened_ms(app, &r.case_id)? => Ok(r),
+        _ => Err(ApiError::new(404, "unknown report")),
+    }
 }
 
-fn save(app: &AppRef, redis: Option<&Durable>, r: &mut Report) -> Result<(), ApiError> {
-    r.updated_at = utc_now_z();
+fn save(app: &AppRef, redis: Option<&Durable>, r: &Report) -> Result<(), ApiError> {
     let raw = serde_json::to_string(r).map_err(|e| ApiError::new(500, format!("report not saved: {e}")))?;
     match redis {
-        Some(d) => d.with_con(|c| redis::cmd("SET").arg(d.prefixed(&report_key(&r.report_id))).arg(&raw).arg("EX").arg(ttl_s()).query::<()>(c))
-            .map_err(|e| ApiError::new(503, format!("report not saved: Redis error ({e})"))),
+        // the index entry and its TTL are written with the report, in one transaction: a save that failed halfway would leave a
+        // change without its ledger entry. The report's TTL starts again here, and the index is kept at least as long
+        Some(d) => d.with_con(|c| {
+            let (idx, ttl) = (d.prefixed(&case_key(&r.case_id)), ttl_s() as i64);
+            redis::pipe().atomic().cmd("SET").arg(d.prefixed(&report_key(&r.report_id))).arg(&raw).arg("EX").arg(ttl).ignore()
+                .cmd("ZADD").arg(&idx).arg(created_ms(r)).arg(&r.report_id).ignore()
+                .cmd("EVAL").arg(EXTEND).arg(1).arg(&idx).arg(ttl).ignore().query::<()>(c)
+        }).map_err(|e| ApiError::new(503, format!("report not saved: Redis error ({e})"))),
         None => {
             // shortcut: memory reports live in this instance only and never expire before MEM_MAX pushes them out; use
             // Redis (RUSETECT_REDIS_URL) for more than one instance or for the TTL
@@ -257,10 +282,49 @@ fn save(app: &AppRef, redis: Option<&Durable>, r: &mut Report) -> Result<(), Api
     }
 }
 
+fn created_ms(r: &Report) -> i64 {
+    crate::evidence::ms(&json!(r.created_at))
+}
+
+/// The case's reports created since `since` (ms), newest first, at most one more than [`LIST_MAX`].
+fn for_case(app: &AppRef, redis: Option<&Durable>, case: &str, since: i64) -> Result<Vec<Report>, ApiError> {
+    let Some(d) = redis else {
+        // copied when the second field names the case (the first, report_id, is the server's), then parsed without the state
+        // lock: a plain id is written in the JSON as it is
+        let needle = format!("\"case_id\":\"{case}\"");
+        let raw: Vec<String> = app.state.lock().unwrap_or_else(|p| p.into_inner()).ai_reports.values().rev().filter(|r| r.split(',').nth(1) == Some(&needle)).cloned().collect();
+        return Ok(raw.iter().filter_map(|s| serde_json::from_str::<Report>(s).ok()).filter(|r| r.case_id == case && created_ms(r) >= since).take(LIST_MAX + 1).collect());
+    };
+    d.with_con(|c| {
+        let (idx, mut out, mut gone, mut at) = (d.prefixed(&case_key(case)), vec![], vec![], 0isize);
+        while out.len() <= LIST_MAX {
+            let ids: Vec<String> = redis::cmd("ZREVRANGEBYSCORE").arg(&idx).arg("+inf").arg(since).arg("LIMIT").arg(at).arg(50).query(c)?;
+            if ids.is_empty() {
+                break;
+            }
+            at += ids.len() as isize;
+            let raw: Vec<Option<String>> = redis::cmd("MGET").arg(ids.iter().map(|i| d.prefixed(&report_key(i))).collect::<Vec<_>>()).query(c)?;
+            for (id, raw) in ids.into_iter().zip(raw) {
+                match raw {
+                    Some(s) => out.extend(serde_json::from_str::<Report>(&s).ok()),
+                    None => gone.push(id),
+                }
+            }
+        }
+        if !gone.is_empty() {
+            redis::cmd("ZREM").arg(&idx).arg(gone).query::<i64>(c)?;
+        }
+        out.truncate(LIST_MAX + 1);
+        Ok(out)
+    }).map_err(|e| ApiError::new(503, format!("reports not listed: Redis error ({e})")))
+}
+
 /// Save the change, then append its queued ledger entries and save again with their seqs: a save that fails leaves no
 /// entry for a change that never happened. Once the entries are appended the change stands, so a failed second save
 /// only leaves the report's own `ledger` list short.
 fn commit(app: &AppRef, redis: Option<&Durable>, r: &mut Report) -> Result<(), ApiError> {
+    // once per change, to the microsecond: `expected_updated_at` tells two changes in one second apart, and the second save is not a change
+    r.updated_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
     save(app, redis, r)?;
     let at = utc_now_z();
     for e in std::mem::take(&mut r.pending) {
@@ -343,7 +407,7 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
                       });
     let ask = if redact { red.text(&ask) } else { ask };
     let mut msgs = vec![Message { role: Role::User, parts: vec![Part::Text { text: ask }] }];
-    let (mut refs, mut calls, mut usage, mut failed_reads) = (BTreeSet::new(), 0usize, Usage::default(), vec![]);
+    let (mut refs, mut calls, mut usage, mut failed_reads, mut uploads_read) = (BTreeSet::new(), 0usize, Usage::default(), vec![], BTreeSet::new());
     let (mut last, mut last_req, mut draft) = (None::<(CallMeta, String)>, ChatReq::default(), None);
     for _ in 0..MAX_ROUNDS {
         let mut messages = vec![Message { role: Role::System, parts: vec![Part::Text { text: SYSTEM.into() }] }];
@@ -371,7 +435,7 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
             continue;
         }
         // statements may cite only what the model had seen when it wrote this message, not results of its own calls
-        let seen = refs.clone();
+        let (seen, seen_uploads) = (refs.clone(), uploads_read.clone());
         let mut results = vec![];
         for (id, name, input) in tc {
             let args = red.restore_json(&input);
@@ -391,6 +455,10 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
                         let path = args["path"].as_str().filter(|p| p.strip_prefix('/').is_some_and(|p| p.split('/').all(id_segment))).unwrap_or("(path not shown)");
                         failed_reads.push(plain(cut(&if summary.starts_with("GET ") { summary } else { format!("{path}: {summary}") }, 300)));
                     }
+                    // from the path that was read, not from `refs`, which also hold ids found in the data; linked to the case or
+                    // not: the ledger names the files of other cases too
+                    let read = args["path"].as_str().and_then(|p| p.split('?').next()?.strip_prefix("/v2/evidence/uploads/")).filter(|_| ok);
+                    uploads_read.extend(read.map(String::from));
                     refs.extend(new_refs);
                     (content, ok)
                 }
@@ -400,6 +468,8 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
         }
         msgs.push(Message { role: Role::User, parts: results });
         if draft.is_some() {
+            // nor does the provenance count them: their results were never sent
+            (refs, uploads_read) = (seen, seen_uploads);
             break;
         }
     }
@@ -417,7 +487,8 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
     let mut provenance = grounds;
     for (k, v) in [("generated_by", json!(GENERATED_BY)), ("provider", json!(meta.provider)), ("model", json!(meta.model)), ("model_version", json!(model_version)),
                    ("config_rev", json!(meta.config_rev)), ("fallback_from", json!(meta.fallback_from)), ("task", json!(task)), ("generated_at", json!(now)),
-                   ("usage", json!({"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens, "reads": calls})), ("sources_read", json!(input_refs))] {
+                   ("usage", json!({"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens, "reads": calls})), ("sources_read", json!(input_refs)),
+                   ("uploads_read", json!(uploads_read))] {
         provenance[k] = v;
     }
     let mut report = Report { report_id: report_id.clone(), case_id: input.case_id, kind: input.kind, status: "draft".into(), generated_by: GENERATED_BY.into(),
@@ -438,6 +509,22 @@ pub async fn create(State(app): State<AppRef>, req: Request) -> ApiResult {
 
 /// Reports quote upload extractions and hold STR drafts, which only an analyst or supervisor may read.
 const READERS: &str = "AI reports need an analyst or supervisor key";
+
+/// `GET /api/v2/ai/reports?case_id=` (analyst or supervisor): the case's reports without their text, newest first, at most
+/// [`LIST_MAX`]: `{reports, more, ai_uploads}`. As for evidence files, reports older than the case this server holds under
+/// that number belong to an earlier case and are left out.
+pub async fn list(State(app): State<AppRef>, uri: axum::http::Uri, h: HeaderMap) -> ApiResult {
+    crate::evidence::caller(&app, &h, crate::evidence::analyst_plus, READERS, false)?;
+    let case = crate::evidence::case_param(&uri).filter(|c| id_segment(c)).ok_or_else(|| ApiError::new(422, "case_id: a plain case id"))?;
+    blocking(move || {
+        let mut found = for_case(&app, crate::copilot::handles(&app).1.as_deref(), &case, crate::evidence::opened_ms(&app, &case)?)?;
+        let more = found.len() > LIST_MAX;
+        found.truncate(LIST_MAX);
+        let reports: Vec<Value> = found.iter().map(|r| json!({"report_id": r.report_id, "kind": r.kind, "status": r.status, "created_by": r.created_by,
+            "created_at": r.created_at, "updated_at": r.updated_at, "approved_by": r.approved_by})).collect();
+        ok(json!({"reports": reports, "more": more, "ai_uploads": ai_uploads()}))
+    }).await
+}
 
 /// `GET /api/v2/ai/reports/{report_id}` (analyst or supervisor): the report, with the draft banner until it is approved.
 pub async fn read(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMap) -> ApiResult {
@@ -461,10 +548,28 @@ async fn change(app: AppRef, id: String, h: HeaderMap, f: impl FnOnce(&str, &mut
     }).await
 }
 
+/// A decision or edit made on the report as it was at `expected` (its `updated_at`) is refused once the report changed,
+/// before anything is changed or ledgered.
+fn check_fresh(r: &Report, expected: &str) -> Result<(), ApiError> {
+    if expected == r.updated_at {
+        return Ok(());
+    }
+    Err(ApiError { status: 409, detail: json!({"code": "stale_report", "updated_at": r.updated_at,
+        "message": "the report changed since you loaded it; reload it and decide again"}) })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EditIn {
     edits: Vec<Edit>,
+    expected_updated_at: Option<String>,
+}
+
+/// The body of approve and reject: the version the checker read, required so that nobody decides on text they did not see.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecideIn {
+    expected_updated_at: String,
 }
 
 #[derive(Deserialize)]
@@ -476,7 +581,8 @@ struct Edit {
 
 /// `PUT /api/v2/ai/reports/{report_id}` (analyst or supervisor, `X-Nonce`): body `{edits: [{id, text}]}` replaces the
 /// text of statements while the report is a draft. Sources stay; each edited statement is flagged `edited_by_human`
-/// and each edit appends an `ai_report` `edit` entry (hashes of the text before and after).
+/// and each edit appends an `ai_report` `edit` entry (hashes of the text before and after). With `expected_updated_at`, a
+/// report changed since answers `409 stale_report`.
 pub async fn edit(State(app): State<AppRef>, Path(id): Path<String>, req: Request) -> ApiResult {
     let (parts, body) = req.into_parts();
     let b = axum::body::to_bytes(body, crate::MAX_BODY_BYTES).await.map_err(|_| ApiError::new(413, "body too large"))?;
@@ -488,6 +594,9 @@ pub async fn edit(State(app): State<AppRef>, Path(id): Path<String>, req: Reques
         }
         if input.edits.iter().any(|e| e.text.trim().is_empty() || e.text.trim().len() > MAX_TEXT) {
             return Err(ApiError::new(422, format!("text: 1 to {MAX_TEXT} bytes")));
+        }
+        if let Some(at) = &input.expected_updated_at {
+            check_fresh(r, at)?;
         }
         if r.status != "draft" {
             return Err(ApiError::new(409, format!("the report is {}: only a draft is edited", r.status)));
@@ -526,9 +635,14 @@ pub async fn request_approval(State(app): State<AppRef>, Path(id): Path<String>,
 }
 
 /// Approve or reject a report pending approval: a different analyst or a supervisor, never its author or an editor (maker-checker,
-/// as for `approve_close`). Approving only sets the status; rejecting returns the report to draft.
-async fn decide(app: AppRef, id: String, h: HeaderMap, approve: bool) -> ApiResult {
-    change(app, id, h, move |who, r| {
+/// as for `approve_close`). Approving only sets the status; rejecting returns the report to draft. Body
+/// `{expected_updated_at}`: the version the checker read (`409 stale_report` when the report changed since).
+async fn decide(app: AppRef, id: String, req: Request, approve: bool) -> ApiResult {
+    let (parts, body) = req.into_parts();
+    let b = axum::body::to_bytes(body, crate::MAX_BODY_BYTES).await.map_err(|_| ApiError::new(413, "body too large"))?;
+    let input = serde_json::from_slice::<DecideIn>(&b).map_err(|e| ApiError::new(422, format!("body: {e}")));
+    change(app, id, parts.headers, move |who, r| {
+        check_fresh(r, &input?.expected_updated_at)?;
         if r.status != "pending_approval" {
             return Err(ApiError::new(409, format!("the report is {}: only a report pending approval is decided", r.status)));
         }
@@ -549,12 +663,12 @@ async fn decide(app: AppRef, id: String, h: HeaderMap, approve: bool) -> ApiResu
     }).await
 }
 
-pub async fn approve(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMap) -> ApiResult {
-    decide(app, id, h, true).await
+pub async fn approve(State(app): State<AppRef>, Path(id): Path<String>, req: Request) -> ApiResult {
+    decide(app, id, req, true).await
 }
 
-pub async fn reject(State(app): State<AppRef>, Path(id): Path<String>, h: HeaderMap) -> ApiResult {
-    decide(app, id, h, false).await
+pub async fn reject(State(app): State<AppRef>, Path(id): Path<String>, req: Request) -> ApiResult {
+    decide(app, id, req, false).await
 }
 
 /// Markdown text from model or analyst text: characters that would start markup are escaped, and a zero-width joiner

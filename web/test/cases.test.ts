@@ -1,7 +1,7 @@
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, reset} from "./setup";
 import {setKey} from "../src/lib/api";
-import {TABS, acceptText, actionBody, actorOf, aiStatus, caseLedger, closureGate, createBody, fetchAudit, postAction, slaOf, sourceLink, tabOf, timeline, voidLabel, voidedSeqs, COMMENT_MAX} from "../src/lib/cases";
+import {TABS, acceptText, actionBody, actorOf, aiStatus, caseLedger, closureGate, createBody, entryText, fetchAudit, postAction, slaOf, sourceLink, tabOf, timeline, voidLabel, voidedSeqs, COMMENT_MAX} from "../src/lib/cases";
 
 beforeEach(reset);
 const NOW = Date.parse("2026-01-02T00:00:00Z");
@@ -74,6 +74,7 @@ describe("ledger and timeline", () => {
     const del = (seq: number, sha256: string) => ({seq, type: "evidence_delete", sha256, by: "ravi"});
     const got = caseLedger([del(1, "x"), up(2, "x", "INV-1"), up(3, "y", "INV-2"), del(4, "y"), del(5, "x")], "INV-1", []);
     expect(got.map((e) => [e.seq, actorOf(e)])).toEqual([[2, "asha"], [5, "ravi"]]);
+    expect([entryText({type: "ai_report", action: "request_approval"}), entryText({type: "case", action: "approve_close"}), entryText({type: "ai_output"})]).toEqual(["AI report: request approval", "approve close", "ai output"]);
     expect([actorOf({analyst: "a", by: "b"}), actorOf({type: "x", by: "b"})]).toEqual(["a", undefined]);
   });
   it("walks the audit by the before cursor, oldest first, and reports the chain check", async () => {
