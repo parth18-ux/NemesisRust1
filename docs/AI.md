@@ -506,7 +506,7 @@ closed (`additionalProperties: false`, all keys required, unused ones `null`). `
 
 | `endpoint` | GET path | `id` | `params` (type, range) |
 |---|---|---|---|
-| `alerts` | `/v2/alerts` | null | `q` text 200, `band` allow/verify/hold/block, `state` text 32, `priority` text 32, `demo` boolean, `sort` one of the alert sorts, `order` asc/desc, `limit` 1 to 200, `offset` 0 to 10,000 |
+| `alerts` | `/v2/alerts` | null | `q` text 200, `band` allow/verify/hold/block, `state` new/in_progress/escalated/done, `priority` none/low/medium/high/critical, `demo` boolean, `sort` one of the alert sorts, `order` asc/desc, `limit` 1 to 200, `offset` 0 to 10,000 |
 | `transactions` | `/v2/transactions` | null | `account` text 128, `bank` text 128, `band` allow/verify/hold/block/shadow_review, `source` live/assess/demo_stream, `typology` text 64, `min_amount` and `max_amount` 0 to 1e12, `from` and `to` (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`), `limit` 1 to 200, `offset` 0 to 40,000 |
 | `graph` | `/v2/graph` | null | `account` (required) and `bank` text 128, `from`, `to`, `depth` 1 to 3, `limit` 1 to 300 |
 | `cases` | `/v2/cases` | null | `limit` 1 to 500 |

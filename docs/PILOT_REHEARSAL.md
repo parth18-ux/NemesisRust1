@@ -57,8 +57,8 @@ gives the fixture and label definitions.
 3. **The demo stream covers one calendar day**, while the evaluators freeze and measure in UTC days. The rehearsal
    re-dates each clock hour to its own day. That makes the gaps between hours a day long, which changes the engine's
    time-window features, so the comparison numbers above are a test of the tools, not of the engine.
-4. **The queue tool asks for a `cascade` score the webhook does not return**; the rehearsal fills it with the served
-   risk, so the two rows match by construction. A partner should drop the column or export it from a research build.
+4. **The queue tool asked for a `cascade` score the webhook does not return (fixed).** The tool no longer needs the
+   column. The table above is from before that change: its cascade figures are the served risk copied, so they say nothing.
 5. **Drift alerted**, as expected with no account history and against a synthetic reference
    ([PILOT_ONBOARDING.md](PILOT_ONBOARDING.md) section 9); the band rates are several times the reference.
 

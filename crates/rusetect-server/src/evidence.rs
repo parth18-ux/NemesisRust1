@@ -1096,13 +1096,16 @@ pub async fn remove(State(app): State<AppRef>, Path(sha): Path<String>, h: Heade
     let run = async {
         let st = checked(&app, &sha).await?;
         let who = caller(&app, &h, supervisor, "deleting an upload needs a supervisor key", true).map_err(IntoResponse::into_response)?;
-        let s2 = sha.clone();
-        let gone = tokio::task::spawn_blocking(move || st.remove(&s2)).await.map_err(|_| ApiError::new(500, "internal error").into_response())?;
-        if !gone.map_err(IntoResponse::into_response)? {
-            return Err(not_found().into_response());
-        }
-        let entry = app.state.lock().unwrap_or_else(|p| p.into_inner()).desk.append(json!({"type": "evidence_delete", "by": who.analyst, "sha256": sha}));
-        Ok(PyJson(StatusCode::OK, json!({"deleted": sha, "ledger_seq": entry["seq"]})).into_response())
+        // one blocking task, which goes on when the client disconnects: a file that is deleted is ledgered
+        let done = tokio::task::spawn_blocking(move || {
+            if !st.remove(&sha)? {
+                return Err(not_found());
+            }
+            let entry = app.state.lock().unwrap_or_else(|p| p.into_inner()).desk.append(json!({"type": "evidence_delete", "by": who.analyst, "sha256": sha}));
+            Ok(json!({"deleted": sha, "ledger_seq": entry["seq"]}))
+        });
+        let out = done.await.map_err(|_| ApiError::new(500, "internal error").into_response())?.map_err(IntoResponse::into_response)?;
+        Ok(PyJson(StatusCode::OK, out).into_response())
     };
     run.await.unwrap_or_else(|r| r)
 }

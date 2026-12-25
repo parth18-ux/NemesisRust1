@@ -167,7 +167,7 @@ def drill(binary, number, scratch):
         }),
         "RUSETECT_SIGNING_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
         "RUSETECT_CONSORTIUM_SECRET": secrets.token_hex(32),
-        "RUSETECT_HASH_SALT": secrets.token_hex(16),
+        "RUSETECT_HASH_SALT": secrets.token_hex(32),
         "RUSETECT_WEBHOOK_SECRET": secrets.token_hex(32),
     }
     source_port = free_port()

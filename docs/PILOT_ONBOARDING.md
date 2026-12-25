@@ -39,7 +39,7 @@ Steps (Linux host, or the container in `deploy/`):
    | `RUSETECT_ANALYST_KEYS` | JSON `{key: {"analyst": name, "role": role}}`, keys from `openssl rand -hex 24` (section 6) |
    | `RUSETECT_SIGNING_KEY` | `openssl rand -base64 32` (Ed25519 seed for signed verdicts and evidence packs) |
    | `RUSETECT_CONSORTIUM_SECRET` | `openssl rand -hex 32` |
-   | `RUSETECT_HASH_SALT` | `openssl rand -hex 16` (salts hashed identifiers in logs) |
+   | `RUSETECT_HASH_SALT` | `openssl rand -hex 32` (salts hashed identifiers in logs) |
 
    The server refuses to start without the last four (it fails closed; `RUSETECT_DEMO=1` is for the public demo only,
    and with it the webhook answers `403` `demo_mode_ingress_refused`, so leave it unset).
@@ -48,7 +48,8 @@ Steps (Linux host, or the container in `deploy/`):
    reach it over TLS on your internal network.
 4. Optional durable store: set `REDIS_URL` to a Redis inside your network so decisions survive restarts
    ([live.md](live.md) section 6, [SCALING.md](SCALING.md) for the worker layout). Without it state is in memory and
-   `/api/health` says `"durable": false`.
+   `/api/health` says `"durable": false`. Leave `RUSETECT_ALERT_INDEX` unset at first: `1` makes the alert list read a
+   Redis index, and is safe only once every server on that Redis runs a version that writes it ([RUNBOOK.md](RUNBOOK.md) section 5).
 5. Check `GET /api/health` shows `"ready": true` and `"auth": "configured keys"`, then send one signed test event
    (section 3) and see it in `/api/v2/live`.
 6. Rebuild the drift reference from your own data (section 9) before reading drift status.

@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pilot_evaluate import finite_score, parse_outcome, read_csv, timestamp
 
 
-SCORE_COLUMNS = ("served", "cascade", "amount_usd", "velocity")
+SCORE_COLUMNS = ("served", "amount_usd", "velocity")
 METHODS = (*SCORE_COLUMNS, "random")
 PAYMENT_COLUMNS = ("event_id", "timestamp", "review_group", *SCORE_COLUMNS)
 
@@ -127,7 +127,7 @@ def read_policy(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("payments", help="CSV with event_id,timestamp,review_group,served,cascade,amount_usd,velocity")
+    parser.add_argument("payments", help="CSV with event_id,timestamp,review_group,served,amount_usd,velocity")
     parser.add_argument("outcomes", help="CSV with event_id,case_id,confirmed_at")
     parser.add_argument("policy", help="JSON with validation_end_utc_exclusive, reviews_per_utc_day, thresholds, and random_seed")
     parser.add_argument("--start", required=True, type=date.fromisoformat)
