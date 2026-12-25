@@ -3,6 +3,9 @@
 Read at `origin/main` = `d9c8061`. The audit reads the code only: no server, test or build was run for it. It maps each
 workspace feature to the screen, the route and the test that exist today, and lists what is missing.
 
+Closed since, by PR 1 of the plan below: the missing error boundary, the status lights without a degraded state, and loading the
+demo's account history without asking first. The section letters here are this audit's own; the workspace menu has none.
+
 How to read it:
 
 - All routes are under `/api` (`/v2/alerts` means `/api/v2/alerts`). Router: `crates/rusetect-server/src/lib.rs`.
@@ -274,4 +277,4 @@ Each step is one pull request, reviewed on its own and merged only with the owne
 | 3 | Scam, behaviour, network and the case page: scam and session evidence on a case, message detail, campaign to investigation, collapse in the graph | none planned |
 | 4 | Copilot, agent runs, evidence files, AI reports, a full audit trail page | none planned |
 | 5 | Operations and AI settings, script split by section, compressed assets | `ASSETS` and compression in `crates/rusetect-server/src/lib.rs` |
-| 6 | Accessibility, checks with configured analyst roles, documentation, check of the Vercel deployment | none |
+| 6 | Accessibility, checks with configured analyst roles, documentation, new screenshots in `docs/screenshots`, check of the Vercel deployment | none |

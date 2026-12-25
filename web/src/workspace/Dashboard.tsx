@@ -13,7 +13,7 @@ import {
   BANDS, EMPTY_REPLAY, addBatch, afterReset, cascade, entries, fail, feedBand, flaggedIn, highIn, lureLine, muleSummary, pctOf, resetReplay, ring,
   scoredIn, seriesOf, share, spark, stream, sum, type Replay,
 } from "../lib/dashboard";
-import {ErrorState, Loading} from "../components/States";
+import {ErrorState, Loading, Reload} from "../components/States";
 import {Confirm} from "../components/Confirm";
 
 type Res<T = any> = {ok: true; v: T} | {ok: false; e: string};
@@ -340,7 +340,11 @@ export default function Dashboard() {
     setErr(null); setData({dash: dash.v, drift, mc, tx, stats, lure});
   }, []);
   useEffect(() => { load(); }, [load, bucket]);
-  if (err) return <ErrorState what="The dashboard could not be loaded." text={err} onRetry={load} />;
-  if (!data) return <Loading rows={8} />;
-  return <DashboardView data={data} bucket={bucket} setBucket={setBucket} isDemo={s.isDemo} onData={load} />;
+  if (!data && !err) return <Loading rows={8} />;
+  // Retry reads again without a remount, and a failed read hides the old figures but keeps them mounted: both would stop a running replay
+  return (
+    <Reload.Provider value={load}>
+      {err && <ErrorState what="The dashboard could not be loaded." text={err} />}
+      {data && <div className="stack" hidden={!!err}><DashboardView data={data} bucket={bucket} setBucket={setBucket} isDemo={s.isDemo} onData={load} /></div>}
+    </Reload.Provider>);
 }

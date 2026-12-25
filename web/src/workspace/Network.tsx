@@ -296,7 +296,7 @@ export default function Network() {
           {status === "loading" && <Loading label={`Loading the network of ${q.account}…`} rows={2} />}
           {typeof status === "object" && (status.kind === "none"
             ? <div className="banner" role="alert">No stored payment names account <span className="mono">{q.account}</span>{q.bank ? ` at bank ${q.bank}` : ""}{q.from || q.to ? " in this time range" : ""}.</div>
-            : <ErrorState what="The network could not be loaded." text={status.text} />)}
+            : <ErrorState what="The network could not be loaded." text={status.text} onRetry={cy ? () => setQ({...q}) : undefined /* no graph library: load the page again */} />)}
           {meta && status === "ok" && <>
             {meta.truncated && <div className="banner" role="note">The graph reached a limit ({meta.limits?.accounts} accounts, {num(meta.limits?.payments ?? 0)} payments): narrow the time range or the depth to see everything.</div>}
             <p className="small">Data: <span className="mono">{meta.data}</span>{meta.window?.note ? <> · <span className="muted">{meta.window.note}</span></> : null}</p>

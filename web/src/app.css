@@ -64,6 +64,7 @@ footer{padding:20px 28px;border-top:1px solid var(--rule);color:var(--ink-3);fon
 
 @media (max-width:1180px){.shell{grid-template-columns:200px minmax(0,1fr)}.brand{width:auto}.sources{grid-column:2;position:static;height:auto;border-left:0;border-top:1px solid var(--rule)}}
 @media (max-width:780px){
+  .chips{position:relative}details.models{position:static}details.models>div{max-width:100%} /* the popover hangs from the row, so it stays on the page */
   .top{padding:0 16px}
   .shell{grid-template-columns:minmax(0,1fr)}
   .side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--rule);padding:8px 12px;gap:8px}

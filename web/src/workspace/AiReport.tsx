@@ -82,7 +82,7 @@ export function AiReports({caseId, me}: {caseId: string; me: Me | undefined}) {
         <div id="air-msg" role="status" aria-live="polite">{busy && <p className="banner">The AI is reading the case and writing the draft. This can take a few minutes. Keep this page open.</p>}
           {made && <p className="msg ok">The draft is ready. <a id="air-made" href={reportHref(caseId, made.report_id)}>Open the new report: {kindOf(made.kind)}</a></p>}
           {err && <p className="msg err" role="alert">{err}</p>}</div>
-        {listErr ? <ErrorState what="The reports of this case could not be listed." text={listErr} />
+        {listErr ? <ErrorState what="The reports of this case could not be listed." text={listErr} onRetry={load} />
           : !list ? <Loading label="Loading reports…" rows={2} />
             : !list.reports.length ? <p className="small muted" id="air-none">No AI report for this case yet.</p>
               : <ul className="ev-list" aria-label="AI reports of this case">{list.reports.map((r) => (

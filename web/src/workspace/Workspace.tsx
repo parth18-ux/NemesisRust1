@@ -32,12 +32,13 @@ function Who({onChange}: {onChange: () => void}) {
         </select></div>
     );
   }
+  const me = key ? (s.whoami ? `${s.whoami.analyst} (${s.whoami.role})` : "key not recognised") : "";
   return (
     <div className="who" id="who"><label htmlFor="who-key">Analyst key</label>
       <input id="who-key" ref={input} type="password" autoComplete="off" placeholder={key ? "key set for this tab" : "paste key"} size={14} />
       <button className="btn" type="button" onClick={() => apply(input.current?.value.trim() ?? "")}>{key ? "Change" : "Use"}</button>
       {key && <button className="btn" type="button" onClick={() => apply("")}>Clear</button>}
-      <span className="small" id="who-me" aria-live="polite">{key ? (s.whoami ? `${s.whoami.analyst} (${s.whoami.role})` : "key not recognised") : ""}</span></div>
+      <span className="small" id="who-me" aria-live="polite" title={me}>{me}</span></div>
   );
 }
 
@@ -58,12 +59,16 @@ export default function Workspace() {
     const show = () => { const t = document.getElementById("toast"); if (t) t.textContent = toastText.get(); };
     return toastText.subscribe(show);
   }, []);
-  useEffect(() => { // the open menu takes the focus and gives it back; Escape closes it
-    if (!menu) return;
+  const toMain = useRef(false);
+  const choose = () => { toMain.current = true; setMenu(false); };
+  useEffect(() => { if (menu) choose(); }, [route]); // eslint-disable-line react-hooks/exhaustive-deps -- any new route closes the menu, a link or the Back button
+  useEffect(() => { // the open menu takes the focus and gives it back, or passes it to the chosen section; Escape and a wide window close it
+    if (!menu) { if (toMain.current) { toMain.current = false; main.current?.focus(); } return; }
     nav.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") { setMenu(false); menuBtn.current?.focus(); } };
-    document.addEventListener("keydown", k);
-    return () => document.removeEventListener("keydown", k);
+    const wide = matchMedia("(min-width:1101px)"), close = () => setMenu(false); // the width where app.css shows the side again
+    document.addEventListener("keydown", k); wide.addEventListener("change", close);
+    return () => { document.removeEventListener("keydown", k); wide.removeEventListener("change", close); };
   }, [menu]);
 
   return (
@@ -88,7 +93,7 @@ export default function Workspace() {
           <nav className="nav" id="nav" aria-label="Workspace">
             {GROUPS.map((g) => <div key={g} role="group" aria-labelledby={`nav-${g}`}><p className="nav-g" id={`nav-${g}`}>{g}</p>
               {SECTIONS.filter((x) => x.group === g).map((x) => (
-                <a key={x.id} href={`#/${x.id}`} data-id={x.id} aria-current={x.id === sec.id ? "page" : undefined} onClick={() => setMenu(false)}>{x.name}</a>))}</div>)}
+                <a key={x.id} href={`#/${x.id}`} data-id={x.id} aria-current={x.id === sec.id ? "page" : undefined} onClick={menu && x.id === sec.id ? choose : undefined}>{x.name}</a>))}</div>)}
           </nav>
           <div className="side-foot">
             <nav className="links" aria-label="Site">

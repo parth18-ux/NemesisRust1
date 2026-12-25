@@ -24,6 +24,7 @@
   --scrim:rgba(17,17,12,.55);
   --shadow-lg:0 12px 40px rgba(17,17,17,.18);
 }
+@media not print{ /* paper is always light */
 :root[data-theme="dark"]{
   /* the same palette at night: warm charcoal, sage accent */
   --paper:#151611; --wash:#1f2119; --ink:#ecebe4; --ink-2:#b9b8ae; --ink-3:#9c9b91; --rule:#33352b; --rule-2:#2a2c23;
@@ -35,6 +36,7 @@
   --line-control:#6a6d5a;
   --shadow-lg:0 12px 40px rgba(0,0,0,.6);
   color-scheme:dark;
+}
 }
 :root{
   accent-color:var(--accent);

@@ -334,14 +334,15 @@ function Figures() {
 
 function Sessions() {
   const [state, setState] = useState<{rows: b.SessionRow[]; total: number} | string | null>(null);
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
     all("/v2/alerts").then((a) => live && setState(b.sessionRows(a)), (e) => live && setState(b.failText(e)));
     return () => { live = false; };
-  }, []);
+  }, [again]);
   return (
     <section className="card mt" aria-labelledby="bh-s-h"><div className="card-h"><h2 id="bh-s-h">Session signals on stored alerts</h2></div>
-      <div id="bh-sess">{state === null ? <Loading rows={2} /> : typeof state === "string" ? <ErrorState what="The stored alerts could not be loaded." text={state} />
+      <div id="bh-sess">{state === null ? <Loading rows={2} /> : typeof state === "string" ? <ErrorState what="The stored alerts could not be loaded." text={state} onRetry={() => { setState(null); setAgain(again + 1); }} />
         : state.rows.length ? <>
           <div className="table-wrap"><table id="bh-stable"><caption className="sr">Stored alerts that carry session signals</caption>
             <thead><tr><th scope="col">Alert</th><th scope="col">Payer</th><th scope="col" className="r">Points</th><th scope="col">Cues</th><th scope="col" className="r">Coercion index</th><th scope="col">Identity</th><th scope="col">Decision</th></tr></thead>

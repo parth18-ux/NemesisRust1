@@ -7,9 +7,10 @@ const states = (h: Parameters<typeof lights>[0]) => Object.fromEntries(Object.en
 const css = readFileSync(new URL("../src/tokens.css", import.meta.url), "utf8");
 
 describe("status lights", () => {
-  it("a demo server: ready, but the memory store, the ephemeral key and a drift alert are degraded", () => {
+  it("a demo server: ready, but the memory store, and the ephemeral key are degraded, and a drift alert is red", () => {
     const h = {ready: true, drift: "alert", durable: false, store: {kind: "memory", reachable: null}, signing: {key_id: "k", ephemeral: true}};
-    expect(states(h)).toEqual({ready: "ok", store: "warn", signing: "warn", drift: "warn"});
+    expect(states(h)).toEqual({ready: "ok", store: "warn", signing: "warn", drift: "bad"});
+    expect(states({...h, drift: "warn"}).drift).toBe("warn");
     expect(lights(h).store.text).toBe("store: memory, not durable");
   });
   it("a healthy bank server", () => {

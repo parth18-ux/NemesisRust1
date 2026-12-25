@@ -34,7 +34,8 @@ code,.mono{font-family:var(--mono);font-size:.923em}
 .who{display:flex;align-items:center;gap:8px;min-width:0}
 .who label{font:var(--t-label);color:var(--ink-2);white-space:nowrap}
 .who select{width:184px;min-width:0}
-#who-me{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who input{flex:0 1 148px;min-width:64px}
+#who-me{flex:0 0 auto;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} /* the full text is its title */
 .shell{display:grid;grid-template-columns:var(--side-w) minmax(0,1fr)}
 .side{position:sticky;top:var(--top-h);height:calc(100vh - var(--top-h));overflow-y:auto;padding:4px 8px 16px;display:flex;flex-direction:column;background:var(--paper);border-right:1px solid var(--rule)}
 .nav-g{padding:16px 8px 4px;font:var(--t-label);color:var(--ink-3)}
@@ -64,7 +65,8 @@ details.models li .mono{margin-right:auto}
 .copy{font:var(--t-label);border:1px solid var(--line-control);background:transparent;border-radius:var(--radius-xs);padding:0 6px;cursor:pointer}
 main{outline:none}
 #scrim,.nav-scrim{position:fixed;inset:0;background:var(--scrim);z-index:39}
-#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:80;background:var(--ink);color:var(--surface);padding:8px 12px;border-radius:var(--radius-sm);font:var(--t-control);box-shadow:var(--shadow-lg);max-width:calc(100vw - 24px)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:80;background:var(--ink);color:var(--surface);padding:8px 12px;border-radius:var(--radius-sm);font:var(--t-control);box-shadow:var(--shadow-lg);max-width:calc(100vw - 24px);pointer-events:none}
+body:has(#al-drawer) #toast{top:8px;bottom:auto} /* clear of the decision buttons */
 #toast:empty{display:none}
 
 /* sources: a block under the page, or its own column on a wide screen */
@@ -523,6 +525,14 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
   .kpis:has(>:nth-child(5))>:nth-child(n){grid-column:auto}
   .air-new{grid-template-columns:minmax(0,1fr)}
 }
+/* a bank's own server: the key box, its buttons and whose key it is get a row of their own */
+@media (max-width:900px){
+  .top:has(#who input){position:static;height:auto;flex-wrap:wrap;gap:8px;padding-block:8px}
+  .top:has(#who input) .top-end{display:contents}
+  .top:has(#who input) .brand{margin-right:0}
+  .top:has(#who input) #ask-copilot{margin-left:auto}
+  .top .who:has(input){order:3;flex:1 1 100%}
+}
 /* phone: a compact two-row top bar, pages edge to edge at 16px, and the alert rows become cards */
 @media (max-width:620px){
   .top{position:static;height:auto;flex-wrap:wrap;gap:8px;padding:8px 16px}
@@ -531,6 +541,10 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
   .top-search{order:1;flex:1 1 180px}
   .who{order:2;flex:0 1 144px}
   .who select{width:100%}
+  .who:has(input){flex-wrap:wrap}
+  .who input{flex:1}
+  #who-me{flex:0 0 100%;max-width:none;white-space:normal;overflow-wrap:anywhere}
+  #who-me:empty{position:absolute}
   html{scroll-padding-top:16px}
   .main{padding:0 16px 24px}
   details.models>div{left:0;right:auto}

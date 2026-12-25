@@ -38,6 +38,7 @@ function Stats() {
 function Results({f, offset}: {f: Filters; offset: number}) {
   const [r, setR] = useState<any>(null);
   const [err, setErr] = useState("");
+  const [again, setAgain] = useState(0);
   const [sort, setSort] = useState<Sort>({key: "time", dir: -1});
   const path = listPath(f, offset);
   useEffect(() => {
@@ -45,8 +46,8 @@ function Results({f, offset}: {f: Filters; offset: number}) {
     setR(null); setErr("");
     api(path).then((x) => live && setR(x), (e) => live && setErr(fail(e)));
     return () => { live = false; };
-  }, [path]);
-  if (err) return <ErrorState what="The payments could not be loaded." text={err} />;
+  }, [path, again]);
+  if (err) return <ErrorState what="The payments could not be loaded." text={err} onRetry={() => setAgain(again + 1)} />;
   if (!r) return <Loading rows={8} />;
   const rows = sortRows<any>(r.transactions ?? [], sort), p = pager(offset, rows.length, r.total);
   const go = (o: number) => { location.hash = searchHash(f, o); };

@@ -144,10 +144,11 @@ function CheckMessage({model, onScored}: {model: Model; onScored: () => void}) {
 
 function ModelCard() {
   const [c, setC] = useState<any>(null), [err, setErr] = useState("");
-  useEffect(() => { api("/v2/message-model").then(setC, (e) => setErr(fail(e))); }, []);
+  const load = useCallback(() => { setErr(""); api("/v2/message-model").then(setC, (e) => setErr(fail(e))); }, []);
+  useEffect(load, [load]);
   return (
     <Card id="sc-card" title="Model card">
-      {err ? <ErrorState what="The model card could not be loaded." text={err} /> : !c ? <Loading /> : <>
+      {err ? <ErrorState what="The model card could not be loaded." text={err} onRetry={load} /> : !c ? <Loading /> : <>
         <p className="small">{c.task ?? ""}</p>
         <p className="banner demo small" role="note">{c.data?.note ?? "No data note in the evaluation file."}</p>
         <dl className="kv"><dt>Messages</dt><dd>{num(c.data?.total)} ({num(c.data?.scam)} scam; {num(c.data?.india)} Indian, {num(c.data?.uci)} UCI)</dd>
@@ -179,7 +180,7 @@ function History({rev, onModel}: {rev: number; onModel: (m: Model) => void}) {
         <label className="field">Band<select name="band"><option value="">any</option><option>high</option><option>caution</option><option>safe</option></select></label>
         <button className="btn" type="submit">Filter</button></form>
       <div id="sc-hist" aria-live="polite">
-        {err && <ErrorState what="The message history could not be loaded." text={err} />}
+        {err && <ErrorState what="The message history could not be loaded." text={err} onRetry={() => setFilter({...filter})} />}
         {!err && !h && <Loading />}
         {h && <>
           <p className="small muted">{num(h.total)} matching of {num(h.stored)} stored (at most {h.capacity}); {h.scope}. Text is redacted: identifiers are replaced by [PHONE], [UPI], [ACCOUNT] and the like.</p>
@@ -199,6 +200,7 @@ const PAGE = 50;
 function Links({rev}: {rev: number}) {
   const [alerts, setAlerts] = useState<any[]>([]), [more, setMore] = useState(false), [aErr, setAErr] = useState(""), [loaded, setLoaded] = useState(false);
   const [camps, setCamps] = useState<any[] | null>(null), [cErr, setCErr] = useState("");
+  const [again, setAgain] = useState(0), retry = () => setAgain((n) => n + 1);
   const gen = useRef<AsyncGenerator<any[]> | null>(null);
   const take = useCallback(async (fresh: boolean) => {
     try {
@@ -214,13 +216,13 @@ function Links({rev}: {rev: number}) {
     take(true).then(() => live && setLoaded(true));
     api("/v2/campaigns").then((c) => live && (setCamps(c), setCErr("")), (e) => live && setCErr(fail(e)));
     return () => { live = false; };
-  }, [rev, take]);
+  }, [rev, take, again]);
   const lured = lureRows(alerts);
   const linked = (camps ?? []).filter((c) => (c.linked_by || []).length).length;
   return (
     <Card id="sc-links" title="Linked payments and campaigns">
       <div className="sect"><h3>Payments raised by the lure memory</h3>
-        {aErr && <ErrorState what="The alerts could not be loaded." text={aErr} />}
+        {aErr && <ErrorState what="The alerts could not be loaded." text={aErr} onRetry={retry} />}
         {lured.length ? (
           <div className="table-wrap"><table id="sc-lured"><caption className="sr-only">Alerts whose payment a scam message raised</caption>
             <thead><tr><th scope="col">Alert</th><th scope="col">Payer</th><th scope="col">Payee</th><th scope="col">Decision</th><th scope="col">Lure reason</th></tr></thead>
@@ -231,7 +233,7 @@ function Links({rev}: {rev: number}) {
         <p className="small muted">Looked at {num(alerts.length)} alert(s), newest first.{" "}
           {more && <button className="btn" type="button" id="sc-more" onClick={() => take(false)}>Load more alerts</button>}</p></div>
       <div className="sect"><h3>Scam campaigns</h3>
-        {cErr && <ErrorState what="The campaigns could not be loaded." text={cErr} />}
+        {cErr && <ErrorState what="The campaigns could not be loaded." text={cErr} onRetry={retry} />}
         {camps && (camps.length ? (
           <ul className="log">{camps.map((c) => <li key={c.campaign_id}><b className="mono">{c.campaign_id}</b> · {c.size} alerts ({(c.alerts || []).map((id: string) => <span key={id}><a className="mono" href={`#/alerts/${enc(id)}`}>{id}</a>{" "}</span>)})
             · linked by {(c.linked_by || []).map(words).join(", ") || "n/a"} · {(c.victims || []).length} payers, {(c.payees || []).length} payees

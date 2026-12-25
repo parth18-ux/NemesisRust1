@@ -1709,13 +1709,17 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const n0 = errors.filter((e) => !/status of (401|403|400|503)/.test(e)).length;
     await report();
     await page.waitForFunction(() => document.querySelector("#rp-graph")?._cyreg?.cy?.nodes().length > 0, null, {timeout: 10000});
+    const t0 = await page.evaluate(() => { const r = document.documentElement, t = r.dataset.theme; r.dataset.theme = "dark"; return t; });
     await page.emulateMedia({media: "print"});
+    const ink = await page.evaluate(() => { const c = getComputedStyle(document.documentElement); return ["--surface", "--ink", "color-scheme"].map((k) => c.getPropertyValue(k).trim()).join(" "); });
+    assert(/^#fff(fff)? #111(111)? light$/.test(ink), "the dark theme prints in the light palette: " + ink);
     const hidden = await page.evaluate(() => [".side", ".top", ".rp-bar", ".rp .no-print"].map((s) => getComputedStyle(document.querySelector(s)).display));
     assert(hidden.every((d) => d === "none"), "visible in print: " + hidden);
     assert(await page.locator("#rp-verify").isVisible(), "verification printed");
     const pdf = await page.pdf({format: "A4", printBackground: true});
     assert(pdf.length > 20000, `pdf ${pdf.length} bytes`);
     await page.emulateMedia({media: "screen"});
+    await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, t0);
     const real = errors.filter((e) => !/status of (401|403|400|503)/.test(e));
     assert(real.length === n0, real.slice(n0).join(" | "));
   });
@@ -2228,7 +2232,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   if (SHOTS) {
     await page.selectOption("#who-key", "");
     for (const [w, h, tag] of SIZES) {
-      const c = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2});
+      const c = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2, reducedMotion: "reduce"});
       const p = await c.newPage();
       await p.goto(BASE + "/app#/dashboard");
       await p.waitForSelector(".kpi");
@@ -2248,7 +2252,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       await p.waitForSelector(".tabs");
       await p.screenshot({path: path.join(OUT, `w5-investigations-${tag}.png`), fullPage: true});
       await p.goto(BASE + "/app#/investigations/" + caseId);
-      await p.waitForFunction(() => document.querySelector("#ws-graph")?._cyreg?.cy?.nodes().length > 0);
+      await p.waitForSelector("#ws-accounts a");
       await p.locator("[data-ev-verify]").first().click();
       await p.waitForSelector(".ev-out .msg");
       await p.waitForTimeout(300);
@@ -2309,8 +2313,59 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await open() === "false" && !(await nav.isVisible()), "a click beside it closes it");
     await menu.click();
     await page.click('#nav a[href="#/reports"]');
-    await page.waitForFunction(() => location.hash === "#/reports");
-    assert(await open() === "false" && !(await nav.isVisible()), "choosing a section closes it");
+    await page.waitForFunction(() => location.hash === "#/reports" && document.activeElement.id === "main");
+    const closed = async (how) => assert(await open() === "false" && !(await page.locator(".nav-scrim").count()) && !(await page.locator(".main[inert]").count()), how + " closes it and frees the page");
+    await closed("choosing a section");
+    assert(!(await nav.isVisible()), "the sections are hidden again");
+    await menu.click();
+    await page.click('#nav a[href="#/reports"]');
+    await page.waitForFunction(() => document.activeElement.id === "main");
+    await closed("choosing the same section");
+    await menu.click();
+    await page.goBack();
+    await page.waitForFunction(() => location.hash === "#/alerts" && document.activeElement.id === "main");
+    await closed("the Back button");
+    await menu.click();
+    await page.setViewportSize({width: 1200, height: vh});
+    await page.waitForFunction(() => !document.querySelector(".main[inert]"));
+    await closed("a wide window");
+    await page.setViewportSize({width: vw, height: vh});
+  });
+
+  await check("shell: a server that is not a demo shows in full whose key is set, or that it is not recognised", async () => {
+    const bad = [], me = {analyst: "analyst.asha", role: "analyst"};
+    await page.route("**/api/v2/demo/analysts", (r) => r.fulfill({json: []}));
+    try {
+      await page.goto(BASE + "/app?who=1#/reports");
+      for (const [answer, text] of [[{json: me}, "analyst.asha (analyst)"], [{status: 401, json: {detail: "unknown key"}}, "key not recognised"]]) {
+        await page.route("**/api/v2/whoami", (r) => r.fulfill(answer));
+        await page.waitForSelector("#who-key[type=password]");
+        await page.fill("#who-key", "a-bank-key");
+        await page.locator("#who button").first().click();
+        await page.waitForFunction((t) => document.querySelector("#who-me").textContent === t, text);
+        for (const w of new Set([vw, 390, 640, 768, 1024, 1180])) {
+          await page.setViewportSize({width: w, height: vh});
+          bad.push(...await page.evaluate(([t, w]) => {
+            const e = document.querySelector("#who-me"), out = [], b = [...document.querySelectorAll(".top > *:not(.top-end):not(.who), .top-end > *:not(.who), .who > *:not(label)")].map((x) => [x.id || x.className || x.textContent, x.getBoundingClientRect()]).filter(([, r]) => r.width);
+            if (e.scrollWidth > e.clientWidth || e.clientWidth < 80 || e.title !== t) out.push(`"${t}" is cut to ${e.clientWidth} of ${e.scrollWidth}`);
+            if (document.querySelector("#who-key").clientWidth < 60) out.push("key box too narrow");
+            for (const [n, r] of b) if (r.left < 0 || r.right > innerWidth) out.push(n + " leaves the page");
+            b.forEach(([n, x], i) => b.slice(i + 1).forEach(([m, y]) => { if (x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom) out.push(`${n} on ${m}`); }));
+            if (document.documentElement.scrollWidth > document.documentElement.clientWidth) out.push("scrolls sideways");
+            return out.map((x) => `${w}: ${x}`);
+          }, [text, w]));
+        }
+        await page.setViewportSize({width: vw, height: vh});
+        await page.unroute("**/api/v2/whoami");
+      }
+    } finally {
+      await page.unroute("**/api/v2/whoami"); await page.unroute("**/api/v2/demo/analysts");
+      await page.setViewportSize({width: vw, height: vh});
+      await page.evaluate(() => sessionStorage.clear());
+      await page.reload();
+      await page.waitForSelector('[data-pill="demo"]');
+    }
+    assert(bad.length === 0, bad.join(" | "));
   });
 
   await check("shell: Sources shows its count, opens and closes the panel, is remembered, and a citation opens it", async () => {
@@ -2354,7 +2409,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const health = await (await page.request.get(BASE + "/api/health")).json();
     const cases = [
       [{ready: true, durable: true, store: {kind: "redis", reachable: true}, drift: "ok", signing: {key_id: "k1", ephemeral: false}}, {ready: "ok", store: "ok", drift: "ok", signing: "ok"}],
-      [{ready: true, durable: false, store: {kind: "memory", reachable: null}, drift: "alert", signing: {key_id: "k1", ephemeral: true}}, {ready: "ok", store: "warn", drift: "warn", signing: "warn"}],
+      [{ready: true, durable: false, store: {kind: "memory", reachable: null}, drift: "alert", signing: {key_id: "k1", ephemeral: true}}, {ready: "ok", store: "warn", drift: "bad", signing: "warn"}],
       [{ready: false, durable: true, store: {kind: "redis", reachable: false}, drift: null, signing: null}, {ready: "bad", store: "bad", drift: "off", signing: "off"}]];
     try {
       const looks = {};
@@ -2405,6 +2460,27 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("#main [data-retry]");
     await page.waitForSelector("#al-table tbody [data-open]");
     assert(await page.locator("#main .banner.err").count() === 0, "the error goes");
+  });
+
+  await check("states: Retry on one part of a case reloads that part and keeps the comment being typed", async () => {
+    const files = /\/api\/v2\/evidence\/uploads\?/, reports = /\/api\/v2\/ai\/reports\?/;
+    const [a] = await (await page.request.get(BASE + "/api/v2/demo/analysts")).json();
+    await page.goto(BASE + "/app?retry=1#/investigations/" + caseId);
+    await page.waitForSelector('[data-pill="demo"]');
+    await page.selectOption("#who-key", a.key);
+    try {
+      for (const re of [files, reports]) await page.route(re, (r) => r.fulfill({status: 500, json: {detail: "store offline"}}));
+      await page.reload();
+      await page.waitForSelector("#air [data-retry]");
+      await page.waitForSelector("#ef [data-retry]");
+      await page.fill('[data-act="comment"] textarea', "half a thought");
+    } finally { for (const re of [files, reports]) await page.unroute(re); }
+    for (const part of ["#air", "#ef"]) {
+      await page.click(part + " [data-retry]");
+      await page.waitForFunction((p) => !document.querySelector(p + " [data-retry]"), part);
+    }
+    assert(await page.inputValue('[data-act="comment"] textarea') === "half a thought", "the typed comment is still there");
+    await page.selectOption("#who-key", "");
   });
 
   await check("states: a page that cannot be drawn shows an error with Retry, and the rest of the workspace still works", async () => {
@@ -2499,12 +2575,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 
   if (SHOTS && demoTxn) {
     for (const [w, h, tag] of SIZES) {
-      const c = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2});
+      const c = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2, reducedMotion: "reduce"});
       const p = await c.newPage();
       await p.goto(BASE + "/app#/transactions");
       await p.waitForSelector("#tx-table tbody tr a");
       await p.screenshot({path: path.join(OUT, `w5-transactions-${tag}.png`), fullPage: true});
-      await p.goto(BASE + "/app" + demoTxn);
+      await p.locator("#tx-table tbody tr a").first().click(); // the replay above started again, so demoTxn may be gone
       await p.waitForSelector(".risk-box");
       await p.screenshot({path: path.join(OUT, `w5-transaction-detail-${tag}.png`), fullPage: true});
       await c.close();

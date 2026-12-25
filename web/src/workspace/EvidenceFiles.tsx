@@ -147,7 +147,7 @@ export function EvidenceFiles({caseId, me, onSaved}: {caseId: string; me: Me; on
       <p className="small muted" id="ef-role">{!write ? "Uploading, downloading and extracting need an analyst or supervisor key; deleting needs a supervisor key."
         : `${canDelete ? "" : "Deleting needs a supervisor key. "}Files are stored encrypted and deleted when they expire. File names are not kept.`}</p>
       <div id="ef-msg" role="status" aria-live="polite">{off && <p className="banner">{off}</p>}{busy && <p className="small muted">{busy}</p>}<NoteLine n={note} /></div>
-      {listErr && <ErrorState what="The files of this case could not be listed." text={listErr} />}
+      {listErr && <ErrorState what="The files of this case could not be listed." text={listErr} onRetry={load} />}
       {!!list?.unreadable && <p className="msg err">{list.unreadable} stored {list.unreadable === 1 ? "file" : "files"} of this case cannot be decrypted. Was the server's encryption key changed?</p>}
       {!off && !listErr && !!list?.files.length && !list.ai_extraction && <p className="banner" id="ef-ai-off">Extract with AI is off. {AI_OFF}</p>}
       {off || listErr ? null : !key ? <p className="small muted">Choose a key to see the files of this case.</p>

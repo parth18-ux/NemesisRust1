@@ -16,6 +16,6 @@ export function lights(h: Health): Record<"ready" | "store" | "signing" | "drift
       : h.signing.ephemeral ? {state: "warn", text: `key ${h.signing.key_id} (ephemeral)`, why: "The evidence signing key was made at start-up and is lost on restart"}
       : {state: "ok", text: `key ${h.signing.key_id}`, why: "Evidence signing key"},
     drift: !drift ? {state: "off", text: "drift: n/a", why: "The server reports no drift status"}
-      : {state: drift === "ok" ? "ok" : drift === "unavailable" ? "bad" : "warn", text: `drift: ${drift}`, why: "Recent payments against the validation profile. Drift never changes a decision"},
+      : {state: drift === "ok" ? "ok" : drift === "alert" || drift === "unavailable" ? "bad" : "warn", text: `drift: ${drift}`, why: "Recent payments against the validation profile. Drift never changes a decision"},
   };
 }
