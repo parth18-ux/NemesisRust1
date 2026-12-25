@@ -205,6 +205,7 @@ CI runs the same suite (`.github/workflows/ci.yml`, job `website`). Results and 
 ## Reproducing the results
 
 The datasets are not stored in this repository. Download them, then point `RUSETECT_DATA` at the folder that holds them.
+The Python scripts in `research/` need the packages pinned in `research/requirements.txt`.
 
 | Dataset | Source |
 |---|---|

@@ -63,14 +63,12 @@ def fixed_budget(rows, log, d, budget):
             open(files["payments"], "w", newline="") as fp:
         wi, wo, wp = csv.writer(fi), csv.writer(fo), csv.writer(fp)
         wi.writerow(("event_id", "score")); wo.writerow(("event_id", "case_id", "confirmed_at"))
-        wp.writerow(("event_id", "timestamp", "review_group", "served", "cascade", "amount_usd", "velocity"))
+        wp.writerow(("event_id", "timestamp", "review_group", "served", "amount_usd", "velocity"))
         for eid, t, payer, payee, usd, y in rows:
             wi.writerow((eid, round(usd, 2)))
             if y:
                 wo.writerow((eid, payee, iso(t + dt.timedelta(days=2))))
-            served = risk.get(eid)
-            # the webhook returns one risk; the queue tool's separate cascade column gets the same value here
-            wp.writerow((eid, iso(t), payer, served, served, round(usd, 2), velocity[eid]))
+            wp.writerow((eid, iso(t), payer, risk.get(eid), round(usd, 2), velocity[eid]))
     days = sorted({t.date() for _, t, *_ in rows})
     val_end, end = days[0] + dt.timedelta(days=3), days[-1] + dt.timedelta(days=1)
     as_of = f"{end + dt.timedelta(days=7)}T00:00:00Z"
@@ -83,7 +81,7 @@ def fixed_budget(rows, log, d, budget):
         "setup": {"validation_utc": [str(days[0]), str(val_end)], "holdout_utc": [str(val_end), str(end)], "labels_as_of": as_of,
                   "reviews_per_utc_day": budget, "incumbent_stand_in": "USD amount (a naive rule; no real incumbent exists)",
                   "review_group": "payer bank:account", "case": "payee bank:account of each labelled payment",
-                  "velocity": "payer's payments in the trailing 24 h", "cascade_column": "set to the served risk"},
+                  "velocity": "payer's payments in the trailing 24 h"},
         "policy": policy,
         "ranking": tool("pilot_evaluate.py", log, files["incumbent"], files["outcomes"], *window),
         "queue": tool("pilot_queue.py", files["payments"], files["outcomes"], pol, *window),
@@ -137,7 +135,7 @@ def main():
     env.update(HOST="127.0.0.1", PORT=str(port), RUSETECT_ROOT=ROOT, RUSETECT_RATE_LIMIT="1000000", RUSETECT_MAX_EVENTS="1000000",
                RUSETECT_WEBHOOK_SECRET=webhook, RUSETECT_ANALYST_KEYS=json.dumps({key: {"analyst": "rehearsal", "role": "viewer"}}),
                RUSETECT_SIGNING_KEY=base64.b64encode(secrets.token_bytes(32)).decode(),
-               RUSETECT_CONSORTIUM_SECRET=secrets.token_hex(32), RUSETECT_HASH_SALT=secrets.token_hex(16))
+               RUSETECT_CONSORTIUM_SECRET=secrets.token_hex(32), RUSETECT_HASH_SALT=secrets.token_hex(32))
     srv = subprocess.Popen([BIN], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(600):

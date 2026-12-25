@@ -316,6 +316,27 @@ async fn pramaan_raises_an_unscored_event() {
     }
 }
 
+/// With Redis the alert keeps the context band but not the checks behind it: the STR draft still names what raised it.
+#[tokio::test]
+async fn an_alert_raised_by_context_in_redis_is_not_blamed_on_the_payment_score() {
+    let Some(r) = redis_server() else { return };
+    let (app, _, _) = redis_instance(&r, "cx:");
+    // five payers, then their payee pays most of it on within a minute
+    for i in 0..5 {
+        let mut e = event(&format!("CX-{i}"), &format!("CXP{i}"));
+        (e["to_account"], e["amount_paid"]) = (json!("CXM"), json!(100));
+        send(&app, &e, now(), None).await;
+    }
+    let mut e = event("CX-out", "CXM");
+    (e["from_bank"], e["to_bank"], e["timestamp"], e["amount_paid"]) = (json!("011"), json!("012"), json!("2022-09-09 10:01"), json!(98));
+    let (_, r, _) = send(&app, &e, now(), None).await;
+    assert_eq!((&r["payment_decision"], &r["context_band"], &r["action"]), (&json!("Approve"), &json!("MEDIUM"), &json!("verify")), "{r}");
+    let draft = get(&app, &format!("/api/v2/alerts/{}/str", r["alert_id"].as_str().unwrap())).await;
+    let grounds = draft["sections"]["D_grounds_of_suspicion"][0].as_str().unwrap();
+    assert!(grounds.starts_with("raised by the context checks (context band MEDIUM") && !grounds.contains("score"), "{draft}");
+    assert!(draft["summary"].as_str().unwrap().contains(&format!("(context band MEDIUM). Grounds: {grounds}.")), "{draft}");
+}
+
 #[tokio::test]
 async fn demo_reset_is_refused_once_live_events_exist() {
     let (app, shared) = app();

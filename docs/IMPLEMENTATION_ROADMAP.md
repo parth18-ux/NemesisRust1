@@ -113,7 +113,7 @@ pattern `str_report.rs` already uses ("every sentence is traceable to a field in
 | S1 | Security review and hardening (brief section 8) | Fable review, Opus fixes |
 | F1 | Re-measure the Redis webhook after PR #37; profile the drop above c=32 | Opus, Fable for the profile |
 | F2 | Full API-path benchmark (brief section 7) | Opus |
-| Z1 | Final documents: FINAL_TEST_REPORT, PERFORMANCE_REPORT, SECURITY_REVIEW, PILOT_READINESS | Opus, Fable review |
+| Z1 | Final documents: FINAL_TEST_REPORT, PERFORMANCE_REPORT, SECURITY_REVIEW, PILOT_ONBOARDING | Opus, Fable review |
 
 ## Website stages
 
@@ -251,6 +251,9 @@ UI shows it as "evaluated offline, not served" with `results/balabit_eval.json`.
 
 ## Remaining work, after the website
 
+**Superseded by [PRE_DOMAIN_ROADMAP.md](PRE_DOMAIN_ROADMAP.md)**, which holds the open work and its status. Kept as history. D2
+is now ML-02 there, R1 to R4 are ML-04, S1 is S-06, and F1 and F2 are P-03.
+
 ### Function and integration: known limits (from `docs/live.md`)
 
 - **K1 Orphan alert after a commit failure.** Open the alert and the desk-chain entry only after the commit succeeds,
@@ -304,7 +307,7 @@ UI shows it as "evaluated offline, not served" with `results/balabit_eval.json`.
 ### Final documents
 
 - **Z1** `docs/FINAL_TEST_REPORT.md`, `docs/PERFORMANCE_REPORT.md`, `docs/SECURITY_REVIEW.md`,
-  `docs/PILOT_READINESS.md`, each built from command output and files in `results/`, plus the updated
+  `docs/PILOT_ONBOARDING.md`, each built from command output and files in `results/`, plus the updated
   `docs/WEBSITE_IMPLEMENTATION_MAP.md` with the new classifications.
 
 ## How each stage finishes

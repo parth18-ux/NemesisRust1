@@ -75,16 +75,16 @@ Use this comparison to estimate how a fixed daily analyst capacity affects revie
 at its timestamp, admits it if its frozen threshold is met and capacity remains, and reviews a group at most once
 during the holdout. UTC midnight resets capacity. Equal timestamps are ordered by event ID.
 
-Prepare a payments CSV with `event_id,timestamp,review_group,served,cascade,amount_usd,velocity`. Export the
-served and cascade scores available at payment time, use a USD amount known at that time, and define a trailing
+Prepare a payments CSV with `event_id,timestamp,review_group,served,amount_usd,velocity`. Export the
+served score available at payment time, use a USD amount known at that time, and define a trailing
 velocity feature and review group before looking at outcomes. Use the same event universe for each method. For a
-payment RuseTect did not score (`shadow_review`), write -1 in `served` and `cascade`, below every real score. The
+payment RuseTect did not score (`shadow_review`), write -1 in `served`, below every real score. The
 review group should come from payment-time data, such as an account identifier available to the analyst.
 The separate outcomes CSV has the same format as in the replay comparison above.
 
 Choose each method's threshold using a preceding validation interval and record the interval, feature definitions,
 daily capacity, and model revisions before scoring the holdout. Save the exclusive validation end, daily cap, random
-seed, and five thresholds in the policy JSON. To generate a policy without outcome labels, run:
+seed, and four thresholds in the policy JSON. To generate a policy without outcome labels, run:
 
 ```bash
 python3 -I tools/pilot_freeze_policy.py validation-payments.csv \
@@ -105,7 +105,7 @@ the holdout command. The following values are examples.
   "validation_end_utc_exclusive": "2026-08-01",
   "reviews_per_utc_day": 50,
   "random_seed": 41,
-  "thresholds": {"served": 0.5, "cascade": 0.5, "amount_usd": 5000, "velocity": 10, "random": 0.99}
+  "thresholds": {"served": 0.5, "amount_usd": 5000, "velocity": 10, "random": 0.99}
 }
 ```
 

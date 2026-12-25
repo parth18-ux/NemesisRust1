@@ -454,7 +454,10 @@ async fn alert_queue_searches_sorts_and_pages_on_the_server() {
     assert_eq!((p["total"].as_u64(), p["assignees"].clone()), (Some(1), json!(["analyst.asha"])));
     assert_eq!(t.get("/api/v2/alerts?priority=none").await["total"], 2);
     assert_eq!(t.get("/api/v2/alerts?sort=priority").await["alerts"][0]["alert_id"], ids[0].as_str());
-    for bad in ["sort=nope", "order=up", "limit=x", "demo=maybe"] {
+    for ok in ["band=allow", "band=", "state=new", "state=", "priority=critical", "priority="] {
+        t.get(&format!("/api/v2/alerts?{ok}")).await;
+    }
+    for bad in ["sort=nope", "order=up", "limit=x", "demo=maybe", "band=red", "state=closed", "priority=urgent"] {
         assert_eq!(t.req("GET", &format!("/api/v2/alerts?{bad}"), None, &[]).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
     // whoami names the key's analyst and role, never the key
@@ -697,6 +700,10 @@ async fn payment_format_and_currency_are_validated() {
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(v["detail"][0]["type"], "missing");
     assert_eq!(v["detail"][0]["loc"], json!(["body", "payment_format"]));
+    let schemas = t.get("/openapi.json").await["components"]["schemas"].clone();
+    for s in ["PaymentIn", "AssessIn"] {
+        assert!(schemas[s]["required"].as_array().unwrap().contains(&json!("payment_format")), "{s}");
+    }
     let mut p = base.clone();
     p["payment_format"] = json!("UPI");
     let (s, v, _) = t.req("POST", "/api/v2/payment", Some(p), &[]).await;
@@ -765,6 +772,18 @@ fn bad_redis_url_refuses_start() {
         assert!(e.starts_with(k) && !e.contains("secretpw"), "{e}");
     }
     assert!(bad(env(&[("REDIS_URL", "http://x"), ("KV_URL", "redis://localhost")])).is_some(), "REDIS_URL wins, as in Live::from_env");
+}
+
+/// A signing key the server cannot use stops the start-up, and no message holds any of it.
+#[test]
+fn bad_signing_key_refuses_start_without_naming_it() {
+    use rusetect_server::bad_signing_key as bad;
+    let env = |v: &'static str| move |k: &str| (k == "RUSETECT_SIGNING_KEY").then(|| v.to_string());
+    assert!(bad(|_| None).is_none() && bad(env("")).is_none(), "unset: a key for this process");
+    assert!(bad(env(" YmVuY2gtc2lnbmluZy1zZWVkLTAxMjM0NTY3ODlhYmM=\n")).is_none());
+    for v in ["c2hvcnQtc2VjcmV0", "not base64: ~secret~"] {
+        assert_eq!(bad(env(v)).unwrap(), "RUSETECT_SIGNING_KEY is not 32 bytes of base64 (openssl rand -base64 32)");
+    }
 }
 
 /// Format hardening and the structuring defence (research/hardened_eval.py, research/structuring_defence.py).

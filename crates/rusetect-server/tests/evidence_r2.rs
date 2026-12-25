@@ -31,8 +31,8 @@ struct Store {
     objects: BTreeMap<String, (Vec<u8>, DateTime<Utc>)>,
     /// a request with this method for a key that ends with this answers 500
     fail: Option<(&'static str, &'static str)>,
-    /// writes of a key that ends with this wait, and how many do
-    hold: Option<&'static str>,
+    /// requests with this method for a key that ends with this wait, and how many do
+    hold: Option<(&'static str, &'static str)>,
     held: usize,
     /// reads of a key that ends with this take a moment; how many run at the same time, and the most that did
     slow: Option<&'static str>,
@@ -130,7 +130,8 @@ async fn serve(State(f): State<Fake>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let body = body.collect().await.unwrap().to_bytes().to_vec();
     let hit = |end: Option<&str>, method: &str| end.is_some_and(|end| parts.method == method && parts.uri.path().ends_with(end));
-    if hit(f.s.lock().unwrap().hold, "PUT") {
+    let hold = f.s.lock().unwrap().hold;
+    if hold.is_some_and(|(method, end)| hit(Some(end), method)) {
         f.s.lock().unwrap().held += 1;
         while f.s.lock().unwrap().hold.is_some() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -431,7 +432,7 @@ async fn a_client_that_disconnects_leaves_no_file_out_of_the_ledger_and_frees_no
         })
     };
     // one upload in one request and four of parts, the most at once, wait for R2 to store the file: their clients leave
-    f.s.lock().unwrap().hold = Some(".bin");
+    f.s.lock().unwrap().hold = Some(("PUT", ".bin"));
     let calls: Vec<_> = (0..5).map(start).collect();
     until("five writes under way", || f.s.lock().unwrap().held == 5).await;
     for c in calls {
@@ -452,6 +453,27 @@ async fn a_client_that_disconnects_leaves_no_file_out_of_the_ledger_and_frees_no
     want.sort();
     assert_eq!(got, want);
     until("the parts gone", || !f.keys().iter().any(|k| k.contains("/parts/"))).await;
+}
+
+#[tokio::test]
+async fn a_client_that_disconnects_leaves_no_deletion_out_of_the_ledger() {
+    let f = Fake::start();
+    let shared = server();
+    shared.state.lock().unwrap().uploads = Some(Arc::new(Uploads::new(Arc::new(f.store("", SECRET)), Some([7u8; 32]), "r2", R2_MAX, TTL)));
+    let app = rusetect_server::build_app(shared.clone());
+    let sha = sha_of(b"a file");
+    assert_eq!(send(&app, "POST", "", ANALYST, NONE, b"a file").await.status, 201);
+    f.s.lock().unwrap().hold = Some(("DELETE", ".bin"));
+    let call = {
+        let (app, path) = (app.clone(), format!("/{sha}"));
+        tokio::spawn(async move { send(&app, "DELETE", &path, SUPERVISOR, NONE, b"").await })
+    };
+    until("the delete under way", || f.s.lock().unwrap().held == 1).await;
+    call.abort();
+    assert!(call.await.is_err_and(|e| e.is_cancelled()));
+    f.s.lock().unwrap().hold = None;
+    until("the deletion in the ledger", || shared.state.lock().unwrap().desk.log.iter().any(|e| e["type"] == "evidence_delete" && e["sha256"] == sha.as_str())).await;
+    assert!(f.keys().is_empty(), "{:?}", f.keys());
 }
 
 #[tokio::test]

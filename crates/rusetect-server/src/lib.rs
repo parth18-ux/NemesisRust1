@@ -636,6 +636,13 @@ pub fn bad_redis_url(env: impl Fn(&str) -> Option<String>) -> Option<String> {
     redis::Client::open(url.as_str()).err().map(|e| format!("{k} is set but is not a usable redis:// or rediss:// URL ({e})"))
 }
 
+/// RUSETECT_SIGNING_KEY if it is set but is not a 32 byte seed in base64 (empty counts as unset). The message never
+/// contains the value.
+pub fn bad_signing_key(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let k = env("RUSETECT_SIGNING_KEY").filter(|v| !v.is_empty())?;
+    rusetect::security::parse_seed(&k).err().map(|e| format!("RUSETECT_SIGNING_KEY is {e} (openssl rand -base64 32)"))
+}
+
 /// Git commit of this build: VERCEL_GIT_COMMIT_SHA or GITHUB_SHA at build time, else at run time, else "unknown".
 /// On GitHub `pull_request` CI runs GITHUB_SHA is the merge commit, not the PR head.
 pub fn build_commit(runtime: impl Fn(&str) -> Option<String>) -> String {
@@ -644,14 +651,15 @@ pub fn build_commit(runtime: impl Fn(&str) -> Option<String>) -> String {
         .find(|v| !v.trim().is_empty()).unwrap_or_else(|| "unknown".into())
 }
 
-/// Start-up check for [`missing_production_secrets`] and [`bad_redis_url`] against the process environment.
+/// Start-up check for [`missing_production_secrets`], [`bad_signing_key`] and [`bad_redis_url`] against the process environment.
 pub fn check_config() -> std::io::Result<()> {
     let err = |msg: String| Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("refusing to start: {msg}")));
-    let missing = missing_production_secrets(|k| std::env::var(k).ok());
+    let env = |k: &str| std::env::var(k).ok();
+    let missing = missing_production_secrets(env);
     if !missing.is_empty() {
         return err(format!("{} not set", missing.join(", ")));
     }
-    bad_redis_url(|k| std::env::var(k).ok()).map_or(Ok(()), err)
+    bad_signing_key(env).or_else(|| bad_redis_url(env)).map_or(Ok(()), err)
 }
 
 /// If no repository root with the models can be found, unpack the embedded copy to a temporary folder and point
@@ -943,6 +951,8 @@ fn assess(s: &mut AppState, a: &AssessIn, d: &Payment) -> ApiResult {
 
 /// Largest page of GET /v2/alerts and GET /v2/audit, and their default page size.
 const PAGE_MAX: i64 = 200;
+/// The `priority` values of the alert list; `none` finds the unset ones.
+pub(crate) const PRIORITY_FILTERS: [&str; 5] = ["none", "low", "medium", "high", "critical"];
 pub(crate) const ALERT_SORTS: [&str; 10] = ["time", "score", "id", "priority", "assignee", "status", "source", "typology", "entity", "txn"];
 
 /// True when an alert came from /api/v2/assess on a demo-mode instance (demo keys, public replay and fixtures); alerts
@@ -1013,6 +1023,12 @@ async fn v2_alerts(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Hash
         Some("false") => Some(false),
         Some(_) => return Err(ApiError::new(422, "demo must be true or false")),
     };
+    // "analyst hold": the display score's name of a hold, accepted before
+    for (k, allowed) in [("band", &["allow", "verify", "hold", "block", "analyst hold"][..]), ("state", &workflow::ALERT_STATES), ("priority", &PRIORITY_FILTERS)] {
+        if q.get(k).is_some_and(|v| !v.is_empty() && !allowed.contains(&v.as_str())) {
+            return Err(ApiError::new(422, format!("{k} must be one of {}", allowed.join(", "))));
+        }
+    }
     let text = q.get("q").map(|x| x.trim().to_lowercase()).unwrap_or_default();
     if text.chars().count() > 200 {
         return Err(ApiError::new(422, "q: at most 200 characters"));
@@ -1037,7 +1053,7 @@ async fn v2_alerts(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Hash
             };
             let hits = al.into_iter().filter(|(a, _)| {
                 (text.is_empty() || hay(a).contains(&text))
-                    && f("band").is_none_or(|b| alert_band(a) == b || (b == "analyst hold" && a["assessed"]["risk_score"]["band"] == b)) // the display score's name, accepted before
+                    && f("band").is_none_or(|b| alert_band(a) == b || (b == "analyst hold" && a["assessed"]["risk_score"]["band"] == b))
                     && f("state").is_none_or(|x| wf(a, "state") == x || (x == "new" && wf(a, "state").is_empty()))
                     && f("priority").is_none_or(|x| if x == "none" { wf(a, "priority").is_empty() } else { wf(a, "priority") == x })
                     && f("assigned_to").is_none_or(|x| if x == "unassigned" { wf(a, "assignee").is_empty() } else { wf(a, "assignee") == x })

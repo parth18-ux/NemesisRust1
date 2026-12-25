@@ -148,15 +148,15 @@ The page is searched, filtered and sorted by the server:
 | `q` | text in the alert id, payer or payee (`bank:account`), event id, typology, assignee, investigation id or shown decision (case-insensitive, at most 200 characters) |
 | `status` | the decision status (`open`, `held`, `customer_verification`, `block_pending_second_approval`, `released`, `blocked`, ...) |
 | `band` | the band of the alert's shown decision: `verify`, `hold` or `block` (`Hold + recommend block`, a recommendation only; two analysts decide). `allow` matches nothing, because an approved payment opens no alert |
-| `state`, `priority`, `assigned_to` | the triage fields; `priority=none` and `assigned_to=unassigned` find the unset ones |
+| `state`, `priority`, `assigned_to` | the triage fields: `state` is `new`, `in_progress`, `escalated` or `done`; `priority` is `low`, `medium`, `high` or `critical`; `priority=none` and `assigned_to=unassigned` find the unset ones |
 | `demo` | `true` or `false` |
 | `sort`, `order` | none (arrival order, newest first, the default), `time` (payment time), `score`, `id`, `priority`, `assignee`, `status`, `source`, `typology`, `entity`, `txn`; `asc` or `desc` (default `desc` for time, score and priority; with no `sort`, `order=asc` returns the oldest-arrived first) |
 | `limit`, `offset` | page size 1 to 200 (default 200) and start |
 
 Answer: `alerts` (the page), `total` (matching), `all` (before the filters), `offset`, `limit`, `next` (the `offset`
 of the following page, or `null` on the last), `sort`, `order`,
-`assignees` (every assignee, for a filter list) and `demo` (how many matching alerts are demo). A bad `sort`, `order`,
-`demo` or a non-number `limit` or `offset` is a `422`.
+`assignees` (every assignee, for a filter list) and `demo` (how many matching alerts are demo). An unknown `band`, `state` or
+`priority`, a bad `sort`, `order` or `demo`, or a non-number `limit` or `offset` is a `422`.
 
 ## GET /api/v2/whoami
 

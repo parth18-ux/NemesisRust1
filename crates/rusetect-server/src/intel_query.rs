@@ -46,7 +46,7 @@ type Params = &'static [(&'static str, Kind)];
 /// What a plan may read: (endpoint, GET path, whether it takes an id, parameters). The paths are the allowlist the
 /// dispatcher enforces for this route.
 const ENDPOINTS: [(&str, &str, bool, Params); 7] = [
-    ("alerts", "/v2/alerts", false, &[("q", Text(200)), ("band", OneOf(&crate::live::ACTIONS)), ("state", Text(32)), ("priority", Text(32)),
+    ("alerts", "/v2/alerts", false, &[("q", Text(200)), ("band", OneOf(&crate::live::ACTIONS)), ("state", OneOf(&crate::workflow::ALERT_STATES)), ("priority", OneOf(&crate::PRIORITY_FILTERS)),
                                       ("demo", Bool), ("sort", OneOf(&crate::ALERT_SORTS)), ("order", OneOf(&["asc", "desc"])),
                                       ("limit", Int(1, 200)), ("offset", Int(0, 10_000))]),
     ("transactions", "/v2/transactions", false, &[("account", Text(128)), ("bank", Text(128)), ("band", OneOf(&crate::live::EVENT_ACTIONS)),
@@ -569,6 +569,8 @@ mod tests {
         bad(one(step("transactions", Value::Null, json!({"limit": "5"}))), "limit: an integer");
         bad(one(step("transactions", Value::Null, json!({"min_amount": -1}))), "min_amount");
         bad(one(step("transactions", Value::Null, json!({"band": "fraud"}))), "band: one of");
+        bad(one(step("alerts", Value::Null, json!({"state": "closed", "priority": "high"}))), "state: one of");
+        bad(one(step("alerts", Value::Null, json!({"state": "new", "priority": "urgent"}))), "priority: one of");
         bad(one(step("transactions", Value::Null, json!({"account": "0200/../x"}))), "account");
         bad(one(step("transactions", Value::Null, json!({"from": "yesterday"}))), "from: YYYY-MM-DD");
         bad(one(step("transactions", Value::Null, json!({"sql": "select 1"}))), "no parameter sql");
