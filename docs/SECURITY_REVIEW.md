@@ -144,8 +144,11 @@ static files, which need no key.
   (`docs/live.md`).
 * Static files: `/assets/{*path}` serves only names in the embedded list (`ASSETS` in `lib.rs`); `..`, encoded `..` and
   unknown names are `404` (`tests/assets.rs`). Nothing is read from disk by a request-chosen path.
-* State growth: accounts (`RUSETECT_MAX_ACCOUNTS`), typing profiles, the nonce cache, the rate limiter and the message
-  log are all bounded. Stored alerts are not (`live:alerts` has no expiry), and every dashboard, transaction search,
+* State growth: accounts (`RUSETECT_MAX_ACCOUNTS`), typing profiles, the nonce cache, the rate limiter, the message
+  log and what PRAMAAN keeps for one user, device or IP address (PR #90) are all bounded. When PRAMAAN's list for a user is
+  full, it forgets the device that was not used for the longest time, a trusted one last, so a new phone is always remembered.
+  Two things are not bounded. The scoring engine keeps one small entry for each payer and payee pair, because it asks whether they
+  ever paid each other: forgetting a pair, also an old one, would change scores. Stored alerts have no expiry (`live:alerts`), and every dashboard, transaction search,
   graph and alert-list request copies all of them (finding F5).
 
 ## 3. Secrets
@@ -217,10 +220,25 @@ row with no owner, no expiry date or a date that has passed. The expiry dates ar
 `rate_limit` counts every `/api/` request per client: `RUSETECT_RATE_LIMIT` requests per 10 s (default 240). The
 client is the TCP peer, or the right-most `X-Forwarded-For` entry only behind a trusted proxy (`RUSETECT_TRUST_PROXY=1`
 or Vercel), so a caller cannot pick a fresh identity per request (unit test
-`client_key_takes_the_rightmost_forwarded_address_only_behind_a_trusted_proxy`). Residual: the counter is in memory per
-instance, so several instances each count separately and a distributed flood is not limited; no WAF rule is set. The
-webhook is not exempt, so a high-volume sender must raise the limit. The limit counts requests, not their cost: a
-few dozen concurrent reads were enough to exhaust memory before the F5 fix (`docs/PERFORMANCE_REPORT.md`).
+`client_key_takes_the_rightmost_forwarded_address_only_behind_a_trusted_proxy`).
+
+* **Several instances (PR #90).** Each instance counts first. With Redis, the requests that pass are also counted there, so
+  a client has one limit over all instances. The Redis key holds a salted hash of the address. Redis is asked only for a request
+  with a good key (in demo mode: for every route that is not public), so a stranger cannot use up the store's command quota. When Redis is down or slow
+  (`COUNT_LIMIT`), the request goes on with the count of its instance only, and Redis is not asked again for a few seconds
+  (`COUNT_REST`). Here availability wins: a broken store must not stop the reads.
+* **The payment webhook has its own count**, in each instance and never in Redis. Other traffic from the sender's address
+  cannot use it up, and an event pays no extra round trip. It is not exempt: unsigned requests are limited too, and a
+  high-volume sender must raise the limit.
+* **An IPv6 client is its whole /64**, because one customer has that many addresses.
+* **A batch upload counts by its size**: one more request for each 16 KiB (`BATCH_UNIT`). A client with room left always gets
+  one batch through.
+
+Residual: a flood from many addresses, or from many IPv6 /64 networks, is not limited, and no WAF rule is set. Except for a batch, the limit counts requests and
+not their cost: a few dozen concurrent reads were enough to exhaust memory before the F5 fix
+(`docs/PERFORMANCE_REPORT.md`). Tests: `a_client_has_one_limit_over_all_instances`,
+`a_hung_redis_refuses_actions_and_does_not_slow_the_rest` (`tests/limits.rs`),
+`a_request_without_a_good_key_costs_no_redis_command` (`tests/intel_auth.rs`), `an_ipv6_client_is_counted_by_its_64` (`lib.rs`).
 
 ## 8. Single tenant
 
@@ -268,10 +286,19 @@ site.
 
 ## 11. Nonces
 
-Every review, triage and case action needs a fresh `X-Nonce` (8 to 128 characters), remembered for 10 minutes
-(`NonceCache`), so a captured request cannot be replayed. Keys travel in a header, not a cookie, so cross-site request
-forgery does not apply. Residual: the cache is per instance, so with several instances a nonce could be replayed once on
-another instance within the 10 minutes; review actions are still bound to the analyst's key and the alert's state.
+Every review, triage and case action needs a fresh `X-Nonce` (8 to 128 characters), remembered for 10 minutes, so a
+captured request cannot be replayed. Keys travel in a header, not a cookie, so cross-site request forgery does not apply.
+All routes check it in one place (`use_nonce` in `lib.rs`).
+
+* **With Redis (PR #90)** the nonce is taken there with one atomic command, so it is good once over all instances. The key is a
+  hash of the analyst's name and the nonce. When Redis is down or does not answer in time (`NONCE_LIMIT`), the action is
+  refused with `503` and `Retry-After`. It is never accepted unchecked.
+* **In memory mode** the instance remembers the nonces (`NonceCache`, at most `MAX_NONCES`). When it is full, actions get `503`:
+  forgetting an old nonce early would allow its replay.
+
+Residual: without Redis, several instances do not know each other's nonces. When Redis took a nonce but its answer was lost, the
+client gets `503`, and `409` for the same nonce after that; a fresh nonce works. Tests: `a_nonce_is_good_once_over_all_instances`,
+`without_redis_nonces_stay_in_the_process_and_are_never_forgotten_early` (`tests/limits.rs`).
 
 ## 12. Public demo exposure
 
@@ -295,10 +322,11 @@ would show them to anyone. A pilot runs the binary inside the bank with keys set
 | F5 | Medium | The dashboard, transaction search, graph and alert list each build a full copy of every stored alert; with a large store, concurrent requests (by any reader, or anyone on the demo) grew the server until the kernel killed it (`results/perf_f1.json`, run `f1_before`) | `HEAVY_READS` in `lib.rs` caps concurrent blocking reads at the logical CPU count (minimum two). Each task holds its permit until the read ends, including after request cancellation. Each read still costs time in proportion to the stored alerts (residual). | Read-limit and cancellation tests in `lib.rs`, and run `f1_after` |
 | F6 | High | A message that drove a redaction or scam-text pattern past the regex backtracking limit made the search loop forever while holding the state lock: one anonymous request hung the whole server (section 14) | Fixed: every regex loop stops at the first error; redaction withholds text it could not search; limit 10M to 1M steps | `a_search_over_the_backtracking_limit_ends_instead_of_looping` (`pyre.rs`), `redaction_ends_and_withholds_text_it_cannot_search` (`context_rules.rs`), `a_message_past_the_regex_backtracking_limit_is_answered` (`tests/api.rs`) |
 | F7 | High | A 422 listed one error per bad list item, each echoing its input: a 2 MiB body of `{}` items to `/v2/payments/batch` built an answer of hundreds of MB and took the server to over 10 GB (section 14) | Fixed: the batch length is checked before any item is parsed; echoed inputs and field names are bounded as errors are collected, at most 100 errors or 12 KiB; every error body is at most `MAX_ERROR_BYTES` (16 KiB) and marked `truncated` when anything was left out | `bad_list_items_cannot_blow_up_the_error_answer`, `error_answers_that_echo_input_stay_under_the_byte_cap` (`tests/api.rs`), `errors_built_outside_the_body_reader_are_bounded_too` (`tests/api.rs`), `errors_are_bounded_while_they_are_collected` (`validate.rs`), `error_body_is_exact_at_the_cap_and_cut_one_byte_over` (`lib.rs`) |
+| F9 | Medium | A batch upload or a demo replay held the single state lock until it ended, so every other request of the instance waited, payment events included (section 14) | Fixed (PR #90): both give the lock back every few milliseconds (`in_turns`) and only one runs at a time (`COSTLY`); a batch counts by its size (section 7); the bodies of waiting batches are bounded (`BATCHES`, four of the largest, then `503`) and freed before the wait, and a running batch keeps of each result only what its answer needs. The answer to one caller is the same as before. Residual: while a batch runs, many senders at once get fewer events through than without it (`webhook_50_senders` in the results); a demo reset, possible only in demo mode, still holds the lock until it ends | `the_webhook_is_answered_while_a_batch_runs`, `a_batch_answers_as_its_payments_do_one_by_one`, `a_demo_reset_waits_for_a_running_replay` (`tests/limits.rs`), `waiting_batches_are_bounded_and_do_not_keep_their_body`, `a_long_job_lets_the_others_in_every_few_milliseconds` (`lib.rs`); `results/security_repro.json`, runs `before_pr90` and `after_pr90`, with Redis `before_pr90_redis` and `after_pr90_redis` |
 
 Residual risks, none fixed in that step: read endpoints whose cost grows with every stored alert, so a large store
-makes them slow (Medium, `docs/PERFORMANCE_REPORT.md`); static keys without expiry or SSO (Medium for a pilot); per-instance rate limit
-and nonce cache (Low on one instance, Medium on several); CORS `*` by default (Low: keys are not cookies); unsigned audit
+makes them slow (Medium, `docs/PERFORMANCE_REPORT.md`); static keys without expiry or SSO (Medium for a pilot); without Redis,
+a rate limit and nonces per instance (Low on one instance, Medium on several); CORS `*` by default (Low: keys are not cookies); unsigned audit
 chain (Medium against an insider with store access); webhook secret is symmetric with no mTLS (Low); `style-src-attr
 'unsafe-inline'` (Low); Redis error text in a `503` (Low); two unmaintained crates (Low); single tenant (section 8); the
 public demo (section 12, by design). No external penetration test has been done.
@@ -341,7 +369,7 @@ the fixes).
 | F6 | High, 7.5 (AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H; PR:L outside demo mode) | fancy-regex's `find_iter` and `captures_iter` return the same "backtrack limit exceeded" error forever instead of ending; `PyRegex` skipped errors with `filter_map(..ok())`, so the loop never ended. The e-mail redaction pattern is quadratic on text such as `"a." x 2300` (4.6 KB, under the 5,000-character message limit). The request held the state lock, so every later request waited. Reached by `/v2/message`, `/v2/assess` with a consented message, and the webhook | `crates/rusetect/src/pyre.rs` (`sub_with`, `find_*`), `context_rules::redact`; local repro: `message_a_dot_x2300` never answered, a thread stuck in `fancy_regex::vm::run` under `redact`, the server hung | Fixed: `map_while` stops at the first error; `sub_parts` reports where the search stopped and `redact` replaces the unsearched rest with `[REDACTED]` (fail closed, so an unsearched identifier is never stored); the limit is 1M steps instead of 10M, so a pathological message costs a fraction of a second instead of seconds. Tests listed in section 13 |
 | F7 | High, 7.5 (same vector) | Validation errors were unbounded and each echoed its input: 2 MiB of `{}` items to `/v2/payments/batch`, or of numbers in `trusted_contacts` on `/v2/duress/register`, built a 422 of hundreds of MB. The batch size (20,000) was checked only after every item was parsed | `validate.rs` `Errors::push`, `lib.rs` `v2_batch`; `results/security_repro.json`: answer bytes and peak memory before and after | Fixed: `MAX_ERRORS` = 100 per answer; batch length checked first (`413`). Review of the fix (Codex, two rounds): a count cap alone still let 100 large echoes build a large answer, and clipping after serializing still paid for the full detail. Now each error keeps at most `MAX_INPUT_BYTES` (1 KiB) of its echoed input and 128 characters per field name, copied by a walk that stops when its budget is spent (`validate::bounded`), and collection stops at 100 errors or `MAX_ERRORS_BYTES` (12 KiB). Every error body, wrapper included, is at most `MAX_ERROR_BYTES` (16 KiB) (`error_body`, the one path for all routes). Anything left out ends the list with an error of type `truncated` and sets `"truncated": true`; a validation `detail` stays a list. The validation errors built by hand outside the body reader (invalid or empty JSON, query integers and booleans, timestamps, digraph values) go through the same collector (`ApiError::validation`), and a caller's text in a message (the review action) is cut to 64 characters before it is formatted (third round). Over the cap, a list of errors keeps whole error objects from the start and drops the rest, never turning them into text, and ends with the `truncated` error object next to `"truncated": true` (fourth round). Small errors keep their exact shape |
 | F8 | High as deployed (no code defect) | Production runs in demo mode on the public internet: every route is open, the supervisor key is published, state is in memory per instance, the signing key is ephemeral (signatures fail after a cold start or on another instance) | `/api/health` per the scanner; `security::gate`, `load_keys` | Parth action O1 to O3 |
-| F9 | Medium, 5.3 (AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L) | Costly requests hold the single state lock while they run: a batch of 8,000 payments held it for about 9 s, and `/v2/demo/next?n=20000` for seconds, so a few requests from one client stall every other visitor of that instance. The per-client limit (240 requests per 10 s) counts requests, not their cost | `with_state` in `v2_batch`, `demo_next`; `batch_8000_valid_payments_state_lock` in `results/security_repro.json` | Not fixed in code: batches are the channel role's job outside demo mode, and the console replays `demo/next` back to back, so a cost limit in the server would break both. Parth action O4 |
+| F9 | Medium, 5.3 (AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L) | Costly requests hold the single state lock while they run: a batch of 8,000 payments held it for about 9 s, and `/v2/demo/next?n=20000` for seconds, so a few requests from one client stall every other visitor of that instance. The per-client limit (240 requests per 10 s) counts requests, not their cost | `with_state` in `v2_batch`, `demo_next`; `batch_8000_valid_payments_state_lock` in `results/security_repro.json` | Fixed in PR #90 (section 13). `webhook_during_4_batches_of_8000` in the same file gives how long payment events waited while four batches ran, before (`before_pr90`) and after (`after_pr90`), and `webhook_50_senders` how many events 50 senders got through; the runs ending in `_redis` are with Redis. Not fixed at the time of this review |
 | F10 | Low, 3.7 | `/v2/duress/register` and `/v2/payments/confirm` run PBKDF2 (120,000 rounds) per request outside the lock, so they cost CPU per call | `intervention::pin_hash` | Accepted: the per-client limit bounds it; fronted by O4 |
 | F11 | Low, 3.1 | CORS answers `*` unless `CORS_ORIGINS` is set. Keys are headers, not cookies, so another site cannot act as a visitor, but nothing needs cross-origin access to this API | `build_app` | Parth action O5 |
 
@@ -374,7 +402,7 @@ forbids outside demo mode. **`cargo audit`**: no vulnerability; the two unmainta
   sets `REDIS_URL`/`KV_URL`. Do not do this with real data on a demo deployment (section 12).
 * **O4. Cost limits at the edge**: in Vercel, Project, Firewall, add rate-limit rules per IP, for example
   `POST /api/v2/payments/batch` 5 per minute, `POST /api/v2/demo/*` 30 per minute and `POST /api/v2/message`,
-  `/api/v2/assess` 60 per minute; consider Attack Challenge Mode during abuse. This also covers the per-instance limit
-  of section 7.
+  `/api/v2/assess` 60 per minute; consider Attack Challenge Mode during abuse. This also limits a flood from many addresses,
+  which the server does not (section 7).
 * **O5. CORS**: set `CORS_ORIGINS=https://nemesis-rust1.vercel.app` (Production) and redeploy.
 
