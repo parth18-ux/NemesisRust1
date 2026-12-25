@@ -45,6 +45,15 @@ fn tag(xml: &str, tag: &str) -> Option<String> {
     Some(t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&"))
 }
 
+/// The objects of a ListObjectsV2 answer with the time each was last written, and whether more follow; None when it is not one.
+fn page(xml: &str) -> Option<(Vec<(String, DateTime<Utc>)>, bool)> {
+    let (_, xml) = xml.split_once("<ListBucketResult")?;
+    let objects = xml.split("<Contents>").skip(1).map(|o| {
+        Some((tag(o, "Key")?, DateTime::parse_from_rfc3339(&tag(o, "LastModified")?).ok()?.to_utc()))
+    }).collect::<Option<Vec<_>>>()?;
+    Some((objects, tag(xml, "IsTruncated").as_deref() == Some("true")))
+}
+
 fn odd(what: &str) -> io::Error {
     io::Error::other(format!("the object store's answer {what}"))
 }
@@ -129,17 +138,14 @@ impl S3 {
         let start = if after.is_empty() { String::new() } else { format!("&start-after={}", encode(after, "")) };
         let (_, b) = self.send(Method::GET, "", &format!("list-type=2&prefix={}{start}", encode(prefix, "")), b"")?
             .ok_or_else(|| odd("was 404: is the bucket's name right?"))?;
-        let xml = String::from_utf8(b).ok().filter(|x| x.contains("<ListBucketResult")).ok_or_else(|| odd("is not a list"))?;
-        let page = xml.split("<Contents>").skip(1).map(|o| {
-            Some((tag(o, "Key")?, DateTime::parse_from_rfc3339(&tag(o, "LastModified")?).ok()?.to_utc()))
-        }).collect::<Option<Vec<_>>>().ok_or_else(|| odd("is not a list"))?;
-        Ok((page, tag(&xml, "IsTruncated").as_deref() == Some("true")))
+        String::from_utf8(b).ok().and_then(|xml| page(&xml)).ok_or_else(|| odd("is not a list"))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::Rng;
 
     /// The two examples AWS publishes that sign exactly the headers this client signs: "GET Bucket Lifecycle" and
     /// "Get Bucket (List Objects)", in the S3 API reference (sig-v4-header-based-auth.html). The host is written in two
@@ -172,5 +178,22 @@ mod tests {
         assert_eq!(encode("/b/a:evidence/x~1", "/"), "/b/a%3Aevidence/x~1");
         assert_eq!(encode("a:b/ü&", ""), "a%3Ab%2F%C3%BC%26");
         assert_eq!(tag("<Contents><Key>a&amp;lt;b&lt;/c</Key></Contents>", "Key").as_deref(), Some("a&lt;b</c"));
+    }
+
+    #[test]
+    fn any_list_answer_is_read_or_refused_and_every_name_comes_back_as_it_was_sent() {
+        const XML: [&str; 14] = ["<ListBucketResult", "<ListBucketResult>", "<Contents>", "</Contents>", "<Key>", "</Key>", "<LastModified>", "</LastModified>",
+            "2026-01-02T03:04:05.000Z", "<IsTruncated>", "true", "</IsTruncated>", "&amp;", "&lt;"];
+        crate::props::each(30_000, |r| {
+            let _ = page(&crate::props::soup(r, &XML));
+            let names: Vec<String> = (0..r.gen_range(0..4)).map(|_| crate::props::soup(r, &XML)).collect();
+            let more = r.gen::<bool>();
+            let objects: String = names.iter().map(|n| {
+                let n = n.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                format!("<Contents><Key>{n}</Key><LastModified>2026-01-02T03:04:05.000Z</LastModified></Contents>")
+            }).collect();
+            let (got, truncated) = page(&format!("<ListBucketResult><IsTruncated>{more}</IsTruncated>{objects}</ListBucketResult>")).unwrap();
+            assert_eq!((got.into_iter().map(|o| o.0).collect::<Vec<_>>(), truncated), (names, more));
+        });
     }
 }
