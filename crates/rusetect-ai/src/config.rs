@@ -179,8 +179,9 @@ impl Gateway {
     }
 }
 
-/// https, or plain http to this machine only: a self-hosted key (and the prompts) must not cross a network in clear.
-fn selfhosted_url_ok(raw: &str) -> bool {
+/// https, or plain http to this machine only: a self-hosted key (and the prompts) must not cross a network in clear. Also the
+/// rule for the R2 endpoint of evidence uploads (rusetect-server).
+pub fn selfhosted_url_ok(raw: &str) -> bool {
     let Ok(u) = reqwest::Url::parse(raw.trim()) else { return false };
     let host = u.host_str().unwrap_or_default();
     match u.scheme() {

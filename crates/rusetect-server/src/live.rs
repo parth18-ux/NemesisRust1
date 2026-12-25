@@ -482,12 +482,17 @@ pub struct Live {
     pub before_cas: Option<Box<dyn FnOnce() + Send>>,
 }
 
+/// RUSETECT_REDIS_PREFIX, which namespaces an environment's keys in Redis and in the R2 bucket of evidence uploads.
+pub(crate) fn key_prefix() -> String {
+    std::env::var("RUSETECT_REDIS_PREFIX").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "rusetect:".into())
+}
+
 impl Live {
     /// REDIS_URL, else KV_URL (both rediss:// with Upstash); RUSETECT_REDIS_PREFIX namespaces the keys.
     pub fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         match var("REDIS_URL").or_else(|| var("KV_URL")) {
-            Some(url) => Live::redis_with_alert_index(&url, &var("RUSETECT_REDIS_PREFIX").unwrap_or_else(|| "rusetect:".into()),
+            Some(url) => Live::redis_with_alert_index(&url, &key_prefix(),
                 var("RUSETECT_ALERT_INDEX").as_deref() == Some("1")).unwrap_or_else(|e| {
                 eprintln!("live store: {e}; keeping decisions in memory");
                 Live { note: Some(format!("Redis URL rejected ({e}); in memory")), ..Default::default() }
