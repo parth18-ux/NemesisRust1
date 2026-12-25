@@ -47,7 +47,7 @@ describe("detail", () => {
     expect(reasonRows(undefined)).toEqual([]);
   });
   it("labels the ledger entries an alert_action_void entry voided", () => {
-    const rows = timelineRows([{seq: 1, type: "alert_action"}, {seq: 2, type: "alert_action"}, {seq: 3, type: "alert_action_void", voided_seqs: [2], reason: "wrong alert"}]);
+    const rows = timelineRows([{hash: "a", type: "alert_action"}, {hash: "b", type: "alert_action"}, {hash: "c", type: "alert_action_void", voids: ["b"], reason: "wrong alert"}]);
     expect(rows.map((r) => r.voided)).toEqual([null, "voided (wrong alert)", null]);
   });
 });

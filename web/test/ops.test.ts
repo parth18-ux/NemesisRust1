@@ -32,9 +32,9 @@ describe("operations facts", () => {
   it("every listed file is cited by at least one figure", () => {
     for (const s of ops.OPS_SOURCES) expect(list.some((f) => f.source === s), s).toBe(true);
   });
-  it("the restore file records the audit gap the page must show", () => {
+  it("the restore file records no audit gap", () => {
     const r = ops.restored;
-    expect(restoreGap({appBefore: r.appBefore.v, appAfter: r.appAfter.v, evBefore: r.evBefore.v, evAfter: r.evAfter.v, packUnchanged: r.packUnchanged.v}).preserved).toBe(false);
+    expect(restoreGap({appBefore: r.appBefore.v, appAfter: r.appAfter.v, evBefore: r.evBefore.v, evAfter: r.evAfter.v, packUnchanged: r.packUnchanged.v}).preserved).toBe(true);
   });
 });
 

@@ -104,6 +104,10 @@ pub fn draft(pack: &Value, campaign: Option<&Value>, reporting_entity: &str) -> 
     if let Some(cmp) = campaign {
         summary += &format!(" The payment is part of campaign {} with {} linked alerts.", py_str(&cmp["campaign_id"]), py_str(&cmp["size"]));
     }
+    if let Some(n) = pack["refused_audit_entries"].as_array().map(Vec::len).filter(|n| *n > 0) {
+        summary += &if n == 1 { " 1 audit log entry about this alert was changed or removed in the store and is not in the evidence pack.".into() }
+            else { format!(" {n} audit log entries about this alert were changed or removed in the store and are not in the evidence pack.") };
+    }
     json!({"status": "DRAFT, for analyst review and signature", "summary": summary, "sections": sections,
            "disclaimer": "Generated from rules and the evidence pack; risk points are not fraud probabilities. Not filed."})
 }

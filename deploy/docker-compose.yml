@@ -11,7 +11,11 @@
 services:
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "noeviction"]
+    # the alerts, cases and the audit log are kept in the redis-data volume: every write goes to the append-only file, flushed
+    # to disk once a second, so a crash can lose the last second. "docker compose down -v" deletes the volume. A volume is no
+    # backup (docs/RUNBOOK.md section 5)
+    command: ["redis-server", "--save", "", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: ["redis-data:/data"]
     # not published to the host: only the services on this compose network reach Redis (it has no password)
   api:
     build: {context: .., dockerfile: deploy/Dockerfile}
@@ -21,6 +25,7 @@ services:
       RUSETECT_DEMO:
       RUSETECT_ANALYST_KEYS:
       RUSETECT_SIGNING_KEY:
+      RUSETECT_SIGNING_PUBLIC_KEYS_PREVIOUS:
       RUSETECT_CONSORTIUM_SECRET:
       RUSETECT_HASH_SALT:
       RUSETECT_WEBHOOK_SECRET:
@@ -56,3 +61,5 @@ services:
     environment: {REDIS_URL: "redis://redis:6379/0"}
     volumes: ["../data:/data:ro"]
     depends_on: [redis]
+volumes:
+  redis-data:

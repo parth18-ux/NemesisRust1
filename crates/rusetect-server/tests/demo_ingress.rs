@@ -31,6 +31,19 @@ async fn webhook(app: &axum::Router, id: &str) -> (StatusCode, Value) {
     call(app, "POST", "/api/v2/events/payment", body, &[("x-rusetect-timestamp", ts.to_string()), ("x-rusetect-signature", sig)]).await
 }
 
+/// A Redis server of this test's own, or None when redis-server is not installed.
+fn redis_server() -> Option<(std::process::Child, String)> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
+    let child = std::process::Command::new("redis-server").args(["--port", &port.to_string(), "--save", "", "--appendonly", "no"])
+        .stdout(std::process::Stdio::null()).spawn().ok()?;
+    let url = format!("redis://127.0.0.1:{port}/0");
+    let up = || redis::Client::open(url.as_str()).is_ok_and(|c| c.get_connection().is_ok());
+    while !up() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Some((child, url))
+}
+
 fn refused(r: &(StatusCode, Value)) -> bool {
     r.0 == StatusCode::FORBIDDEN && r.1["detail"]["code"] == rusetect_server::DEMO_INGRESS_REFUSED
 }
@@ -72,6 +85,19 @@ async fn demo_mode_refuses_real_ingress_and_keeps_demo_data() {
     // nothing reached the live store
     let live = call(&app, "GET", "/api/v2/live", Value::Null, &[]).await.1;
     assert!(!live.to_string().contains("t02-during"), "{live}");
+    // with a Redis store the demo's audit entries stay in this process all the same
+    if let Some((mut server, url)) = redis_server() {
+        let shared = rusetect_server::new_shared();
+        shared.state.lock().unwrap().live = rusetect_server::live::Live::redis(&url, "demo:").unwrap();
+        let demo = rusetect_server::build_app(shared.clone());
+        shared.state.lock().unwrap().desk.append(json!({"type": "note", "alert_id": "A1"}));
+        let log = call(&demo, "GET", "/api/v2/audit", Value::Null, &[]).await.1;
+        assert_eq!((&log["total"], &log["chain_valid"], &log["chain_signed"]), (&json!(1), &json!(true), &json!(false)), "{log}");
+        assert_eq!(call(&demo, "GET", "/api/health", Value::Null, &[]).await.1["audit"], json!({"stored": false, "unsaved": 0}));
+        let keys: Vec<String> = redis::cmd("KEYS").arg("*audit*").query(&mut redis::Client::open(url).unwrap().get_connection().unwrap()).unwrap();
+        server.kill().unwrap();
+        assert!(keys.is_empty(), "{keys:?}");
+    }
 
     // the demo publishes its supervisor key, so the AI configuration cannot be changed
     let r = call(&app, "PUT", "/api/v2/ai/config", json!({"revision": 0, "routes": {}}), &[("x-analyst-key", "demo-supervisor".into()), ("x-nonce", "t02-ai-config".into())]).await;

@@ -43,7 +43,8 @@ crc32fast.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 hex.workspace = true
-redis = { version = "0.27", default-features = false, features = ["tls-rustls", "tls-rustls-webpki-roots"] }
+# disable-client-setinfo: a new connection then sends nothing before live.rs has set its timeouts
+redis = { version = "0.27", default-features = false, features = ["tls-rustls", "tls-rustls-webpki-roots", "disable-client-setinfo"] }
 rustls-native-certs = "0.8"
 base64.workspace = true
 # evidence uploads (docs/EVIDENCE_UPLOADS.md): AES-256-GCM at rest, PDF page text for quote checks

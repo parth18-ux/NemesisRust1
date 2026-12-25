@@ -2,7 +2,7 @@
 // Ported from service/static/assets/js/reports.js. Every number shown comes from the API; a failed call is kept as a reason,
 // never replaced by a guess, and "Verified" / "Chain valid" appear only when the server says so.
 import {api} from "./api";
-import {caseLedger, fetchAudit, words, enc, type Audit} from "./cases";
+import {fetchAudit, words, enc, type Audit} from "./cases";
 import {money} from "./alerts";
 
 export type Settled<T = any> = {ok: T} | {err: string};
@@ -29,7 +29,8 @@ export function packVerdict(pack: Settled, v: Settled): Verdict {
 }
 export function chainVerdict(audit: Settled<Audit>): Verdict {
   const a = okOf(audit);
-  if (a?.chainValid === true) return {ok: true, text: `Chain valid: the entries appended since the last check verified (GET /api/v2/audit, chain_valid: true; the full chain of ${a.total} entries is verified by tests and verify_chain).`};
+  if (a?.chainValid === true) return {ok: true, text: `Chain valid: the server checked the hash of ${a.checked} entries and the link of each to the entry before it${a.signed ? ", and the signed end of every chain" : ""} (GET /api/v2/audit, chain_valid: true).`};
+  if (a?.chainValid === null) return {ok: false, text: `Not verified yet: the server has checked ${a.checked} of ${a.total} entries (GET /api/v2/audit, chain_valid: null). Load the report again.`};
   if (a) return {ok: false, text: "Not verified: GET /api/v2/audit answered chain_valid: false (an entry was changed or removed)."};
   return {ok: false, text: `Not verified: ${errOf(audit)}`};
 }
@@ -79,12 +80,6 @@ export function notesOf(inv: any, alerts: any[], packs: Settled[]): Note[] {
   if (inv.closure?.reason) notes.push({at: inv.closure.requested_at, who: inv.closure.requested_by, text: inv.closure.reason, where: "closure reason"});
   packs.forEach((p, i) => { for (const a of okOf(p)?.alert?.actions || []) if (a.note) notes.push({at: a.at || "", who: a.analyst, text: a.note, where: `alert ${alerts[i].alert_id}: ${words(a.action)}`}); });
   return notes;
-}
-
-/** The ledger rows of this case and its alerts (the case's own entries when the audit call failed). */
-export function reportLedger(audit: Settled<Audit>, inv: any, alerts: any[], own: any[]) {
-  const a = okOf(audit);
-  return a ? caseLedger(a.entries, inv.case_id, alerts.map((x) => x.alert_id)) : own;
 }
 
 /** "Download JSON" saves exactly the data the report shows. */

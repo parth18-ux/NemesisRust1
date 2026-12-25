@@ -1,9 +1,9 @@
 // The case workspace at #/investigations/{id}: header, narrative draft, linked alerts and their payments, the network excerpt (account
-// links), the merged timeline, the ledger history (paged GET /api/v2/audit), every case action (POST .../actions, a fresh X-Nonce
+// links), the merged timeline, the ledger history, every case action (POST .../actions, a fresh X-Nonce
 // each), comments and evidence. Closing takes two people: the requester's Approve and Reject are off, and the server enforces it too.
 import {useCallback, useEffect, useRef, useState, type FormEvent} from "react";
 import {api, getKey} from "../lib/api";
-import {CHAIN_NOTE, PRIOS, STAGES, actionBody, actorOf, caseLedger, closureGate, enc, entryText, fetchAudit, postAction, seedAccounts, shortTime, slaOf, timeline, voidLabel, voidedSeqs, words, type Audit, type Inv, type Me} from "../lib/cases";
+import {CHAIN_NOTE, PRIOS, STAGES, actionBody, actorOf, chainState, closureGate, enc, entryText, fetchAudit, ledgerKey, postAction, seedAccounts, shortTime, slaOf, timeline, voidLabel, voidReasons, words, type Audit, type Inv, type Me} from "../lib/cases";
 import {money} from "../lib/alerts";
 import {session, useMe} from "../lib/session";
 import {useStore} from "../lib/store";
@@ -136,8 +136,8 @@ export default function Case({id}: {id: string}) {
   const s = slaOf(inv);
   const ev = timeline(inv, alerts, txns, money);
   const seeds = seedAccounts(alerts);
-  const ledger = audit ? caseLedger(audit.entries, inv.case_id, alerts.map((a) => a.alert_id)) : d.auditEntries;
-  const voided = voidedSeqs(ledger);
+  const ledger = d.auditEntries;
+  const voided = voidReasons(ledger);
 
   return (
     <div className="ws">
@@ -158,7 +158,7 @@ export default function Case({id}: {id: string}) {
       <section className="card" aria-labelledby="ws-ai"><div className="card-h"><h2 id="ws-ai">Narrative draft (template)</h2>
         <a className="btn" href={`#/assistant/${enc(inv.case_id)}`}>Open on its own page</a>
         <a className="btn" id="ws-agent" href={`#/assistant?view=agent&case=${enc(inv.case_id)}`}>Run an agent investigation</a></div>
-        <NarrativePanel caseId={inv.case_id} onAccepted={async (saved) => { await load(); location.hash = `#/investigations/${enc(id)}?focus=ledger-${(saved.history || []).at(-1)?.ledger_seq}`; }} /></section>
+        <NarrativePanel caseId={inv.case_id} onAccepted={async (saved) => { await load(); location.hash = `#/investigations/${enc(id)}?focus=${ledgerKey(saved.history?.at(-1)?.ledger_seq, saved.history?.at(-1)?.ledger_hash)}`; }} /></section>
       <AiReports key={`ai-${inv.case_id}`} caseId={inv.case_id} me={who} />
       <div className="ws-grid">
         <div className="ws-col">
@@ -186,15 +186,15 @@ export default function Case({id}: {id: string}) {
                 <div>{e.link && <><a className="mono" href={e.link.href}>{e.link.label}</a> </>}{e.text}{e.voided && <> <span className="pill p-bad">{e.voided}</span></>}</div></li>))}</ul>
             <p className="src">Payments (payment time), ledger entries of the alerts, case actions and comments, merged by time.</p></section>
           <section className="card" aria-labelledby="ws-l"><div className="card-h"><h2 id="ws-l">Audit history</h2>
-            {audit && <span className={`pill ${audit.chainValid ? "p-ok" : "p-bad"}`}>ledger chain {audit.chainValid ? "valid" : "NOT valid"}</span>}</div>
+            {audit && <span className={`pill ${audit.chainValid ? "p-ok" : "p-bad"}`}>ledger {chainState(audit.chainValid)}</span>}</div>
             <div className="table-wrap"><table><thead><tr><th scope="col" className="r">Seq</th><th scope="col">Time (UTC)</th><th scope="col">Analyst</th><th scope="col">Action</th>
               <th scope="col">Status</th><th scope="col">Hash</th></tr></thead>
               <tbody>{ledger.map((e) => (
-                <tr key={e.seq} data-focus={`ledger-${e.seq}`}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{actorOf(e) ?? <span className="muted">system</span>}</td>
+                <tr key={e.hash} data-focus={ledgerKey(e.seq, e.hash)}><td className="r num">{e.seq}</td><td className="mono small">{shortTime(e.at)}</td><td>{actorOf(e) ?? <span className="muted">system</span>}</td>
                   <td>{entryText(e)}{!e.case_id && <> <span className="small muted mono">{e.alert_id}</span></>}</td>
-                  <td>{words(e.status ?? e.decision ?? "")}{voidLabel(voided, e.seq) && <> <span className="pill p-bad">{voidLabel(voided, e.seq)}</span></>}</td>
+                  <td>{words(e.status ?? e.decision ?? "")}{voidLabel(voided, e) && <> <span className="pill p-bad">{voidLabel(voided, e)}</span></>}</td>
                   <td className="mono small" title={e.hash}>{String(e.hash).slice(0, 16)}…</td></tr>))}</tbody></table></div>
-            <p className="src">{d.auditSource}{audit ? "; the case's entries and its alerts' entries, from GET /api/v2/audit" : ""}. {audit && CHAIN_NOTE} Comment and reason texts enter the ledger as SHA-256 hashes.</p></section>
+            <p className="src">{d.auditSource}. {audit && CHAIN_NOTE} Comment and reason texts enter the ledger as SHA-256 hashes.</p></section>
         </div>
         <div className="ws-col">
           <section className="card" aria-labelledby="ws-x"><div className="card-h"><h2 id="ws-x">Actions</h2></div>

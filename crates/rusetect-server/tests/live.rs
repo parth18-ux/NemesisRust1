@@ -1629,7 +1629,10 @@ async fn an_identical_retry_on_another_instance_voids_the_lost_write_back() {
     get(&a, &format!("/api/v2/alerts/{aid}/evidence")).await;
     assert_eq!(stored_version(&mut con, "ir:", &aid), v + 1);
     assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1, "one stored action, one standing entry");
-    assert_eq!(voids_of(&sa, &aid)[0]["reason"], rusetect_server::live::WRITE_BACK_NOT_APPLIED);
+    let void = voids_of(&sa, &aid)[0].clone();
+    assert_eq!(void["reason"], rusetect_server::live::WRITE_BACK_NOT_APPLIED);
+    let pack = get(&b, &format!("/api/v2/alerts/{aid}/evidence")).await;
+    assert_eq!((&pack["voided_hashes"], &pack["voided_seqs"]), (&void["voids"], &void["voided_seqs"]), "b's pack shows a's lost action as voided, and not its own with the same seq");
     let stored: Value = serde_json::from_str(&redis::cmd("HGET").arg("ir:live:alerts").arg(&aid).query::<String>(&mut con).unwrap()).unwrap();
     assert!(stored["actions"][v]["id"].is_string() && body["actions"][v]["id"] == stored["actions"][v]["id"], "the 200 body is the alert as stored, action id included");
 }
@@ -1648,4 +1651,495 @@ async fn a_resent_write_back_that_already_landed_succeeds() {
     assert_eq!(stored_version(&mut con, "rs:", &aid), v + 1);
     assert!(voids_of(&sa, &aid).is_empty());
     assert_eq!(actions_logged(&sa, &aid) + actions_logged(&sb, &aid), 1);
+}
+
+// ---------------------------------------------------------------- the stored audit log (src/audit.rs)
+
+/// An instance on `url` with a signing key of its own (not one made up for the process).
+fn signed_instance(url: &str, px: &str) -> (axum::Router, rusetect_server::AppRef) {
+    let (app, shared) = app();
+    {
+        let mut s = shared.state.lock().unwrap();
+        s.live = rusetect_server::live::Live::redis(url, px).unwrap();
+        s.signer.ephemeral = false;
+    }
+    (app, shared)
+}
+
+/// Another process on the same store with the same signing key.
+fn restarted(url: &str, px: &str, old: &rusetect_server::AppRef) -> (axum::Router, rusetect_server::AppRef) {
+    let (app, shared) = signed_instance(url, px);
+    let signer = old.state.lock().unwrap().signer.clone();
+    shared.state.lock().unwrap().signer = signer;
+    (app, shared)
+}
+
+fn note(shared: &rusetect_server::AppRef, from: usize, n: usize) {
+    let mut s = shared.state.lock().unwrap();
+    for i in from..from + n {
+        s.desk.append(json!({"type": "note", "alert_id": format!("N{}", i % 3), "i": i}));
+    }
+}
+
+/// The stored entries, in the order stored.
+fn stored_audit(con: &mut redis::Connection, px: &str) -> Vec<Value> {
+    let mut log: Vec<(usize, String)> = redis::cmd("HGETALL").arg(format!("{px}audit:log")).query(con).unwrap();
+    log.sort();
+    assert_eq!(log.iter().map(|x| x.0).collect::<Vec<_>>(), (1..=log.len()).collect::<Vec<_>>(), "places have no gap");
+    log.iter().map(|x| serde_json::from_str(&x.1).unwrap()).collect()
+}
+
+async fn audit(app: &axum::Router) -> Value {
+    get(app, "/api/v2/audit").await
+}
+
+#[tokio::test]
+async fn the_audit_log_survives_a_restart_and_is_shared_by_every_instance() {
+    let Some(r) = redis_server() else { return };
+    let (a, sa) = signed_instance(&r.1, "au:");
+    let (b, sb) = restarted(&r.1, "au:", &sa);
+    let aid = blocked_event(&a, "aua").await["alert_id"].as_str().unwrap().to_string();
+    blocked_event(&b, "aub").await;
+    let hold = Request::builder().method("POST").uri("/api/v2/investigations").header("content-type", "application/json")
+        .header("x-analyst-key", "demo-analyst-1").header("x-nonce", "nonce-au-case").body(Body::from(json!({"title": "ring", "alert_ids": [aid]}).to_string())).unwrap();
+    let (st, case) = status_of(&a, hold).await;
+    assert_eq!(st, StatusCode::OK, "{case}");
+    assert_eq!(status_of(&b, review(&aid, "demo-analyst-2", "hold", "nonce-au-hold")).await.0, StatusCode::OK);
+    let paths = [format!("/api/v2/alerts/{aid}/evidence"), "/api/v2/transactions/aua-2".into(), format!("/api/v2/investigations/{}", case["case_id"].as_str().unwrap())];
+    let read = |app: axum::Router| { let paths = paths.clone(); async move { [get(&app, &paths[0]).await, get(&app, &paths[1]).await, get(&app, &paths[2]).await] } };
+    let seen = read(a.clone()).await;
+    let types = |v: &Value| v.as_array().unwrap().iter().map(|e| e["type"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let entries = &seen[0]["audit_entries"];
+    assert!(types(entries).ends_with(&["live_decision".into(), "analyst_action".into()]), "a's decision, then b's review: {entries}");
+    assert_ne!(entries[0]["chain"], entries.as_array().unwrap().last().unwrap()["chain"], "each process run writes its own chain");
+    assert_eq!(seen[0]["linked_alerts"].as_array().unwrap().len(), 3, "every other alert of a and b pays the same payee: {}", seen[0]);
+    assert!(types(&seen[1]["timeline"]).contains(&"analyst_action".into()) && types(&seen[2]["audit_entries"]) == ["alert_opened", "live_decision", "case_event", "analyst_action"], "{seen:?}");
+    let log = audit(&a).await;
+    assert_eq!((&log["chain_valid"], &log["chain_signed"], &log["chain_checked"]), (&json!(true), &json!(true), &log["total"]), "{log}");
+    assert_eq!(log["total"], stored_audit(&mut redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap(), "au:").len());
+    drop((a, b, sb));
+    // a new process on the same store: the same log, evidence pack (and its hash), timeline and case page
+    let (c, _) = restarted(&r.1, "au:", &sa);
+    let after = read(c.clone()).await;
+    assert_eq!(after[0]["pack_hash"], seen[0]["pack_hash"]);
+    assert_eq!(after, seen);
+    assert_eq!(audit(&c).await, log);
+    let verify = json!({"signed_fields": {"pack_hash": seen[0]["pack_hash"], "alert_id": aid}, "signature": seen[0]["signature"]["signature"]});
+    assert_eq!(post(&c, "/api/v2/verify", verify).await["valid"], true);
+}
+
+/// More entries than one batch, from two processes: stored in order, checked whole, and paged with `before`.
+#[tokio::test]
+async fn audit_pages_cover_every_process_and_what_is_not_stored_yet() {
+    let Some(r) = redis_server() else { return };
+    let ln = link(&r).await;
+    let (a, sa) = signed_instance(&ln.1, "pg:");
+    let (b, sb) = restarted(&r.1, "pg:", &sa);
+    note(&sa, 0, 1203);
+    get(&a, "/api/health").await;
+    note(&sb, 0, 5);
+    get(&b, "/api/health").await;
+    note(&sa, 1203, 2);
+    let page = |before: u64| { let b = b.clone(); async move { get(&b, &format!("/api/v2/audit?limit=100&before={before}")).await } };
+    let first = page(1 << 40).await;
+    let mut total = first["total"].as_u64().unwrap();
+    if total == 1208 {
+        get(&a, "/api/health").await; // a had not stored its last two yet
+        total = page(1 << 40).await["total"].as_u64().unwrap();
+    }
+    assert_eq!((total, &first["chain_valid"]), (1210, &json!(true)));
+    let (mut before, mut all) = (Some(total + 1), vec![]);
+    while let Some(n) = before {
+        let p = page(n).await;
+        all.splice(0..0, p["entries"].as_array().unwrap().clone());
+        before = p["next"].as_u64();
+    }
+    assert_eq!(all, stored_audit(&mut redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap(), "pg:"), "every page once, in the order stored");
+    // the store is down: what a appends is answered for, counted, and read back once the store is there again
+    ln.set(2);
+    note(&sa, 1205, 3);
+    let (st, _) = status_of(&a, Request::builder().method("POST").uri("/api/v2/message").header("content-type", "application/json")
+        .body(Body::from(json!({"text": "hello"}).to_string())).unwrap()).await;
+    assert_eq!(st, StatusCode::OK, "the answer of a route that needs no store does not change");
+    assert_eq!(get(&a, "/api/health").await["audit"], json!({"stored": true, "unsaved": 3}));
+    ln.set(0);
+    // no request of a needed: the sweep stores them
+    let unsaved = || { let s = sa.state.lock().unwrap(); s.desk.log.len() - s.desk.saved };
+    for _ in 0..200 {
+        if unsaved() == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(unsaved(), 0);
+    let last = audit(&b).await;
+    assert_eq!((&last["total"], &last["chain_valid"]), (&json!(1213), &json!(true)), "{}", last["entries"][199]);
+}
+
+/// The entries land but the reply is lost, and an index key of the wrong type refuses a write: nothing is stored twice,
+/// nothing is stored in part, and nothing is lost.
+#[tokio::test]
+async fn a_lost_audit_reply_or_a_refused_write_neither_duplicates_nor_loses_entries() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let ln = link(&r).await;
+    let (a, sa) = signed_instance(&ln.1, "lr:");
+    for i in 0..6 {
+        ln.set(if i % 2 == 0 { 3 } else { 0 });
+        note(&sa, i, 1);
+        get(&a, "/api/health").await;
+    }
+    ln.set(0);
+    get(&a, "/api/health").await;
+    redis::pipe().cmd("RENAME").arg("lr:audit:by").arg("lr:kept").cmd("SET").arg("lr:audit:by").arg("x").query::<()>(&mut con).unwrap();
+    note(&sa, 6, 1);
+    let health = get(&a, "/api/health").await;
+    assert_eq!((&health["audit"]["unsaved"], stored_audit(&mut con, "lr:").len()), (&json!(1), 6), "{health}");
+    redis::cmd("RENAME").arg("lr:kept").arg("lr:audit:by").query::<()>(&mut con).unwrap();
+    note(&sa, 7, 1);
+    status_of(&a, Request::builder().method("POST").uri("/api/v2/none").body(Body::empty()).unwrap()).await;
+    let order: Vec<u64> = stored_audit(&mut con, "lr:").iter().map(|e| e["i"].as_u64().unwrap()).collect();
+    assert_eq!(order, (0..8).collect::<Vec<_>>());
+    assert_eq!(audit(&a).await["chain_valid"], true);
+    // the store came back without its newest entries (a failover): the process that wrote them writes them again
+    redis::cmd("DEL").arg("lr:audit:log").arg("lr:audit:n").arg("lr:audit:by").arg("lr:audit:heads").query::<()>(&mut con).unwrap();
+    assert_eq!(audit(&a).await["chain_valid"], false, "entries it had confirmed are gone");
+    note(&sa, 8, 1);
+    get(&a, "/api/health").await;
+    rusetect_server::audit::recheck_now(&sa);
+    assert_eq!((stored_audit(&mut con, "lr:").len(), &audit(&a).await["chain_valid"]), (9, &json!(true)));
+}
+
+/// Someone who can write to Redis but has no signing key: every edit, deletion or truncation below is seen by a server
+/// that had already checked the entry and by one started afterwards.
+#[tokio::test]
+async fn a_changed_audit_store_is_not_valid() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    // rewrites the store: the entries as `f` leaves them (at new places, indexed), the heads as `g` leaves them
+    fn rewrite(con: &mut redis::Connection, px: &str, f: impl Fn(&mut Vec<Value>), g: impl Fn(&mut Vec<(String, Value)>, &[Value])) {
+        let mut log = stored_audit(con, px);
+        f(&mut log);
+        let heads: Vec<(String, String)> = redis::cmd("HGETALL").arg(format!("{px}audit:heads")).query(con).unwrap();
+        let mut heads: Vec<(String, Value)> = heads.into_iter().map(|(c, h)| (c, serde_json::from_str(&h).unwrap())).collect();
+        g(&mut heads, &log);
+        let mut by: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        let mut p = redis::pipe();
+        for k in ["log", "n", "by", "heads"] {
+            p.cmd("DEL").arg(format!("{px}audit:{k}")).ignore();
+        }
+        for (i, e) in log.iter().enumerate() {
+            p.cmd("HSET").arg(format!("{px}audit:log")).arg(i + 1).arg(e.to_string()).ignore();
+            by.entry(format!("alert_id:{}", e["alert_id"].as_str().unwrap())).or_default().push((i + 1).to_string());
+        }
+        for (k, v) in by {
+            p.cmd("HSET").arg(format!("{px}audit:by")).arg(k).arg(v.join(",")).ignore();
+        }
+        for (c, h) in &heads {
+            p.cmd("HSET").arg(format!("{px}audit:heads")).arg(c).arg(h.to_string()).ignore();
+        }
+        p.cmd("SET").arg(format!("{px}audit:n")).arg(log.len()).ignore();
+        p.query::<()>(con).unwrap();
+    }
+    // hash the chain of the last entry again after an edit, and name its new end in the head, still signed for the old one
+    fn rehash(log: &mut [Value]) {
+        let chain = log.last().unwrap()["chain"].clone();
+        let mut prev = json!("0".repeat(64));
+        for e in log.iter_mut().filter(|e| e["chain"] == chain) {
+            let o = e.as_object_mut().unwrap();
+            o.insert("prev".into(), prev);
+            o.shift_remove("hash");
+            let h = rusetect::review::hash_obj(e);
+            e["hash"] = json!(h);
+            prev = json!(h);
+        }
+    }
+    fn follow(heads: &mut [(String, Value)], log: &[Value]) {
+        for (c, h) in heads {
+            let last = log.iter().rfind(|e| e["chain"] == *c.as_str()).unwrap();
+            (h["seq"], h["hash"]) = (last["seq"].clone(), last["hash"].clone());
+        }
+    }
+    type Change = fn(&mut redis::Connection, &str);
+    let changes: [(&str, Change); 9] = [
+        ("nothing", |con, px| rewrite(con, px, |_| {}, |_, _| {})),
+        ("an entry edited", |con, px| rewrite(con, px, |l| l[1]["i"] = json!(99), |_, _| {})),
+        ("an entry edited and its chain hashed again", |con, px| rewrite(con, px, |l| { l[5]["i"] = json!(99); rehash(l) }, |h, l| follow(h, l))),
+        ("an entry deleted", |con, px| rewrite(con, px, |l| { l.remove(1); }, |_, _| {})),
+        ("the newest entry deleted", |con, px| rewrite(con, px, |l| { l.pop(); }, |h, l| follow(h, l))),
+        ("the entries of one process deleted", |con, px| rewrite(con, px, |l| { l.drain(..3); }, |h, l| h.retain(|(c, _)| l.iter().any(|e| e["chain"] == c.as_str())))),
+        ("an entry deleted from the hash", |con, px| redis::cmd("HDEL").arg(format!("{px}audit:log")).arg(2).query::<()>(con).unwrap()),
+        ("an entry taken out of the index", |con, px| redis::cmd("HDEL").arg(format!("{px}audit:by")).arg("alert_id:N1").query::<()>(con).unwrap()),
+        ("a head deleted", |con, px| { let k = format!("{px}audit:heads"); let c: Vec<String> = redis::cmd("HKEYS").arg(&k).query(con).unwrap(); redis::cmd("HDEL").arg(k).arg(&c[0]).query::<()>(con).unwrap() }),
+    ];
+    let (a, sa) = signed_instance(&r.1, "tm:");
+    let ((b, sb), (c, sc)) = (restarted(&r.1, "tm:", &sa), restarted(&r.1, "tm:", &sa));
+    // a server process as it starts, on the store under `px`
+    let start = |shared: &rusetect_server::AppRef, px: &str| {
+        let mut s = shared.state.lock().unwrap();
+        s.desk.reset();
+        s.live = rusetect_server::live::Live::redis(&r.1, px).unwrap();
+    };
+    for (i, (what, change)) in changes.iter().enumerate() {
+        let px = format!("tm{i}:");
+        start(&sa, &px);
+        note(&sa, 0, 3);
+        get(&a, "/api/health").await;
+        start(&sb, &px);
+        note(&sb, 3, 3);
+        get(&b, "/api/health").await;
+        assert_eq!((&audit(&a).await["chain_valid"], &audit(&b).await["chain_valid"]), (&json!(true), &json!(true)));
+        change(&mut con, &px);
+        start(&sc, &px);
+        for (who, app) in [("which checked it before", &a), ("started afterwards", &c)] {
+            for _ in 0..2 {
+                assert_eq!(audit(app).await["chain_valid"], *what == "nothing", "{what}, on a server {who}");
+                rusetect_server::audit::recheck_now(if who.starts_with("started") { &sc } else { &sa });
+            }
+        }
+    }
+}
+
+/// A chain signed with the old key and one signed with the new key are both good while the old public key is configured;
+/// a head nobody signed is not.
+#[tokio::test]
+async fn audit_heads_signed_with_an_earlier_key_still_verify() {
+    let Some(r) = redis_server() else { return };
+    let (a, sa) = signed_instance(&r.1, "kr:");
+    note(&sa, 0, 1);
+    get(&a, "/api/health").await;
+    let old = sa.state.lock().unwrap().signer.public_b64.clone();
+    let (b, sb) = signed_instance(&r.1, "kr:");
+    note(&sb, 1, 1);
+    get(&b, "/api/health").await;
+    assert_eq!(audit(&b).await["chain_valid"], false, "the old key is not known");
+    sb.state.lock().unwrap().signer.previous = vec![old];
+    rusetect_server::audit::recheck_now(&sb);
+    assert_eq!(audit(&b).await["chain_valid"], true);
+    let (c, _, _) = redis_instance(&r, "kr:");
+    let seen = audit(&c).await;
+    assert_eq!((&seen["chain_valid"], &seen["chain_signed"]), (&json!(true), &json!(false)), "without a key of its own it checks hashes only, and says so");
+    let (_, sd, _) = redis_instance(&r, "kr:");
+    let d = rusetect_server::build_app(sd.clone());
+    note(&sd, 2, 1);
+    get(&d, "/api/health").await;
+    assert_eq!(audit(&b).await["chain_valid"], false, "a chain without a signature");
+}
+
+/// A store that accepts connections and never answers: a request waits for it once and for a limited time, the next ones
+/// and /api/health not at all, and the entries still wait to be stored.
+#[test]
+fn a_store_that_never_answers_does_not_stop_the_server() {
+    // a runtime that is not waited for: a server blocked for ever must fail this test, not hang it
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let r = rt.block_on(rt.spawn(never_answers()));
+    rt.shutdown_background();
+    r.unwrap();
+}
+
+async fn never_answers() {
+    let hung = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("redis://:secret@{}/1", hung.local_addr().unwrap());
+    std::thread::spawn(move || hung.incoming().collect::<Vec<_>>());
+    let (app, shared) = signed_instance(&url, "hg:");
+    note(&shared, 0, 1);
+    let verify = |app: axum::Router| async move {
+        let t = std::time::Instant::now();
+        tokio::time::timeout(std::time::Duration::from_secs(20), post(&app, "/api/v2/verify", json!({"signed_fields": {}, "signature": "AA=="}))).await.expect("answered");
+        t.elapsed().as_secs_f64()
+    };
+    let first: Vec<_> = (0..30).map(|_| tokio::spawn(verify(app.clone()))).collect();
+    for t in first {
+        let waited = t.await.unwrap();
+        assert!(waited < 7.0, "one time limit at most: {waited}");
+    }
+    // the store counts as down when the first attempt ends, a moment after the limit (it also loads the scoring engine)
+    let t = std::time::Instant::now();
+    while t.elapsed().as_secs() < 3 && get(&app, "/api/health").await["store"]["reachable"] != false {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    for _ in 0..12 {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await; // the sweep tries in the meantime
+        let waited = verify(app.clone()).await;
+        assert!(waited < 1.0, "a store known to be down is not asked by requests: {waited}");
+    }
+    let t = std::time::Instant::now();
+    let health = get(&app, "/api/health").await;
+    assert!(t.elapsed().as_secs_f64() < 1.0);
+    assert_eq!((&health["audit"]["unsaved"], &health["ready"]), (&json!(1), &json!(false)));
+}
+
+/// The connection logs in and selects the database of the URL (live.rs does it, not the redis crate).
+#[tokio::test]
+async fn the_store_is_reached_with_the_password_and_database_of_its_url() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    redis::cmd("CONFIG").arg("SET").arg("requirepass").arg("pw").query::<()>(&mut con).unwrap();
+    redis::cmd("SELECT").arg(2).query::<()>(&mut con).unwrap();
+    let host = r.1.trim_start_matches("redis://").trim_end_matches("/0");
+    for (i, (url, works)) in [(format!("redis://:pw@{host}/2"), true), (format!("redis://default:pw@{host}/2"), true), (format!("redis://:no@{host}/2"), false)].iter().enumerate() {
+        let (app, shared) = signed_instance(url, &format!("pw{i}:"));
+        note(&shared, 0, 1);
+        get(&app, "/api/health").await;
+        assert_eq!(get(&app, "/api/health").await["audit"]["unsaved"], json!(!works as u8), "{i}");
+        assert_eq!(redis::cmd("HLEN").arg(format!("pw{i}:audit:log")).query::<u8>(&mut con).unwrap(), *works as u8, "{i}");
+    }
+}
+
+/// The server binary: an entry that waits (here because the store was away for a moment) is stored on a normal stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_signal_stores_the_entries_that_wait() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    for signal in ["TERM", "INT"] {
+        let ln = link(&r).await;
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let base = format!("http://127.0.0.1:{port}/api");
+        let prefix = format!("st{signal}:");
+        let mut server = Command::new(env!("CARGO_BIN_EXE_rusetect-server")).args(["--host", "127.0.0.1", "--port", &port.to_string()])
+            .env_remove("RUSETECT_DEMO").env("RUSETECT_ANALYST_KEYS", r#"{"analyst-key-0123456789": {"analyst": "asha", "role": "analyst"}}"#)
+            .env("RUSETECT_SIGNING_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=").env("RUSETECT_CONSORTIUM_SECRET", "test-consortium-secret")
+            .env("RUSETECT_HASH_SALT", "test-hash-salt").env("REDIS_URL", &ln.1).env("RUSETECT_REDIS_PREFIX", &prefix)
+            .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let health = || { let q = http.get(format!("{base}/health")).send(); async { Some(q.await.ok()?.json::<Value>().await.unwrap()) } };
+        let mut up = false;
+        for _ in 0..400 {
+            up = health().await.is_some();
+            if up {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(up, "the server started");
+        ln.set(2);
+        let payment = json!({"timestamp": "2022-09-09 10:00", "from_bank": "070", "from_account": "ST1", "to_bank": "011", "to_account": "ST2",
+                             "amount_paid": 9300, "payment_format": "ACH", "consent": true, "message": "The finance office has revised the vendor details. Please remit the balance to the replacement beneficiary ahead of the afternoon cutoff. Call 9876543210 or pay vendor.new@ybl."});
+        let q = http.post(format!("{base}/v2/assess")).header("x-analyst-key", "analyst-key-0123456789").json(&payment).send().await.unwrap();
+        assert_eq!(q.status(), 200, "{}", q.text().await.unwrap());
+        let waiting = health().await.unwrap()["audit"]["unsaved"].as_u64().unwrap();
+        assert!(waiting > 0, "the assessment opened an alert");
+        // the store answers again only after the first try of the stopping server
+        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(700)).await; ln.set(0); });
+        assert!(Command::new("kill").args([&format!("-{signal}"), &server.id().to_string()]).status().unwrap().success());
+        let t = std::time::Instant::now();
+        while server.try_wait().unwrap().is_none() {
+            if t.elapsed().as_secs() > 10 {
+                let _ = server.kill();
+                panic!("{signal}: still running after 10 s");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(redis::cmd("HLEN").arg(format!("{prefix}audit:log")).query::<u64>(&mut con).unwrap(), waiting, "SIG{signal}");
+    }
+}
+
+/// Alert numbers of /v2/assess are per process: they are not in the pack of a live alert, so every instance signs the
+/// same pack. An entry changed in Redis is left out of the pack, and the pack names its place.
+#[tokio::test]
+async fn an_evidence_pack_holds_only_what_the_store_holds_unchanged() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (a, sa) = signed_instance(&r.1, "ep:");
+    let (b, sb) = restarted(&r.1, "ep:", &sa);
+    let aid = blocked_event(&a, "epa").await["alert_id"].as_str().unwrap().to_string();
+    assert_eq!(status_of(&a, review(&aid, "demo-analyst-1", "hold", "nonce-ep-hold")).await.0, StatusCode::OK);
+    let path = format!("/api/v2/alerts/{aid}/evidence");
+    let first = get(&b, &path).await;
+    {
+        let mut s = sa.state.lock().unwrap();
+        let own = json!({"alert_id": "A00001", "status": "open", "payment": s.desk.alerts[&aid]["payment"], "actions": []});
+        s.desk.alerts.insert("A00001".into(), own);
+    }
+    let pack = get(&a, &path).await;
+    assert_eq!((&pack["pack_hash"], &pack["linked_alerts"]), (&first["pack_hash"], &first["linked_alerts"]), "an alert only a has changes nothing");
+    assert!(!pack["linked_alerts"].as_array().unwrap().is_empty() && pack.get("refused_audit_entries").is_none(), "{pack}");
+    drop(sb);
+    let log = stored_audit(&mut con, "ep:");
+    let of = |t: &str| log.iter().rposition(|e| e["type"] == t && e["alert_id"] == *aid).unwrap();
+    let (held, decided) = (of("analyst_action"), of("live_decision"));
+    let mut edited = log[held].clone();
+    edited["action"] = json!("release");
+    // one entry edited, one renamed to another alert: neither is in the pack, and neither goes unnoticed
+    let mut moved = log[decided].clone();
+    moved["alert_id"] = json!("L999");
+    for (i, e) in [(held, edited), (decided, moved)] {
+        redis::cmd("HSET").arg("ep:audit:log").arg(i + 1).arg(e.to_string()).query::<()>(&mut con).unwrap();
+    }
+    let pack = get(&b, &path).await;
+    assert_eq!(pack["refused_audit_entries"], json!([decided + 1, held + 1]), "{pack}");
+    assert_eq!(pack["audit_entries"].as_array().unwrap().len() + 2, first["audit_entries"].as_array().unwrap().len());
+    assert_ne!(pack["pack_hash"], first["pack_hash"]);
+    let draft = get(&b, &format!("/api/v2/alerts/{aid}/str")).await;
+    assert!(draft["summary"].as_str().unwrap().ends_with(" 2 audit log entries about this alert were changed or removed in the store and are not in the evidence pack."), "{draft}");
+}
+
+/// A bad log is not read again for every call: within a minute the answer comes from memory.
+#[tokio::test]
+async fn a_bad_audit_log_is_read_again_once_a_minute_at_most() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (a, sa) = signed_instance(&r.1, "bd:");
+    note(&sa, 0, 3);
+    get(&a, "/api/health").await;
+    let good = stored_audit(&mut con, "bd:")[1].to_string();
+    let mut put = |v: &str| redis::cmd("HSET").arg("bd:audit:log").arg(2).arg(v).query::<()>(&mut con).unwrap();
+    put(&good.replace("\"i\":1", "\"i\":9"));
+    let first = audit(&a).await;
+    assert_eq!((&first["chain_valid"], &first["chain_checked"]), (&json!(false), &json!(1)));
+    put(&good);
+    note(&sa, 3, 1);
+    get(&a, "/api/health").await;
+    let kept = audit(&a).await;
+    assert_eq!((&kept["chain_valid"], &kept["chain_checked"], &kept["total"]), (&json!(false), &json!(1), &json!(4)), "the verdict is kept, the page is current");
+    assert_eq!(kept["entries"].as_array().unwrap().len(), 4);
+    rusetect_server::audit::recheck_now(&sa);
+    assert_eq!(audit(&a).await["chain_valid"], true);
+}
+
+/// Redis comes back without its newest entries (a failover). Running processes store theirs again and the log is valid for
+/// them too, not only for a process started later. An entry of a process that is gone stays missed by those that read it.
+#[tokio::test]
+async fn running_instances_check_the_log_again_after_a_failover() {
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (a, sa) = signed_instance(&r.1, "fo:");
+    let (b, sb) = restarted(&r.1, "fo:", &sa);
+    let copy = |con: &mut redis::Connection, from: &str, to: &str| {
+        for k in ["log", "n", "by", "heads"] {
+            redis::cmd("COPY").arg(format!("{from}audit:{k}")).arg(format!("{to}audit:{k}")).arg("REPLACE").query::<()>(con).unwrap();
+        }
+    };
+    let store = |app: &axum::Router, s: &rusetect_server::AppRef, from, n| { note(s, from, n); let app = app.clone(); async move { get(&app, "/api/health").await } };
+    let valid = |app: &axum::Router| { let app = app.clone(); async move { audit(&app).await["chain_valid"].clone() } };
+    store(&a, &sa, 0, 3).await;
+    store(&b, &sb, 3, 3).await;
+    copy(&mut con, "fo:", "old:");
+    store(&a, &sa, 6, 2).await;
+    store(&b, &sb, 8, 2).await;
+    assert_eq!((valid(&a).await, valid(&b).await), (json!(true), json!(true)));
+    copy(&mut con, "old:", "fo:");
+    store(&b, &sb, 10, 1).await;
+    for _ in 0..2 {
+        assert_eq!((valid(&a).await, valid(&b).await), (json!(false), json!(false)), "a has not stored its two again");
+    }
+    store(&a, &sa, 11, 1).await;
+    rusetect_server::audit::recheck_now(&sa);
+    rusetect_server::audit::recheck_now(&sb);
+    assert_eq!(stored_audit(&mut con, "fo:").len(), 12);
+    for _ in 0..2 {
+        assert_eq!((valid(&a).await, valid(&b).await), (json!(true), json!(true)));
+    }
+    // a third process stores one entry and ends, and that entry is lost
+    copy(&mut con, "fo:", "old:");
+    let (c, sc) = restarted(&r.1, "fo:", &sa);
+    store(&c, &sc, 12, 1).await;
+    drop((c, sc));
+    assert_eq!(valid(&a).await, true);
+    copy(&mut con, "old:", "fo:");
+    store(&a, &sa, 13, 1).await;
+    for _ in 0..2 {
+        rusetect_server::audit::recheck_now(&sa);
+        assert_eq!(valid(&a).await, false, "nobody stores that entry again");
+    }
 }

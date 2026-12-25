@@ -118,6 +118,8 @@ def counts(port):
         "sequence": int(redis(port, "GET", "restore:live:seq")),
         "ledger": int(redis(port, "LLEN", "restore:live:ledger")),
         "alerts": int(redis(port, "HLEN", "restore:live:alerts")),
+        "audit_entries": int(redis(port, "HLEN", "restore:audit:log")),
+        "audit_chains": int(redis(port, "HLEN", "restore:audit:heads")),
     }
 
 
@@ -175,8 +177,6 @@ def drill(binary, number, scratch):
         first_log = str(scratch / "first.jsonl")
         first = sender(str(payments), base + "/api/v2/events/payment", env, first_log)
         require(first["accepted"] == number and first["failed"] == 0, "fixture ingest was incomplete")
-        original = counts(source_port)
-        require(original["sequence"] == original["ledger"] == number, "incomplete Redis decision ledger")
         bind = {"key": viewer}
         original_feed = call(base, "/api/v2/live", **bind)["events"]
         alerts = call(base, "/api/v2/alerts?limit=1", **bind)["alerts"]
@@ -193,7 +193,12 @@ def drill(binary, number, scratch):
         original_pack = call(base, evidence_path, **bind)
         verify(base, alert_id, original_pack)
         original_audit = call(base, "/api/v2/audit", **bind)
-        require(original_audit["chain_valid"] and original_pack["audit_entries"], "source process audit is missing")
+        require(original_audit["chain_valid"] and original_audit["chain_signed"] and original_pack["audit_entries"],
+                "source audit log is missing or not signed")
+        original = counts(source_port)
+        require(original["sequence"] == original["ledger"] == number, "incomplete Redis decision ledger")
+        require(original["audit_entries"] == original_audit["total"] and original["audit_chains"] == 1,
+                "an audit entry was answered for but not stored")
         public_key = call(base, "/api/v2/keys/public")
         require(not public_key["ephemeral"], "the signing identity is ephemeral")
         require(redis(source_port, "SAVE") == "OK", "Redis snapshot failed")
@@ -210,8 +215,9 @@ def drill(binary, number, scratch):
         verify(base, alert_id, original_pack)
         restored_pack = call(base, evidence_path, key=viewer)
         verify(base, alert_id, restored_pack)
-        require(restored_pack["alert"] == original_pack["alert"], "RESTORE changed the alert or its actions")
+        require(restored_pack == original_pack, "RESTORE changed the evidence pack")
         restored_audit = call(base, "/api/v2/audit", key=viewer)
+        require(restored_audit == original_audit, "RESTORE changed the audit log or it no longer verifies")
         second_log = str(scratch / "second.jsonl")
         replay = sender(str(payments), base + "/api/v2/events/payment", env, second_log)
         require(replay["replayed"] == number and replay["accepted"] == replay["failed"] == 0,
@@ -224,13 +230,15 @@ def drill(binary, number, scratch):
         require(counts(restore_port) == original, "replay changed durable record counts")
 
     return {
-        "server_revision": subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip(),
+        # "-dirty" after the commit when the tree had changes that no commit holds
+        "server_revision": subprocess.check_output(
+            ["git", "-C", ROOT, "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"], text=True).strip(),
         "pass": True, "fixture_payments": number, "durable_records": original,
         "snapshot_sha256": snapshot_hash, "store": redis_version(), "replayed": replay["replayed"],
         "authorization": {"anonymous_evidence": 401, "viewer_review": 403},
         "signing_identity_preserved": True, "original_and_restored_signatures_verify": True,
-        "alert_and_analyst_action_preserved": True, "app_audit_entries_before": len(original_audit["entries"]),
-        "app_audit_entries_after": len(restored_audit["entries"]),
+        "alert_and_analyst_action_preserved": True, "app_audit_entries_before": original_audit["total"],
+        "app_audit_entries_after": restored_audit["total"], "audit_chain_valid_after": restored_audit["chain_valid"],
         "evidence_audit_entries_before": len(original_pack["audit_entries"]),
         "evidence_audit_entries_after": len(restored_pack["audit_entries"]),
         "regenerated_pack_hash_unchanged": original_pack["pack_hash"] == restored_pack["pack_hash"],
