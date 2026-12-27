@@ -1,8 +1,9 @@
-// Right pane. A React section lists the result files it cites (numbered, with the keys read from each); a legacy section lists
-// the source captions it drew into #main, since its modules cite their endpoint under each figure.
+// The sources panel of every page. A page with result files lists them (numbered, with what each holds and the fields read from it);
+// any other lists the source captions in its #main, each under the name of the panel it belongs to.
 import {useEffect, useMemo, useState} from "react";
 import type {Fact} from "../lib/facts";
 import * as o from "../lib/opsFacts";
+import {sourceName} from "../lib/sourceNames";
 
 function* walk(x: unknown): Generator<Fact<unknown>> {
   if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) yield x as Fact<unknown>;
@@ -22,21 +23,30 @@ function keysOf(facts: unknown) {
   return keys;
 }
 
-/** The text of each distinct `.src` caption in #main, as the legacy modules draw them. */
-function captions(): string[] {
-  const t = [...document.querySelectorAll("#main .src")].map((e) => (e.textContent ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
-  return [...new Set(t)].map((s) => (s.length > 200 ? s.slice(0, 197) + "…" : s));
+export type Caption = {where: string; text: string};
+const clean = (e: Element | null | undefined) => (e?.textContent ?? "").replace(/\s+/g, " ").trim();
+/** Each distinct `.src` caption in #main with the heading of its panel. Pages hide these captions; the panel is where they are read. */
+function captions(): Caption[] {
+  const out = new Map<string, Caption>();
+  for (const e of document.querySelectorAll("#main .src")) {
+    const text = clean(e).replace(/^source: /i, "");
+    const box = e.closest("article,section,dialog,.sect,.card");
+    const where = clean(box?.querySelector("h2,h3") ?? document.getElementById("title"));
+    if (text && !out.has(where + text)) out.set(where + text, {where, text});
+  }
+  return [...out.values()];
 }
 
-/** Whether the panel shows, and what it lists for a section without result files. Open by default only where it has its own column. */
-export function useSources({sources: files}: {sources?: string[]}, watch: string) {
-  const [caps, setCaps] = useState<string[]>([]);
-  const [open, setOpen] = useState(() => { try { const s = localStorage.getItem(SLOT); if (s) return s === "open"; } catch { /* storage blocked */ } return matchMedia(COLUMN).matches; });
+/** Whether the panel shows, and what it lists for a section without result files. Open by default only where it has its own column, and
+    never on a page that is read, not worked in (`column` false). */
+export function useSources({sources: files}: {sources?: string[]}, watch: string, column = true) {
+  const [caps, setCaps] = useState<Caption[]>([]);
+  const [open, setOpen] = useState(() => { if (!column) return false; try { const s = localStorage.getItem(SLOT); if (s) return s === "open"; } catch { /* storage blocked */ } return matchMedia(COLUMN).matches; });
   useEffect(() => {
     if (files) return;
     const main = document.getElementById("main");
     if (!main) return;
-    const read = () => setCaps((old) => { const now = captions(); return now.join("\n") === old.join("\n") ? old : now; }); // the shell re-renders only on a change
+    const read = () => setCaps((old) => { const now = captions(); return JSON.stringify(now) === JSON.stringify(old) ? old : now; }); // the shell re-renders only on a change
     read();
     const mo = new MutationObserver(read);
     mo.observe(main, {childList: true, subtree: true});
@@ -55,7 +65,7 @@ export function useSources({sources: files}: {sources?: string[]}, watch: string
     return () => document.removeEventListener("click", cite);
   }, []);
   const toggle = () => {
-    try { localStorage.setItem(SLOT, open ? "closed" : "open"); } catch { /* storage blocked */ }
+    if (column) try { localStorage.setItem(SLOT, open ? "closed" : "open"); } catch { /* storage blocked */ }
     setOpen(!open);
     // below the content the panel opens out of view
     if (!open && !matchMedia(COLUMN).matches) setTimeout(() => document.getElementById("sources")?.scrollIntoView({block: "nearest"}), 0);
@@ -71,20 +81,20 @@ export function SourcesPanel({src, files, facts = OPS_FACTS, live = OPS_LIVE}: {
   const keys = useMemo(() => keysOf(facts), [facts]);
   const {caps} = src;
   return (
-    <aside className="sources-panel" id="sources" aria-labelledby="sources-h" hidden={!src.open}>
+    <aside className="sources-panel sources" id="sources" aria-labelledby="sources-h" hidden={!src.open}>
       <h2 id="sources-h">Evidence and sources</h2>
       {files ? <>
         <p className="lead">Figures on this page are read from these committed files when the page is built, or from this server's API.</p>
         <ol>
           {files.map((file, i) => (
-            <li key={file} id={`src-${i + 1}`}><span className="n">{i + 1}</span><code>{file}</code>
-              <div className="keys">{[...(keys.get(file) ?? [])].join(" · ")}</div></li>
+            <li key={file} id={`src-${i + 1}`}><span className="n">{i + 1}</span>{sourceName(file) && <b>{sourceName(file)}</b>}<code>{file}</code>
+              {keys.has(file) && <details><summary>Fields read</summary><div className="keys">{[...keys.get(file)!].join(" · ")}</div></details>}</li>
           ))}
-          <li><span className="n">{files.length + 1}</span><code>{live}</code><div className="keys">read live from this server</div></li>
+          <li id={`src-${files.length + 1}`}><span className="n">{files.length + 1}</span><b>Read live from this server</b><code>{live}</code></li>
         </ol>
       </> : <>
         <p className="lead">Where the figures on this page come from.</p>
-        {caps.length ? <ol>{caps.map((c, i) => <li key={c}><span className="n">{i + 1}</span><span className="cap">{c}</span></li>)}</ol> : <p className="lead">No source caption on the page yet.</p>}
+        {caps.length ? <ol>{caps.map((c, i) => <li key={c.where + c.text}><span className="n">{i + 1}</span><b>{c.where}</b><span className="cap">{c.text}</span></li>)}</ol> : <p className="lead">No source caption on the page yet.</p>}
       </>}
     </aside>
   );

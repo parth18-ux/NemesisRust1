@@ -3,7 +3,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, replyError, reset} from "./setup";
 import {setKey} from "../src/lib/api";
-import {COLS, NO_FILTERS, STATUSES, appendRows, changeText, decide, decisionMessage, listPath, nextSort, queueQuery, readQueue, reviewGate, timelineRows, toRow, triageBody, versionOf, PAGE} from "../src/lib/alerts";
+import {COLS, NO_FILTERS, STATUSES, appendRows, changeText, decide, decisionMessage, listPath, nextSort, plainReasons, queueQuery, readQueue, reviewGate, timelineRows, toRow, triageBody, urgentFirst, versionOf, PAGE, type Alert} from "../src/lib/alerts";
 import {PackView} from "../src/workspace/Evidence";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
@@ -146,5 +146,30 @@ describe("timeline and triage", () => {
     for (const sla of ["abc", "-5", "0", "99999"]) expect(triageBody({}, {assignee: "", state: "new", priority: "", sla, comment: ""}).error).toMatch(/SLA hours must be/);
     expect(triageBody({}, {assignee: "", state: "new", priority: "", sla: "", comment: ""}).error).toMatch(/Nothing changed/);
     expect(triageBody({}, {assignee: "", state: "new", priority: "", sla: "2160", comment: ""}).body).toEqual({sla_hours: 2160});
+  });
+});
+
+describe("what to take first, and why", () => {
+  const NOW = "2026-01-02T00:00:00Z";
+  const al = (id: string, x: Alert = {}): Alert => ({alert_id: id, status: "open", payment: {timestamp: "2026-01-01 10:00"}, assessed: {risk_score: {score: 300}}, ...x});
+  it("ranks overdue, due soonest, priority, then risk, once each, and leaves out what is decided", () => {
+    const got = urgentFirst([
+      al("score", {assessed: {risk_score: {score: 900}}}), al("prio", {workflow: {priority: "high"}}), al("soon", {workflow: {sla_due: "2026-01-02T05:00:00Z"}}),
+      al("late", {workflow: {sla_due: "2026-01-01T05:00:00Z"}}), al("late", {workflow: {sla_due: "2026-01-01T05:00:00Z"}}), al("plain"),
+      al("gone", {status: "blocked"}), al("done", {workflow: {state: "done"}}),
+    ], NOW);
+    expect(got.map((r) => r.id)).toEqual(["late", "soon", "prio", "score", "plain"]);
+    expect(got[0].overdue).toBe(true);
+  });
+  const why = (context: string[], reasons: any[] = []) => plainReasons({assessed: {context: {reasons: context}, payment: {reasons}}});
+  it("says each rule once, the strongest first", () => {
+    const w = why(["account graph: rapid_pass_through", "payment check: new_beneficiary", "account graph: sender_mule_signature"], [{motifs: ["pass_through"]}]);
+    expect(w[0]).toMatch(/behaves like a mule/);
+    expect(w).toHaveLength(2);
+  });
+  it("puts the customer's message first", () => expect(why(["payment check: new_beneficiary", "message cue: authority", "message cue: time_pressure"])[0]).toBe("The customer's message shows signs of a scam: authority, time pressure"));
+  it("falls back to the model's own reason, and to nothing when there is none", () => {
+    expect(why([], [{display: "Payment amount", impact: 1}])).toEqual(["The payment model's strongest reason: Payment amount"]);
+    expect(why([])).toEqual([]);
   });
 });

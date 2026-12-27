@@ -1,12 +1,14 @@
-// The alert drawer (deep link #/alerts/{id}): score and reason codes, the decision (maker-checker review), the transaction
-// timeline, the evidence pack and triage. Focus moves in on open, Tab stays inside, Escape closes (Workspace owns #scrim).
+// The chosen alert (deep link #/alerts/{id}): the reason in plain words, the decision (maker-checker review) always in view, the score and
+// its reason codes, the transaction timeline, the evidence pack and triage. It sits beside the list where there is room (`beside`), else it
+// is a drawer over it. Focus moves in on open and Escape closes; over the list, Tab stays inside too (Workspace owns #scrim).
 import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from "react";
 import {api, ApiError} from "../lib/api";
-import {REVIEW, PRIOS, STATES, bandLabel, changeText, decide, decisionMessage, fetchAlert, money, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
+import {REVIEW, PRIOS, STATES, bandLabel, changeText, decide, decisionMessage, fetchAlert, money, plainReasons, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
 import {roleBlock} from "../lib/cases";
 import {toast} from "../lib/toast";
 import {Evidence} from "./Evidence";
 import {Loading} from "../components/States";
+import {How} from "../components/Answer";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 export const Band = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{bandLabel(band)}</span> : <span className="muted">n/a</span>);
@@ -20,8 +22,8 @@ const enc = encodeURIComponent;
 
 type Msg = {ok: boolean; text: string; warning: string | null} | null;
 
-export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onInvestigate}: {
-  alert: Alert; me: Me; returnTo: React.RefObject<HTMLElement | null>; people: Array<{analyst: string; role: string}>;
+export function AlertDrawer({alert, me, people, returnTo, beside, onChange, onClose, onInvestigate}: {
+  alert: Alert; me: Me; beside?: boolean; returnTo: React.RefObject<HTMLElement | null>; people: Array<{analyst: string; role: string}>;
   onChange: (a: Alert) => void; onClose: () => void; onInvestigate: () => void;
 }) {
   const root = useRef<HTMLElement>(null);
@@ -37,6 +39,7 @@ export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onI
   const a = alert, as = a.assessed || {}, p = a.payment || {}, wf = a.workflow || {};
   const reasons: any[] = as.payment?.reasons || [], ctx: string[] = as.context?.reasons || [];
   const maxImpact = Math.max(0, ...reasons.map((x) => Math.abs(Number(x.impact)) || 0));
+  const why = plainReasons(a);
   const gate = reviewGate(a, me);
   const version = a.actions?.length ?? 0;
   const noTriage = roleBlock(me, "triage alerts or open investigations");
@@ -45,10 +48,11 @@ export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onI
   // layout effects run in the commit that adds the drawer, so focus is already inside when the element becomes visible
   useLayoutEffect(() => {
     const scrim = document.getElementById("scrim");
-    if (scrim) { scrim.hidden = false; scrim.addEventListener("click", onClose); }
-    closeBtn.current?.focus();
-    return () => { if (scrim) { scrim.hidden = true; scrim.removeEventListener("click", onClose); } };
-  }, [onClose]);
+    if (beside || !scrim) return;
+    scrim.hidden = false; scrim.addEventListener("click", onClose);
+    return () => { scrim.hidden = true; scrim.removeEventListener("click", onClose); };
+  }, [onClose, beside]);
+  useLayoutEffect(() => closeBtn.current?.focus({preventScroll: true}), []);
   // focus goes back to what opened the drawer, in the same commit that removes it
   // a deep-linked drawer has no opener: fall back to the main region
   useLayoutEffect(() => () => (returnTo.current ?? document.getElementById("main"))?.focus?.(), [returnTo]);
@@ -65,7 +69,7 @@ export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onI
   }, [row.txn, version]);
 
   const trap = (e: React.KeyboardEvent) => {
-    if (e.key !== "Tab" || !root.current) return;
+    if (beside || e.key !== "Tab" || !root.current) return;
     const f = [...root.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])")];
     if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1)?.focus(); }
     else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0]?.focus(); }
@@ -112,27 +116,31 @@ export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onI
   };
 
   return (
-    <aside id="al-drawer" className="drawer al-drawer" role="dialog" aria-modal="true" aria-labelledby="al-dh" ref={root} onKeyDown={trap}>
-      <div className="drawer-h"><h2 id="al-dh">Alert <span className="mono">{a.alert_id}</span></h2><Band band={row.band} /><b className="num">{money(p.amount_paid, p.payment_currency)}</b>
+    <aside id="al-drawer" className={beside ? "drawer beside" : "drawer"} role="dialog" aria-modal={beside ? undefined : true} aria-labelledby="al-dh" ref={root} onKeyDown={trap}>
+      <div className="drawer-h"><h2 id="al-dh">Alert <span className="mono">{a.alert_id}</span></h2><Band band={row.band} />
         {a.demo && <span className="pill p-demo plain" title="Demonstration data">Demo</span>}
         <button className="btn icon" type="button" id="al-close" ref={closeBtn} aria-label="Close details" onClick={onClose}>&#10005;</button></div>
       <div className="drawer-b">
-        <dl className="kv">
-          <dt>Risk score</dt><dd><span className="num">{row.score ?? "n/a"}</span> <Band band={row.band} /> <span className="small muted">{as.risk_score?.note ?? ""}</span></dd>
-          <dt>Shown decision</dt><dd>{a.shown_decision}</dd>
-          <dt>Engine decision</dt><dd>{as.payment_decision ?? as.payment?.decision ?? "n/a"} <span className="small muted">model risk {as.payment?.risk ?? "n/a"}, exit {as.payment?.layer_exit ?? "n/a"}</span></dd>
-          <dt>Context band</dt><dd>{as.context_band ?? "n/a"} {as.raised_by_context && <span className="small muted">(raised by context)</span>}</dd>
-          <dt>Status</dt><dd><StatusCell status={row.status} state={row.state} /></dd>
-          <dt>Payer</dt><dd><span className="mono">{row.payer}</span> <NetLink bank={p.from_bank} account={p.from_account} /></dd>
-          <dt>Payee</dt><dd><span className="mono">{row.entity}</span> <NetLink bank={p.to_bank} account={p.to_account} /></dd>
-          <dt>Amount</dt><dd className="num">{money(p.amount_paid, p.payment_currency)} · {p.payment_format ?? ""}</dd>
-          <dt>Payment time</dt><dd className="mono">{p.timestamp} UTC</dd>
-          <dt>Source</dt><dd>{row.source}{a.event_id && <> · event <span className="mono">{a.event_id}</span></>}</dd>
-          <dt>Transaction</dt><dd><a className="mono" href={`#/transactions/${enc(row.txn)}`}>{row.txn}</a> <span className="small muted">risk, reasons, related accounts, history</span></dd>
-          <dt>Investigation</dt><dd>{row.case ? <a className="mono" id="al-inv" href={`#/investigations/${enc(row.case)}`}>{row.case}</a>
-            : <><button className="btn" type="button" id="al-open-inv" disabled={!!noTriage} onClick={onInvestigate}>Open investigation</button>{noTriage && <span className="small muted"> {noTriage}</span>}</>}</dd>
-          <dt>SLA due</dt><dd className="mono">{wf.sla_due ?? "not set"}{row.overdue && <> <span className="pill p-bad">overdue</span></>}</dd>
+        <div className="al-why"><p className="al-lead">{why[0] ? `${why[0]}.` : "The alert carries no reason code."}</p>
+          {why.length > 1 && <ul>{why.slice(1).map((x) => <li key={x}>{x}.</li>)}</ul>}</div>
+        <dl className="al-facts">
+          <div className="wide"><dt>Payment</dt><dd><b className="num">{money(p.amount_paid, p.payment_currency)}</b> {p.payment_format ? `by ${p.payment_format}` : ""} <span className="mono">{p.timestamp} UTC</span></dd></div>
+          <div><dt>From</dt><dd><span className="mono">{row.payer}</span> <NetLink bank={p.from_bank} account={p.from_account} /></dd></div>
+          <div><dt>To</dt><dd><span className="mono">{row.entity}</span> <NetLink bank={p.to_bank} account={p.to_account} /></dd></div>
+          <div><dt>Risk score</dt><dd><b className="num">{row.score ?? "n/a"}</b> <Band band={row.band} /></dd></div>
+          <div><dt>Status</dt><dd><StatusCell status={row.status} state={row.state} /></dd></div>
+          <div><dt>Due</dt><dd>{wf.sla_due ? <span className="mono">{wf.sla_due}</span> : "not set"}{row.overdue && <> <span className="pill p-bad">overdue</span></>}</dd></div>
+          <div><dt>Payment record</dt><dd><a className="mono" href={`#/transactions/${enc(row.txn)}`}>{row.txn}</a></dd></div>
+          <div className="wide"><dt>Investigation</dt><dd>{row.case ? <a className="mono" id="al-inv" href={`#/investigations/${enc(row.case)}`}>{row.case}</a>
+            : <><button className="btn" type="button" id="al-open-inv" disabled={!!noTriage} onClick={onInvestigate}>Open investigation</button>{noTriage && <span className="small muted"> {noTriage}</span>}</>}</dd></div>
         </dl>
+        <How label="How the score was reached"><dl className="kv">
+          <dt>Shown decision</dt><dd>{a.shown_decision}</dd>
+          <dt>Engine decision</dt><dd>{as.payment_decision ?? as.payment?.decision ?? "n/a"} (model risk {as.payment?.risk ?? "n/a"}, exit {as.payment?.layer_exit ?? "n/a"})</dd>
+          <dt>Context band</dt><dd>{as.context_band ?? "n/a"} {as.raised_by_context && "(raised by context)"}</dd>
+          <dt>Risk score</dt><dd>{row.score ?? "n/a"} {as.risk_score?.note ?? ""}</dd>
+          <dt>Source</dt><dd>{row.source}{a.event_id && <> · event <span className="mono">{a.event_id}</span></>}</dd>
+        </dl></How>
 
         <section className="sect"><h3>Model reasons</h3>
           {reasons.length ? <ul className="shap-list">{reasons.map((x, i) => {

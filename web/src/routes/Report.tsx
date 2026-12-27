@@ -75,7 +75,7 @@ export default function Report() {
       </Section>
 
       <Section id="evaluations" eyebrow="Full evaluations" title="Every payment, in time order, through the live path" facts={[r.evalHI, r.evalLI]}>
-        <p className="lede">Each payment goes through the live engine's past-only account state, the L1 gatekeeper and the L2 average, as the API scores it. The second file was never used for training.</p>
+        <p className="lede">Each payment goes through the live engine's past-only account state, the L1 gatekeeper and the L2 average, as the API scores it. The models train on the first part of each file, by time; the scores are for its last part, which they never saw.</p>
         <div className="stack">
           <Evaluation e={r.evalHI} id="eval-hi" />
           <Evaluation e={r.evalLI} id="eval-li" />

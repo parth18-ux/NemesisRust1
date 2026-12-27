@@ -64,6 +64,43 @@ export function toRow(a: Alert, now = new Date().toISOString()): Row {
 /** The dashboard's short list: the alerts with the newest payment time. */
 export const RECENT_ALERTS = "/v2/alerts?sort=time&order=desc&limit=8";
 
+/** Where the most urgent alerts are looked for: the server sorts by priority and by risk, not by due time, so both lists are read. */
+export const URGENT = ["priority", "score"].map((k) => `/v2/alerts?sort=${k}&order=desc&limit=50`);
+/** The alerts that still need a person, most urgent first: overdue, then the nearest due time, then priority, then risk. */
+export function urgentFirst(alerts: Alert[], now = new Date().toISOString()): Row[] {
+  const rows = [...new Map(alerts.map((a) => [a.alert_id, a])).values()].filter((a) => !isFinal(a) && a.workflow?.state !== "done").map((a) => toRow(a, now));
+  const prio = (r: Row) => (PRIOS.indexOf(r.prio) + 1 || PRIOS.length + 1);
+  return rows.sort((a, b) => (a.slaDue || "9").localeCompare(b.slaDue || "9") || prio(a) - prio(b) || (b.score ?? 0) - (a.score ?? 0) || b.time.localeCompare(a.time));
+}
+
+// What each rule and motif code of the engine means, in a sentence for an analyst (context_rules.rs, engine.rs motif_reason).
+const PLAIN: Record<string, string> = {
+  "account graph: sender_mule_signature": "The payer behaves like a mule: at least 4 accounts paid it in a day, and it sends almost all of it on within 2 minutes",
+  "account graph: rapid_pass_through": "The payer sent most of what it had just received on within 10 minutes",
+  "account graph: fan_in_4plus": "At least 4 different accounts paid this payee within a day",
+  "account graph: coordinated_accounts": "The payee or the device is shared by several flagged accounts",
+  "payment check: new_beneficiary": "It is the first payment from this payer to this payee",
+  "payment check: amount_deviation": "The amount is more than 3 times what this payer usually sends",
+  "payment check: payee_named_in_message": "The payee is named in the message the customer received",
+  cycle: "Money is coming back to an account it left", scatter_gather: "Money was split up and is being gathered again through this payer",
+  pass_through: "The payer is passing on money it received within a day", fan_in: "Many accounts pay this payee within a day", fan_out: "The payer sends to many accounts within a day",
+};
+/** Why the alert exists, in plain words, strongest first: the rules that fired, the motifs, then the model's own top reason. */
+export function plainReasons(a: Alert): string[] {
+  const as = a.assessed || {}, ctx: string[] = as.context?.reasons || [], reasons: any[] = as.payment?.reasons || [];
+  const order = Object.keys(PLAIN), out = ctx.filter((x) => PLAIN[x]).sort((x, y) => order.indexOf(x) - order.indexOf(y)).map((x) => PLAIN[x]);
+  const cues = ctx.filter((x) => x.startsWith("message cue: ")).map((x) => words(x.slice(13)));
+  if (cues.length) out.unshift(`The customer's message shows signs of a scam: ${cues.join(", ")}`);
+  const session = ctx.filter((x) => x.startsWith("session: ")).map((x) => words(x.slice(9)));
+  if (session.length) out.push(`The banking session showed ${session.join(", ")}`);
+  const has = (k: string) => ctx.includes("account graph: " + k);
+  for (const m of new Set<string>(reasons.flatMap((r) => r.motifs || [])))
+    if (PLAIN[m] && !(m === "pass_through" && (has("rapid_pass_through") || has("sender_mule_signature"))) && !(m === "fan_in" && has("fan_in_4plus"))) out.push(PLAIN[m]);
+  if (has("sender_mule_signature") && has("rapid_pass_through")) out.splice(out.indexOf(PLAIN["account graph: rapid_pass_through"]), 1);
+  if (!out.length) { const top = reasons.find((r) => r.display ?? r.feature); if (top) out.push(`The payment model's strongest reason: ${top.display ?? top.feature}`); }
+  return out;
+}
+
 /** Each filter's name in the server's query, used in the page's address too. */
 const PARAM: Record<keyof Filters, string> = {q: "q", band: "band", status: "status", state: "state", prio: "priority", assignee: "assigned_to", demo: "demo"};
 const KEYS = Object.keys(PARAM) as Array<keyof Filters>;

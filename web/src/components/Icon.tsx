@@ -1,0 +1,25 @@
+// Line icons for the menu and the tab bar, drawn on a 20 x 20 grid in the text colour. Always beside a name, so hidden from screen readers.
+const PATHS: Record<string, string> = {
+  dashboard: "M3 3h6v8H3zM11 3h6v5h-6zM11 10h6v7h-6zM3 13h6v4H3z",
+  alerts: "M10 3a5 5 0 0 1 5 5v3l1.5 3h-13L5 11V8a5 5 0 0 1 5-5zM8 16.5a2 2 0 0 0 4 0",
+  transactions: "M3 7h13l-3-3M17 13H4l3 3",
+  scam: "M3 4h14v10H9l-4 3v-3H3zM6.5 7.5h7M6.5 10.5h4",
+  behaviour: "M2 10h3l2-5 3 10 3-7 1.5 2H18",
+  network: "M10 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3.5 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M3.5 14a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M16.5 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M4.8 5.3l3.2 3M4.8 14.7l3.2-3M12.5 10H15",
+  investigations: "M3 5h5l1.5 2H17v9H3zM3 10h14",
+  assistant: "M5 2.5h7l3 3v12H5zM12 2.5v3h3M8 9h4M8 12h4",
+  reports: "M10 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9M7.5 11l-1.5 6.5 4-2 4 2L12.5 11M8.2 7l1.3 1.3 2.3-2.6",
+  pilot: "M3 4h14v5H3zM3 11h14v5H3zM6 6.5h.01M6 13.5h.01",
+  "ai-settings": "M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4",
+  overview: "M3 9l7-6 7 6v8h-5v-5H8v5H3z",
+  how: "M10 3l7 4-7 4-7-4zM3 11l7 4 7-4",
+  report: "M3 17h14M5 17v-6M10 17V4M15 17V8",
+  docs: "M7 6l-4 4 4 4M13 6l4 4-4 4",
+  menu: "M3 5h14M3 10h14M3 15h14",
+  rail: "M3 4h14v12H3zM7.5 4v12",
+  filter: "M3 5h14M6 10h8M8.5 15h3",
+  close: "M5 5l10 10M15 5L5 15",
+  play: "M6 4l10 6-10 6z",
+  pause: "M7 4v12M13 4v12",
+};
+export const Icon = ({name}: {name: string}) => <svg className="ico" viewBox="0 0 20 20" aria-hidden="true"><path d={PATHS[name]} /></svg>;

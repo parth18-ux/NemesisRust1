@@ -34,6 +34,13 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   // CSP violations are recorded in the page (the browser also logs them to the console as errors)
   await ctx.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   const page = await ctx.newPage();
+  // the selects of a list are folded behind its Filters button: open it first, as a person does
+  const select = page.selectOption.bind(page);
+  page.selectOption = async (sel, ...a) => {
+    const fold = page.locator(".fbar", {has: page.locator(`.fbar-panel[hidden] ${sel}`)}).locator("[data-filters]");
+    if (/^#/.test(sel) && await fold.count()) await fold.click();
+    return select(sel, ...a);
+  };
   const errors = [];
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(e.message));
@@ -119,8 +126,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(/Scoring cascade: Scored \d/.test(await page.getAttribute("#dash-cascade svg", "aria-label")), "cascade funnel with a text alternative");
     assert(await page.locator("#dash-queue").count() === 1 && await page.locator('#main a[href="#/alerts"]').count() >= 1, "alert queue links to section F");
     assert(await page.locator("#main [style]").count() === 0, "style attributes in the dashboard");
-    assert(await page.locator("text=Model and API health").count() === 1, "health card");
-    assert(await page.locator("text=Detection performance").count() === 1, "detection card");
+    assert(await page.locator("#main >> text=Model and API health").count() === 1, "health card");
+    assert(await page.locator("#main >> text=Detection performance").count() === 1, "detection card");
     assert(await page.locator(".kpi .v.na").count() >= 1, "confirmed fraud shown as not available");
     await page.waitForTimeout(300);
     assert(errors.length === 0, "console errors: " + errors.join(" | "));
@@ -2411,7 +2418,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(bad.length === 0, bad.join(" || "));
   });
 
-  await check("audit: keyboard: skip link first, visible focus on every stop, drawer traps focus, dialog closes on Escape", async () => {
+  await check("audit: keyboard: skip link first, visible focus on every stop, the alert takes and returns focus, dialog closes on Escape", async () => {
     await page.goto(BASE + "/app?kb=1#/alerts");
     await page.waitForSelector("#al-table tbody [data-open]");
     await page.keyboard.press("Tab");
@@ -2433,8 +2440,16 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.keyboard.press("Enter");
     await page.waitForSelector("#al-drawer");
     assert(await page.evaluate(() => document.activeElement.id === "al-close"), "focus moves into the drawer");
-    for (let i = 0; i < 60; i++) await page.keyboard.press("Tab");
-    assert(await page.evaluate(() => !!document.activeElement.closest("#al-drawer")), "focus stays in the drawer");
+    if (await page.locator('#al-drawer[aria-modal="true"]').count()) { // over the list: Tab stays inside
+      for (let i = 0; i < 60; i++) await page.keyboard.press("Tab");
+      assert(await page.evaluate(() => !!document.activeElement.closest("#al-drawer")), "focus stays in the drawer");
+    } else { // beside the list: both can be reached, and nothing covers the list
+      assert(await page.locator("#scrim").isHidden(), "no scrim beside the list");
+      await page.keyboard.press("Shift+Tab");
+      assert(await page.evaluate(() => !!document.activeElement.closest(".desk-list")), "the list is one step back");
+      await page.keyboard.press("Tab");
+      assert(await page.evaluate(() => !!document.activeElement.closest("#al-drawer")), "and the alert one step on");
+    }
     await page.keyboard.press("Escape");
     assert(await page.locator("#al-drawer").count() === 0 && await page.evaluate(() => !!document.activeElement.closest("#al-table")), "Escape closes and returns focus");
     await page.check("[data-pick]");
@@ -2794,6 +2809,83 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.locator(".drawer-b").evaluate((e) => { e.scrollTop = e.scrollHeight; });
     assert((await seen()).every(Boolean), "still in view after scrolling the details");
     await page.keyboard.press("Escape");
+  });
+
+  await check("alerts: a triage desk: the list stays beside the alert on a desktop, the alert opens over it on a phone", async () => {
+    await page.goto(BASE + "/app?desk=1#/alerts");
+    await page.waitForSelector("#al-table tbody [data-open]");
+    assert(await page.locator("#al-band").isHidden(), "the filters are folded, so the list comes first");
+    const top = await page.evaluate(() => document.querySelector("#al-table tbody tr").getBoundingClientRect().top);
+    assert(top < vh * 0.6, `the first alert is on the first screen (${top})`);
+    await page.selectOption("#al-band", "verify");
+    await page.waitForSelector(".fchip");
+    assert(/1/.test(await page.textContent("[data-filters] .cnt")) && /Band: verify/.test(await page.textContent(".fchip")), "the filter in use is named");
+    await page.click(".fchip");
+    await page.waitForFunction(() => !document.querySelector(".fchip"));
+    await page.locator("#al-table [data-open]").first().click();
+    await page.waitForSelector("#al-drawer .al-lead");
+    assert(/\w{4,}.*\.$/.test((await page.textContent(".al-lead")).trim()), "the reason in plain words");
+    const wide = VIEWPORT === "desktop";
+    assert(await page.locator("#al-drawer.beside").count() === (wide ? 1 : 0), "beside the list only where there is room");
+    if (wide) {
+      const ids = await page.locator("#al-table [data-open]").allTextContents();
+      if (ids.length > 1) { await page.locator("#al-table [data-open]").nth(1).click(); await page.waitForSelector(`#al-drawer h2:has-text("${ids[1]}")`); }
+    }
+    await page.keyboard.press("Escape");
+    assert(await page.locator("#al-drawer").count() === 0, "closed");
+  });
+
+  await check("dashboard: opens with what needs a person now, most urgent first, each with its reason and due time", async () => {
+    await page.goto(BASE + "/app?now=1#/dashboard");
+    await page.waitForSelector("#dash-now .urgent li");
+    const open = (await (await page.request.get(BASE + "/api/v2/dashboard")).json()).alerts.open.value;
+    assert((await page.textContent("#dash-now .answer-v b")).replace(/,/g, "") === String(open), "the open alerts of the server");
+    const li = page.locator("#dash-now .urgent li");
+    assert(await li.count() === Math.min(5, open), "up to five alerts");
+    for (const t of await li.allTextContents()) assert(/A\d{5}/.test(t) && /due/.test(t), t);
+    const size = await page.evaluate(() => { const px = (e) => parseFloat(getComputedStyle(e).fontSize); return {now: px(document.querySelector("#dash-now .answer-v b")), rest: Math.max(...[...document.querySelectorAll(".kpi .v,#main h2")].map(px))}; });
+    assert(size.now > size.rest * 1.5, "the answer is the largest thing on the page: " + JSON.stringify(size));
+    const id = (await li.first().locator("b").first().textContent()).trim();
+    await li.first().locator("a").click();
+    await page.waitForSelector(`#al-drawer h2:has-text("${id}")`);
+    await page.keyboard.press("Escape");
+  });
+
+  await check("menu: the rail folds and is remembered on a desktop; a phone has a bar for the main sections", async () => {
+    await page.goto(BASE + "/app?rail=1#/dashboard");
+    await page.waitForSelector("#dash-now");
+    assert(await page.locator("#nav a svg").count() === 11, "an icon for every section");
+    if (VIEWPORT === "desktop") {
+      const w = () => page.evaluate(() => document.querySelector(".side").getBoundingClientRect().width);
+      assert(await w() > 200, "wide first");
+      await page.click("#rail");
+      assert(await w() < 80, "a narrow rail");
+      await page.reload(); await page.waitForSelector("#dash-now");
+      assert(await w() < 80 && await page.locator('#nav a[href="#/alerts"]').evaluate((e) => /Alerts/.test(e.textContent)), "remembered, and the names stay for a screen reader");
+      await page.click("#rail");
+      assert(await w() > 200, "wide again");
+    }
+    const bar = page.locator(".tabbar");
+    assert(await bar.isVisible() === (VIEWPORT === "phone"), "the bar is for phones");
+    if (VIEWPORT === "phone") {
+      await bar.locator('a[href="#/alerts"]').click();
+      await page.waitForSelector("#al-table");
+      assert(await bar.locator('a[aria-current="page"]').getAttribute("href") === "#/alerts", "marks the section");
+    }
+  });
+
+  await check("landing: the money ring comes from the fictional fixture, can be played and read as a table", async () => {
+    await page.goto(BASE + "/?ring=1");
+    await page.waitForSelector(".ring-box svg.ring");
+    const fx = require(path.join(__dirname, "..", "..", "fixtures", "mule_replay.json"));
+    const paid = fx.deposits_inr.reduce((a, b) => a + b, 0).toLocaleString("en-IN");
+    await page.locator('.ring-ctl input[type=range]').evaluate((e) => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(e, e.max); e.dispatchEvent(new Event("input", {bubbles: true})); });
+    assert((await page.textContent(".ring-tot")).includes(paid), `paid in ${paid}: ${await page.textContent(".ring-tot")}`);
+    assert(/fictional/i.test(await page.textContent(".hero")), "labelled as fictional");
+    assert(await page.locator(".ring-box, .hero").locator("table tbody tr").count() === fx.deposits_inr.length * 2, "every payment in the table");
+    await page.click("[data-ring-play]");
+    assert(await page.getAttribute("[data-ring-play]", "aria-label") === "Pause", "plays");
+    await page.click("[data-ring-play]");
   });
 
   await check("states: a failed request says what is missing, shows no stale count, and Retry loads it", async () => {
