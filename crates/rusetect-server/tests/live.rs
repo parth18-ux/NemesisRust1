@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use std::process::{Child, Command, Stdio};
 use tower::ServiceExt;
 
+mod common;
+
 const SECRET: &str = "test-webhook-secret-0123456789";
 const PREVIOUS: &str = "old-webhook-secret-0123456789";
 
@@ -407,20 +409,7 @@ impl Drop for Redis {
 }
 
 fn redis_server() -> Option<Redis> {
-    if !Command::new("sh").arg("-c").arg("command -v redis-server").output().ok()?.status.success() {
-        eprintln!("redis-server not installed: skipping");
-        return None;
-    }
-    let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
-    let child = Command::new("redis-server").args(["--port", &port.to_string(), "--save", "", "--appendonly", "no"]).stdout(Stdio::null()).spawn().ok()?;
-    let url = format!("redis://127.0.0.1:{port}/0");
-    for _ in 0..100 {
-        if redis::Client::open(url.as_str()).ok().and_then(|c| c.get_connection().ok()).is_some() {
-            return Some(Redis(child, url));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    None
+    common::redis_server().map(|(child, url)| Redis(child, url))
 }
 
 #[tokio::test]
@@ -534,12 +523,7 @@ async fn redis_outage_fails_closed_and_recovers() {
     // Redis returns on the same port: the retry of the refused event is processed (not a replay), and health recovers
     let port = r.1.trim_end_matches("/0").rsplit(':').next().unwrap().to_string();
     r.0 = Command::new("redis-server").args(["--port", &port, "--save", "", "--appendonly", "no"]).stdout(Stdio::null()).spawn().unwrap();
-    for _ in 0..100 {
-        if redis::Client::open(r.1.as_str()).ok().and_then(|c| c.get_connection().ok()).is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    assert!(common::answers(&mut r.0, &r.1), "Redis is back");
     let (s, body, replayed) = send(&app, &e, now(), None).await;
     assert_eq!((s, replayed), (StatusCode::OK, false), "{body}");
     assert_eq!(body["durable"], true);
@@ -664,21 +648,17 @@ async fn concurrent_events_keep_ledger_and_state_consistent() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_outage_fails_closed() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let Some(probe) = redis_server() else { return };
-    drop(probe);
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
+    let Some(mut probe) = redis_server() else { return };
+    let port = probe.1.trim_end_matches("/0").rsplit(':').next().unwrap().to_string();
+    let _ = probe.0.kill();
+    let _ = probe.0.wait();
     let dir = std::env::temp_dir().join(format!("rusetect-outage-{port}"));
     std::fs::create_dir_all(&dir).unwrap();
     let url = format!("redis://127.0.0.1:{port}/0");
     let start = || {
-        let c = Command::new("redis-server").args(["--port", &port, "--save", "", "--appendonly", "yes", "--appendfsync", "always"])
+        let mut c = Command::new("redis-server").args(["--port", &port, "--save", "", "--appendonly", "yes", "--appendfsync", "always"])
             .arg("--dir").arg(&dir).stdout(Stdio::null()).spawn().unwrap();
-        for _ in 0..100 {
-            if redis::Client::open(url.as_str()).ok().and_then(|c| c.get_connection().ok()).is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+        assert!(common::answers(&mut c, &url), "Redis is up");
         Redis(c, url.clone())
     };
     let mut r = start();

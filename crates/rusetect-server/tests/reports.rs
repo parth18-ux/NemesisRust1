@@ -370,11 +370,17 @@ async fn reports_are_sourced_drafts_until_another_analyst_approves() {
     let path = format!("/api/v2/evidence/uploads?case_id={case}");
     let files = || ok(&app, "GET", &path, VIEWER, None);
     assert_eq!(files().await["files"].as_array().unwrap().len(), 1);
-    let link = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "link")).unwrap();
-    let at = std::fs::read(&link).unwrap();
-    std::fs::write(&link, "1000").unwrap();
+    // both links, this case's and C-OTHER's: the folder gives them in no fixed order
+    let links: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "link"))
+        .map(|p| (std::fs::read(&p).unwrap(), p)).collect();
+    assert_eq!(links.len(), 2);
+    for (_, p) in &links {
+        std::fs::write(p, "1000").unwrap();
+    }
     assert_eq!(files().await["files"], json!([]));
-    std::fs::write(&link, at).unwrap();
+    for (at, p) in &links {
+        std::fs::write(p, at).unwrap();
+    }
 
     // a model that never drafts: 502 round_limit, nothing stored. The case's upload is found without its ledger entry,
     // which a restart loses
