@@ -121,8 +121,10 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator(`.sources li#${target} code`).textContent() === "results/model_comparison_tabular.json", "sources panel entry");
     assert(await page.locator("#rehearsals .card").count() === 3, "three rehearsal cards");
     const bars = await page.locator(".rep-bars g").evaluateAll((l) => l.map((g) => [g.querySelector("text").textContent, g.querySelector(".n").textContent, g.querySelector("rect").getBoundingClientRect().width]));
-    const rows = await page.locator("#models tbody tr").evaluateAll((l) => l.map((x) => [x.cells[0].textContent, x.cells[2].textContent]));
+    const rows = await page.locator("#models tbody tr").evaluateAll((l) => l.map((x) => [x.cells[0].textContent, x.cells[1].textContent]));
     assert(bars.length === rows.length && bars.every((b, i) => b[0].replace(" *", "") === rows[i][0] && b[1] === rows[i][1] && (!i || b[2] <= bars[i - 1][2])), "the picture shows the table's figures: " + JSON.stringify(bars[0]));
+    const cut = await page.locator(".rep-bars svg").evaluate((s) => [...s.querySelectorAll("text")].filter((t) => { const b = t.getBBox(), v = s.viewBox.baseVal; return b.x < 0 || b.x + b.width > v.width; }).map((t) => t.textContent));
+    assert(!cut.length, "chart labels cut off: " + cut.join(", "));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
   });
@@ -823,9 +825,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const id = (await anyAlert("&status=open")).at(-1).alert_id;
     await page.goto(BASE + "/app?stale=1#/alerts/" + id);
     await page.waitForSelector(`#who-key option[value="${a.key}"]`, {state: "attached"});
-    await page.selectOption("#who-key", a.key);
     await page.waitForSelector(`#al-drawer h2:has-text("${id}")`);
-    await page.waitForFunction(() => /^as /.test(document.querySelector("#al-triage span.small")?.textContent ?? ""));
+    // the tab may already hold either key: change to the other analyst, then to this one
+    for (const k of [b, a]) {
+      await page.evaluate(() => { document.querySelector("#main").dataset.old = "1"; });
+      await page.selectOption("#who-key", k.key);
+      const on = await (await page.waitForFunction((as) => document.querySelector("#al-triage span.small")?.textContent.startsWith(as) && (document.querySelector("#main").dataset.old ? "old" : "new"), "as " + k.analyst)).jsonValue();
+      if (k === a) assert(on === "new", "the new analyst's name shows only on the section loaded for them");
+      await page.waitForSelector("#main:not([data-old]) #al-triage span.small");
+    }
     const other = await page.request.post(BASE + `/api/v2/alerts/${id}/review`, {headers: {"X-Analyst-Key": b.key, "X-Nonce": "smoke-stale-" + Date.now()}, data: {action: "hold"}});
     assert(other.ok(), "the other analyst's decision: " + other.status());
     const off = (r) => r.abort(), n0 = errors.length;

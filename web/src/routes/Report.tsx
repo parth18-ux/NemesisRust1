@@ -53,7 +53,7 @@ function Evaluation({e, id}: {e: typeof r.evalHI; id: string}) {
 
 /** Every model on the same split as a bar, its length the PR-AUC of the test period: the report's one picture. The table below has the figures. */
 function ModelBars() {
-  const phone = useMedia("(max-width:700px)"), list = r.models, top = list[0].ap.v, row = 22, L = phone ? 162 : 200, W = phone ? 360 : 720, end = phone ? 44 : 64, H = list.length * row, est = list.filter((m) => m.evaluation.v !== "full test set");
+  const phone = useMedia("(max-width:700px)"), list = r.models, top = list[0].ap.v, row = 22, L = phone ? 170 : 200, W = phone ? 360 : 720, end = phone ? 44 : 64, H = list.length * row, est = list.filter((m) => m.evaluation.v !== "full test set");
   return (
     <figure className="hero-r rep-bars">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`PR-AUC of ${list.length} models on the test period, best first: ${list.map((m) => `${m.name} ${fmt.dec(m.ap.v)}`).join(", ")}`}>
@@ -82,8 +82,8 @@ export default function Report() {
 
       <Section id="models" eyebrow="Payment layer" title="Model comparison, one split" facts={[r.models, d]}>
         <p className="lede">{show(d.rows)} payments of {d.name.v}, split {d.split.v}. Every model trains on the same rows, picks its threshold on validation and is scored once on the test period: {show(d.testRows)} payments, {show(d.testPositives)} laundering (prevalence {fmt.pct(d.testPrevalence.v, 2)}). PR-AUC is the headline at that imbalance.</p>
-        <Table label="Model comparison on the test period" head={["Model", "Family", "PR-AUC", "ROC-AUC", "Precision", "Recall", "F1"]}>
-          {r.models.map((m) => <tr key={m.name}><td>{m.name}</td><td>{m.family.v}</td><N f={m.ap} k="d3" /><N f={m.roc} k="d3" /><N f={m.precision} k="d3" /><N f={m.recall} k="d3" /><N f={m.f1} k="d3" /></tr>)}
+        <Table label="Model comparison on the test period" head={["Model", "PR-AUC", "ROC-AUC", "Precision", "Recall", "F1", "Family"]}>
+          {r.models.map((m) => <tr key={m.name}><td>{m.name}</td><N f={m.ap} k="d3" /><N f={m.roc} k="d3" /><N f={m.precision} k="d3" /><N f={m.recall} k="d3" /><N f={m.f1} k="d3" /><td>{m.family.v}</td></tr>)}
         </Table>
         {exceptions.map((m) => <p className="note" key={m.name}>{m.name}: {m.evaluation.v}.</p>)}
       </Section>

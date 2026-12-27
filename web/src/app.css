@@ -85,7 +85,11 @@ svg.dots{display:block;width:100%;height:auto}
 .why-grid h3{font:400 22px/28px var(--serif);margin-bottom:4px}
 .why-grid p{color:var(--ink-2);font-size:14px}
 @media (max-width:900px){.why-grid{grid-template-columns:minmax(0,1fr)}}
-.mt{overflow-x:auto;margin-top:20px;border:1px solid var(--rule);border-radius:var(--radius)}
+/* a table wider than the screen fades at the clipped edge, so a number cut there is not read as a shorter one */
+@property --fade{syntax:"<length>";inherits:false;initial-value:0px}
+@keyframes clipped{from{--fade:32px}to{--fade:0px}}
+.mt{overflow-x:auto;margin-top:20px;border:1px solid var(--rule);border-radius:var(--radius);
+  mask:linear-gradient(to left,transparent,#000 var(--fade));animation:clipped linear both;animation-timeline:scroll(self inline)}
 .mt table{border-collapse:collapse;width:100%;min-width:680px;font-size:14px}
 .mt th,.mt td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
 .mt tr:last-child td{border-bottom:0}
