@@ -5,6 +5,7 @@ import {api, ApiError} from "../lib/api";
 import {REVIEW, PRIOS, STATES, bandLabel, decide, decisionMessage, money, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
 import {toast} from "../lib/toast";
 import {Evidence} from "./Evidence";
+import {Loading} from "../components/States";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 export const Band = ({band}: {band: string}) => (band ? <span className={`pill p-${band}`}>{bandLabel(band)}</span> : <span className="muted">n/a</span>);
@@ -97,7 +98,7 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
 
   return (
     <aside id="al-drawer" className="drawer al-drawer" role="dialog" aria-modal="true" aria-labelledby="al-dh" ref={root} onKeyDown={trap}>
-      <div className="drawer-h"><h2 id="al-dh">Alert <span className="mono">{a.alert_id}</span></h2>
+      <div className="drawer-h"><h2 id="al-dh">Alert <span className="mono">{a.alert_id}</span></h2><Band band={row.band} /><b className="num">{money(p.amount_paid, p.payment_currency)}</b>
         {a.demo && <span className="pill p-demo plain" title="Demonstration data">Demo</span>}
         <button className="btn icon" type="button" id="al-close" ref={closeBtn} aria-label="Close details" onClick={onClose}>&#10005;</button></div>
       <div className="drawer-b">
@@ -129,24 +130,8 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
           <p className="small">{as.intervention.screen?.en?.title ?? as.intervention.show}: {as.intervention.screen?.en?.question ?? ""}</p>
           <p className="small muted">Funds: {as.intervention.funds ?? "n/a"}{as.intervention.step_up?.length ? ` · step-up: ${as.intervention.step_up.join(", ")}` : ""}</p></section>}
 
-        <section className="sect" aria-labelledby="al-rh"><h3 id="al-rh">Decision</h3>
-          <p className="small muted">Decides the payment. A block needs two different analysts (four-eyes); release and block are final.
-            Block approvals: {gate.approvals.length ? gate.approvals.join(", ") : "none"}{a.status === "block_pending_second_approval" ? " (waiting for a second analyst)" : ""}.</p>
-          <form id="al-review" className="form" key={`r${version}`} noValidate onSubmit={(e) => e.preventDefault()}>
-            <label className="field full">Note (optional)<textarea name="note" maxLength={500} rows={2} disabled={!!gate.why} /></label>
-            <div className="full btn-row">{REVIEW.map(([k, label]) => (
-              <button key={k} className={`btn ${k === "approve_block" ? "danger" : ""}`} type="button" data-review={k} disabled={busy || !!gate.why || (k === "approve_block" && gate.mine)}
-                onClick={(e) => onReview(k, e.currentTarget, String(new FormData(e.currentTarget.form!).get("note") || "").trim())}>{label}</button>))}</div>
-            {gate.why ? <p className="full small muted" id="al-rwhy">{gate.why}</p>
-              : gate.mine ? <p className="full small muted" id="al-rwhy">You approved the block; a different analyst must give the second approval.</p> : null}
-          </form>
-          <div id="al-rmsg" role="status" aria-live="polite">
-            {rmsg && (rmsg.ok ? <p className="msg ok">{rmsg.text}</p> : <p className="msg err" role="alert">{rmsg.text}</p>)}
-            {rmsg?.warning && <p className="msg err" id="al-warn">{rmsg.warning}</p>}
-          </div></section>
-
         <section className="sect" aria-labelledby="al-tl"><h3 id="al-tl">Transaction timeline</h3>
-          {timeline === null ? <p className="small muted">Loading…</p> : "error" in (timeline as any) ? <p className="small muted">Timeline unavailable: {(timeline as any).error}</p>
+          {timeline === null ? <Loading rows={2} /> : "error" in (timeline as any) ? <p className="small muted">Timeline unavailable: {(timeline as any).error}</p>
             : (timeline as any[]).length ? <ul className="log tl">{timelineRows(timeline as any[]).map(({e, voided}, i) => (
               <li key={i}><b>{words(e.type)}</b> · <span className="mono small">{e.at}</span>{e.analyst ? ` · ${e.analyst}` : ""}{e.action ? ` · ${words(e.action)}` : ""}
                 {voided && <> <span className="pill p-bad">{voided}</span></>}
@@ -175,6 +160,21 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
             {x.changes && <div className="small muted">{Object.entries(x.changes).map(([k, v]) => `${k}: ${v}`).join(" · ")}</div>}{x.note && <div>{x.note}</div>}</li>))}</ul>
           : <p className="small muted">No action yet.</p>}</section>
       </div>
+      <section className="drawer-f" aria-label="Decision">
+        <p className="small muted">Decides the payment. A block needs two different analysts (four-eyes); release and block are final.
+          Block approvals: {gate.approvals.length ? gate.approvals.join(", ") : "none"}{a.status === "block_pending_second_approval" ? " (waiting for a second analyst)" : ""}.</p>
+        <form id="al-review" className="form" key={`r${version}`} noValidate onSubmit={(e) => e.preventDefault()}>
+          <textarea className="full" name="note" aria-label="Note on the decision (optional)" placeholder="Note (optional)" maxLength={500} rows={1} disabled={!!gate.why} />
+          <div className="full btn-row">{REVIEW.map(([k, label]) => (
+            <button key={k} className={`btn ${k === "approve_block" ? "danger" : ""}`} type="button" data-review={k} disabled={busy || !!gate.why || (k === "approve_block" && gate.mine)}
+              onClick={(e) => onReview(k, e.currentTarget, String(new FormData(e.currentTarget.form!).get("note") || "").trim())}>{label}</button>))}</div>
+          {gate.why ? <p className="full small muted" id="al-rwhy">{gate.why}</p>
+            : gate.mine ? <p className="full small muted" id="al-rwhy">You approved the block; a different analyst must give the second approval.</p> : null}
+        </form>
+        <div id="al-rmsg" role="status" aria-live="polite">
+          {rmsg && (rmsg.ok ? <p className="msg ok">{rmsg.text}</p> : <p className="msg err" role="alert">{rmsg.text}</p>)}
+          {rmsg?.warning && <p className="msg err" id="al-warn">{rmsg.warning}</p>}
+        </div></section>
     </aside>
   );
 }

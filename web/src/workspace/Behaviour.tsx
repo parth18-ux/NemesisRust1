@@ -9,6 +9,7 @@ import {BH_SOURCES, simulation, typingTest} from "../lib/behaviourFacts";
 import * as b from "../lib/behaviour";
 import {Src} from "../components/Src";
 import sampleApplications from "../../../service/models/sample_applications.json";
+import {ErrorState, Loading} from "../components/States";
 
 const tabId = Math.random().toString(36).slice(2, 8);
 const enc = encodeURIComponent;
@@ -333,14 +334,15 @@ function Figures() {
 
 function Sessions() {
   const [state, setState] = useState<{rows: b.SessionRow[]; total: number} | string | null>(null);
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
     all("/v2/alerts").then((a) => live && setState(b.sessionRows(a)), (e) => live && setState(b.failText(e)));
     return () => { live = false; };
-  }, []);
+  }, [again]);
   return (
     <section className="card mt" aria-labelledby="bh-s-h"><div className="card-h"><h2 id="bh-s-h">Session signals on stored alerts</h2></div>
-      <div id="bh-sess">{state === null ? <p className="muted small" role="status">Loading…</p> : typeof state === "string" ? <Err text={state} />
+      <div id="bh-sess">{state === null ? <Loading rows={2} /> : typeof state === "string" ? <ErrorState what="The stored alerts could not be loaded." text={state} onRetry={() => { setState(null); setAgain(again + 1); }} />
         : state.rows.length ? <>
           <div className="table-wrap"><table id="bh-stable"><caption className="sr">Stored alerts that carry session signals</caption>
             <thead><tr><th scope="col">Alert</th><th scope="col">Payer</th><th scope="col" className="r">Points</th><th scope="col">Cues</th><th scope="col" className="r">Coercion index</th><th scope="col">Identity</th><th scope="col">Decision</th></tr></thead>
@@ -362,7 +364,7 @@ export default function Behaviour() {
       <h2 className="bh-group">Enrol and check</h2>
       <div className="grid cols-eq"><Typing /><Duress /></div>
       <h2 className="bh-group">Access</h2>
-      <div className="grid cols-eq"><Onboarding /><Identity /><Pramaan /></div>
+      <div className="grid cols-eq"><div className="stack"><Onboarding /><Identity /></div><Pramaan /></div>
       <div className="mt"><Figures /></div>
       <Sessions />
       <section className="card mt" aria-labelledby="bh-u-h"><div className="card-h"><h2 id="bh-u-h">Not available</h2></div>

@@ -12,6 +12,7 @@ import {Evidence} from "./Evidence";
 import {AiReport} from "./AiReport";
 import CaseReport from "./CaseReport";
 import StrDraft from "./StrDraft";
+import {Empty, ErrorState, Loading} from "../components/States";
 
 type Load<T> = {data: T} | {error: string} | null;
 /** One card's data: its own error state, so one failed call leaves the other cards alone. */
@@ -21,7 +22,7 @@ function useLoad<T>(f: () => Promise<T>): Load<T> {
   return s;
 }
 const Wait = <T,>({s, children}: {s: Load<T>; children: (d: T) => ReactNode}) =>
-  !s ? <p className="muted small" role="status">Loading…</p> : "error" in s ? <p className="msg err" role="alert">{s.error}</p> : <>{children(s.data)}</>;
+  !s ? <Loading /> : "error" in s ? <ErrorState what="This part could not be loaded." text={s.error} /> : <>{children(s.data)}</>;
 
 function StrCard({alerts}: {alerts: Load<any[]>}) {
   return (
@@ -89,7 +90,7 @@ function CasesCard() {
           <tbody>{all.length ? all.map((c) => <tr key={c.case_id}><td className="mono">{c.case_id}</td><td className="wrap">{c.title}</td><td><span className={`pill ${STATUS_CLS[c.status] ?? ""}`}>{words(c.status)}</span></td>
             <td><PrioPill p={c.priority} /></td><td className="r num">{(c.alert_ids || []).length}</td><td className="mono small">{shortTime(c.updated_at)}</td>
             <td><a className="btn" href={`#/reports/${enc(c.case_id)}`}>Open report</a></td></tr>)
-            : <tr><td colSpan={7} className="empty">No investigation yet: open one from Alert management.</td></tr>}</tbody></table></div>
+            : <tr><td colSpan={7}><Empty action={<a className="btn" href="#/alerts">Open alert management</a>}>No investigation yet. Open one from an alert first.</Empty></td></tr>}</tbody></table></div>
         <p className="src">Source: GET /api/v2/investigations. Other reports: <a href="/report">benchmark report</a>, <a href="/docs">API docs</a>.</p></>; }}</Wait>
     </section>
   );
@@ -100,9 +101,9 @@ function Overview() {
   return (
     <div className="rp-page">
       <p className="small">STR drafts, signed evidence packs, verification and the audit trail.</p>
-      <div className="grid cols-2"><StrCard alerts={alerts} /><KeyCard /></div>
-      <div className="grid cols-eq"><VerifyCard alerts={alerts} /><AuditCard /></div>
+      <div className="grid cols-2"><StrCard alerts={alerts} /><div className="stack"><KeyCard /><VerifyCard alerts={alerts} /></div></div>
       <CasesCard />
+      <AuditCard />
     </div>
   );
 }

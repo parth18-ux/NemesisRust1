@@ -6,6 +6,7 @@ import {api, ApiError} from "../lib/api";
 import {CFG_FILE, L1_THRESHOLD, fixed, money, netHref, num, payerHref, reasonRows, split, timelineRows, txnHref, words} from "../lib/transactions";
 import {Band, NetLink} from "./AlertDrawer";
 import {Evidence} from "./Evidence";
+import {ErrorState, Loading} from "../components/States";
 
 const enc = encodeURIComponent;
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
@@ -26,8 +27,8 @@ export function TransactionDetail({id}: {id: string}) {
 
   if (err) return err.missing
     ? <div className="banner" role="alert">No stored payment has the id <span className="mono">{id}</span>. <a href="#/transactions">Search stored payments</a></div>
-    : <div className="banner err" role="alert">{err.text}</div>;
-  if (!d) return <p className="muted" role="status">Loading…</p>;
+    : <ErrorState what="The payment could not be loaded." text={err.text} />;
+  if (!d) return <Loading rows={8} />;
 
   const t = d.transaction, rk = d.risk ?? {}, ex = d.explanations ?? {}, m = d.model ?? {}, al = d.alert, bh = d.beneficiary_history ?? {}, th = rk.thresholds ?? {};
   const reasons = reasonRows(ex.model_reasons);

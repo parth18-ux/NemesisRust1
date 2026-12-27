@@ -133,7 +133,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: The committed build matches the sources
-        run: git diff --exit-code -- ../service/static/assets/ui && test -z "$(git status --porcelain -- ../service/static/assets/ui)"
+        run: git diff --exit-code -- ../service/static/assets/ui ../service/static/assets/tokens.css && test -z "$(git status --porcelain -- ../service/static/assets/ui)"
 
   # The container image builds from only the files deploy/Dockerfile copies, and serves from only those its last stage holds.
   image:

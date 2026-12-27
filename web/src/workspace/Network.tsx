@@ -13,6 +13,7 @@ import {NO_FILTERS, acctOf, elements, fetchGraph, fetchRings, fromInput, hashOf,
   type Filters, type GNode, type Loaded, type Query, type Ring, type Side} from "../lib/network";
 import {cyStyle, loadCytoscape} from "../lib/cytoscape";
 import {Band} from "./AlertDrawer";
+import {ErrorState, Loading} from "../components/States";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const enc = encodeURIComponent;
@@ -275,8 +276,8 @@ export default function Network() {
       {demo && <div className="banner demo" role="note"><b>Demonstration data</b><span>This instance runs in demo mode: its payments come from demo replays and fictional fixtures, not from a bank's payments.</span></div>}
       <section className="card" aria-labelledby="nw-h">
         <div className="card-h"><h2 id="nw-h">Account network</h2><span className="caption" role="note">A connection is not evidence of wrongdoing.</span></div>
-        {!q?.account ? (typeof status === "object" ? <div className="banner err" role="alert">{status.text}</div>
-          : status === "loading" ? <p className="muted" role="status">Looking for an account to start from…</p>
+        {!q?.account ? (typeof status === "object" ? <ErrorState what="The network could not be loaded." text={status.text} />
+          : status === "loading" ? <Loading label="Looking for an account to start from…" rows={5} />
           : <div className="empty"><p>No stored payment yet, so there is no network to draw.</p>
             {demo && <><p className="small">Replay the fictional mule fixture (12 victims pay one mule, who forwards to a collector) through <span className="mono">/api/v2/assess</span>:</p>
               <p><button className="btn primary" type="button" id="nw-seed" onClick={seed}>{seeding || "Load demonstration network"}</button></p></>}</div>) : <>
@@ -292,10 +293,10 @@ export default function Network() {
         </form>
         {start && <p className="small muted">No account named: starting from <span className="mono">{start.bank}:{start.account}</span>, {start.why}.</p>}
         <div id="nw-msg">
-          {status === "loading" && <p className="muted" role="status">Loading the network of {q.account}…</p>}
+          {status === "loading" && <Loading label={`Loading the network of ${q.account}…`} rows={2} />}
           {typeof status === "object" && (status.kind === "none"
             ? <div className="banner" role="alert">No stored payment names account <span className="mono">{q.account}</span>{q.bank ? ` at bank ${q.bank}` : ""}{q.from || q.to ? " in this time range" : ""}.</div>
-            : <div className="banner err" role="alert">{status.text}</div>)}
+            : <ErrorState what="The network could not be loaded." text={status.text} onRetry={cy ? () => setQ({...q}) : undefined /* no graph library: load the page again */} />)}
           {meta && status === "ok" && <>
             {meta.truncated && <div className="banner" role="note">The graph reached a limit ({meta.limits?.accounts} accounts, {num(meta.limits?.payments ?? 0)} payments): narrow the time range or the depth to see everything.</div>}
             <p className="small">Data: <span className="mono">{meta.data}</span>{meta.window?.note ? <> · <span className="muted">{meta.window.note}</span></> : null}</p>
@@ -324,7 +325,7 @@ export default function Network() {
               <p className="small muted">Risk, type, amount and direction filter the loaded payments here. Hops and the time range are sent to the API and reload the graph.</p></>
             : <>
               <div className="nw-fh"><h3>Mule rings</h3></div>
-              {ringErr ? <p className="small err" role="alert">{ringErr}</p> : !rings ? <p className="small muted" role="status">Loading ring cases…</p>
+              {ringErr ? <p className="small err" role="alert">{ringErr}</p> : !rings ? <Loading label="Loading ring cases…" />
                 : rings.length ? <ul className="cps" id="nw-rings">{rings.map((r) => <li key={r.case_id}>
                   <button className="link-btn" type="button" data-ring-id={r.case_id} aria-pressed={r.case_id === ringId} onClick={() => { setRingId(r.case_id); setSel(null); }}>{r.case_id}</button>
                   <span className="small muted"> {r.accounts} accounts · {money(r.total_amount)}</span></li>)}</ul>

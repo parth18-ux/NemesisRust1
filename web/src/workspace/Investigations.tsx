@@ -7,6 +7,7 @@ import {PrioPill, Progress, SlaPill, StatusPill, fail} from "./CasePills";
 import {useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
 import Case from "./Case";
+import {ErrorState, Loading} from "../components/States";
 
 function CreateDialog({onClose}: {onClose: () => void}) {
   const dlg = useRef<HTMLDialogElement>(null);
@@ -40,7 +41,7 @@ function CreateDialog({onClose}: {onClose: () => void}) {
         <label className="field">Priority<select name="priority" defaultValue="medium">{PRIOS.map((p) => <option key={p} value={p}>{p}</option>)}</select></label>
         <label className="field">Summary (optional)<textarea name="summary" maxLength={2000} rows={3} /></label>
         <fieldset className="field"><legend>Alerts (each can be in one open investigation at a time)</legend>
-          {free === null ? <p className="small muted" role="status">Loading alerts…</p> : free.length ? <ul className="plainlist">{free.map((id) => (
+          {free === null ? <Loading label="Loading alerts…" rows={2} /> : free.length ? <ul className="plainlist">{free.map((id) => (
             <li key={id}><label><input type="checkbox" checked={picked.has(id)} onChange={(e) => setPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(id); else n.delete(id); return n; })} /> <span className="mono">{id}</span></label></li>))}</ul>
             : <p className="small muted">No alert outside an investigation.</p>}</fieldset>
         <div id="iv-cmsg" role="status" aria-live="polite">{msg && <p className="msg err" role="alert">{msg}</p>}</div>
@@ -61,8 +62,8 @@ function List() {
     api("/v2/investigations?limit=500").then((r) => { setAll(r.investigations || []); setTotal(r.total ?? 0); }, (e) => setErr(fail(e)));
   }, []);
   useEffect(load, [load]);
-  if (err) return <div className="banner err" role="alert">{err}</div>;
-  if (!all) return <p className="muted" role="status">Loading…</p>;
+  if (err) return <ErrorState what="The investigations could not be loaded." text={err} />;
+  if (!all) return <Loading rows={6} />;
   const rows = all.filter(tab[2]);
   return (
     <section className="card" aria-labelledby="iv-h">

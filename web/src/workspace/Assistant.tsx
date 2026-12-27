@@ -10,6 +10,7 @@ import {toast} from "../lib/toast";
 import {setOpen} from "../lib/copilot";
 import {useRoute} from "../lib/router";
 import AgentRun from "./AgentRun";
+import {Empty, ErrorState, Loading} from "../components/States";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 
@@ -143,8 +144,8 @@ function Narrative() {
     api("/v2/investigations?limit=500").then((r) => live && setList(r.investigations || []), (e) => live && setList({error: fail(e)}));
     return () => { live = false; };
   }, []);
-  if (list === null) return <p className="muted" role="status">Loading…</p>;
-  if (!Array.isArray(list)) return <div className="banner err" role="alert">{list.error}</div>;
+  if (list === null) return <Loading rows={4} />;
+  if (!Array.isArray(list)) return <ErrorState what="The investigations could not be loaded." text={list.error} />;
   const id = route.params[0] || route.query.get("case") || list[0]?.case_id || "";
   return (
     <section className="card" aria-labelledby="as-h">
@@ -157,7 +158,7 @@ function Narrative() {
       {list.length ? <label className="field">Investigation
         <select id="as-pick" value={id} onChange={(e) => { location.hash = "#/assistant/" + enc(e.target.value); }}>
           {list.map((c) => <option key={c.case_id} value={c.case_id}>{c.case_id} · {c.title} ({words(c.status)})</option>)}</select></label>
-        : <p className="empty">No investigation yet: open one from Alert management first.</p>}
+        : <Empty action={<a className="btn" href="#/alerts">Open alert management</a>}>No investigation yet. Open one from an alert first.</Empty>}
       {id && <NarrativePanel caseId={id} />}
     </section>
   );

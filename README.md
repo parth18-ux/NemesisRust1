@@ -111,7 +111,7 @@ Install Rust from [rustup.rs](https://rustup.rs), then:
 RUSETECT_DEMO=1 cargo run --release -p rusetect-server -- --port 8001
 ```
 
-Open `http://localhost:8001`. The site has three parts: the overview (`/`), the analyst workspace (`/app`) with its sections A to J (the
+Open `http://localhost:8001`. The site has three parts: the overview (`/`), the analyst workspace (`/app`) with its eleven sections (the
 demo replay of test period payments is on the dashboard, scam scoring and alert review have their own sections), and the
 benchmark report (`/report`). The retired `/console` and `/investigate` pages redirect to `/app#/dashboard` and `/app#/alerts`. The interactive API reference is at `/docs`. On Windows you can also run
 `.\run_local.ps1` (demo mode unless you set `RUSETECT_ANALYST_KEYS` first).
@@ -149,9 +149,11 @@ uses a bundled sample of 100,000 payments.
 
 ## Website
 
-The analyst workspace is at `/app` (one page, hash routes, no build step; `service/static/app.html`, `assets/app.css`,
-`assets/js/`). It has nine sections: executive dashboard, transactions, scam messages, behavioural signals, network,
-alerts, investigations, the AI-assisted narrative draft and reports. Every number on it comes from an API response
+The analyst workspace is at `/app`: one page with hash routes, `service/static/app.html`, styled by `assets/tokens.css` and
+`assets/app.css`. Its code is in `web/src/workspace/` and is built with the landing page (see Web UI below); the bundle is
+committed. It has eleven sections in four groups: Monitor (executive dashboard, alerts), Investigate (transactions, scam
+messages, behavioural signals, network, investigations, AI-assisted investigation), Report (reports and evidence) and System
+(operations, AI settings). Every number on it comes from an API response
 (`docs/API.md`); demonstration data is labelled per row. Nothing on it blocks a payment: a block needs two analysts.
 
 Run it locally in demo mode (demo analyst keys are offered in the top bar):
@@ -184,8 +186,8 @@ SHOTS=1 BASE=http://localhost:8011 node smoke.js   # also rewrites the screensho
 
 ### Web UI (`web/`)
 
-The landing page `/` is a React and TypeScript app in `web/`, built by Vite into `service/static/assets/ui/` (fixed names
-`index.html`, `app.js`, `app.css`, no code splitting). The build output is committed and embedded in the server binary,
+The landing page `/`, the report `/report` and the workspace `/app` are one React and TypeScript app in `web/`, built by
+Vite into `service/static/assets/ui/` (fixed names `index.html`, `app.js`, `app.css`, no code splitting). The build output is committed and embedded in the server binary,
 so no deployment needs Node; CI (job `ui`) rebuilds it and fails if the committed files differ. Every number on the page
 is imported at build time from `results/` or `research/out/` (`web/src/lib/facts.ts`) or read from the API, and is cited
 in the sources panel. The page runs under `APP_CSP`: no inline scripts and no `style="…"` attributes.

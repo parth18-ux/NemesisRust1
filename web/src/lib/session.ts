@@ -5,8 +5,8 @@ import {useEffect, useState} from "react";
 import {createStore} from "./store";
 
 export type Health = {
-  ready?: boolean; version?: string; commit?: string; drift?: string; auth?: string;
-  store?: {kind?: string}; signing?: {key_id?: string; ephemeral?: boolean}; models_sha256?: Record<string, string>;
+  ready?: boolean; version?: string; commit?: string; drift?: string; auth?: string; durable?: boolean;
+  store?: {kind?: string; reachable?: boolean | null}; signing?: {key_id?: string; ephemeral?: boolean}; models_sha256?: Record<string, string>;
 };
 export type Session = {
   health: Health | null;
