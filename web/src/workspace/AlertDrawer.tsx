@@ -20,6 +20,9 @@ export const NetLink = ({bank, account, short}: {bank?: string; account?: string
   ? <a className="small" href={`#/network?${new URLSearchParams({account, bank: bank ?? ""})}`} title={`View ${bank ?? ""}:${account} in the network`}>{short ? "network" : "View in network"}</a> : null);
 const enc = encodeURIComponent;
 
+/** What is typed and not saved yet, per alert, so choosing another one does not lose it. */
+const drafts = new Map<string, string>();
+
 type Msg = {ok: boolean; text: string; warning: string | null} | null;
 
 export function AlertDrawer({alert, me, people, returnTo, beside, onChange, onClose, onInvestigate}: {
@@ -30,7 +33,7 @@ export function AlertDrawer({alert, me, people, returnTo, beside, onChange, onCl
   const closeBtn = useRef<HTMLButtonElement>(null);
   const clicked = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState(""); // kept when the alert is reloaded, cleared once a decision is recorded
+  const [note, setNote] = useState(drafts.get("note:" + alert.alert_id) ?? ""); // kept when the alert is reloaded, cleared once a decision is recorded
   const [rmsg, setRmsg] = useState<Msg>(null);
   const [tmsg, setTmsg] = useState<{ok: boolean; text: string} | null>(null);
   const [timeline, setTimeline] = useState<any[] | {error: string} | null>(null);
@@ -52,16 +55,19 @@ export function AlertDrawer({alert, me, people, returnTo, beside, onChange, onCl
     scrim.hidden = false; scrim.addEventListener("click", onClose);
     return () => { scrim.hidden = true; scrim.removeEventListener("click", onClose); };
   }, [onClose, beside]);
+  // on opening, and when the window narrows and the alert comes to lie over the list
+  useLayoutEffect(() => { if (!beside && !root.current?.contains(document.activeElement) && !document.activeElement?.closest(".copilot")) closeBtn.current?.focus({preventScroll: true}); }, [beside]);
   useLayoutEffect(() => closeBtn.current?.focus({preventScroll: true}), []);
   // focus goes back to what opened the drawer, in the same commit that removes it
   // a deep-linked drawer has no opener: fall back to the main region
   useLayoutEffect(() => () => (returnTo.current ?? document.getElementById("main"))?.focus?.(), [returnTo]);
   // Escape closes wherever focus is (a button disabled while saving drops focus to the page); an open dialog takes Escape itself
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) onClose(); };
+    const at = () => document.activeElement; // beside the list, Escape in the search or the Copilot is not meant for the alert
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]") && (!beside || at() === document.body || root.current?.contains(at()))) onClose(); };
     document.addEventListener("keydown", k);
     return () => document.removeEventListener("keydown", k);
-  }, [onClose]);
+  }, [onClose, beside]);
   useEffect(() => {
     let live = true;
     api(`/v2/transactions/${enc(row.txn)}`).then((d) => live && setTimeline(d.timeline || []), (e) => live && setTimeline({error: fail(e)}));
@@ -83,7 +89,7 @@ export function AlertDrawer({alert, me, people, returnTo, beside, onChange, onCl
       if (d.alert) onChange(d.alert);
       const m = decisionMessage(d, action);
       setRmsg(m);
-      if (d.kind === "ok") { setNote(""); toast(`Alert ${a.alert_id}: ${words(d.alert.status)}`); }
+      if (d.kind === "ok") { setNote(""); drafts.delete("note:" + a.alert_id); toast(`Alert ${a.alert_id}: ${words(d.alert.status)}`); }
     } catch (e) {
       if (e instanceof ApiError && e.kind === "stale") setStale(true);
       setRmsg({ok: false, text: fail(e), warning: null});
@@ -109,6 +115,7 @@ export function AlertDrawer({alert, me, people, returnTo, beside, onChange, onCl
     setBusy(true);
     try {
       const u = {...(await triage(a.alert_id, body)), demo: a.demo};
+      drafts.delete("comment:" + a.alert_id);
       onChange(u);
       setTmsg({ok: true, text: `Saved: ${Object.keys(body).join(", ")}.`});
       toast(`Alert ${a.alert_id} updated`);
@@ -172,7 +179,7 @@ export function AlertDrawer({alert, me, people, returnTo, beside, onChange, onCl
             <label className="field">Status<select name="state" defaultValue={wf.state || "new"}>{STATES.map((s) => <option key={s} value={s}>{words(s)}</option>)}</select></label>
             <label className="field">Priority<select name="priority" defaultValue={wf.priority ?? ""}><option value="">{wf.priority ? "(unchanged)" : "none"}</option>{PRIOS.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
             <label className="field">SLA hours (optional)<input name="sla_hours" type="text" inputMode="decimal" placeholder="desk default" /></label>
-            <label className="field full">Comment<textarea name="comment" maxLength={1000} rows={2} /></label>
+            <label className="field full">Comment<textarea name="comment" maxLength={1000} rows={2} defaultValue={drafts.get("comment:" + a.alert_id)} onChange={(e) => drafts.set("comment:" + a.alert_id, e.target.value)} /></label>
             <div className="full"><button className="btn primary" type="submit" disabled={busy}>Save triage</button>{" "}
               <span className="small muted">{noTriage || (me ? `as ${me.analyst} (${me.role})` : "needs an analyst or supervisor key")}</span></div>
           </form>
@@ -187,7 +194,7 @@ export function AlertDrawer({alert, me, people, returnTo, beside, onChange, onCl
         <p className="small muted">Decides the payment. A block needs two different analysts (four-eyes); release and block are final.
           Block approvals: {gate.approvals.length ? gate.approvals.join(", ") : "none"}{a.status === "block_pending_second_approval" ? " (waiting for a second analyst)" : ""}.</p>
         <form id="al-review" className="form" noValidate onSubmit={(e) => e.preventDefault()}>
-          <textarea className="full" name="note" aria-label="Note on the decision (optional)" placeholder="Note (optional)" maxLength={500} rows={1} value={note} onChange={(e) => setNote(e.target.value)} disabled={!!gate.why} />
+          <textarea className="full" name="note" aria-label="Note on the decision (optional)" placeholder="Note (optional)" maxLength={500} rows={1} value={note} onChange={(e) => { setNote(e.target.value); drafts.set("note:" + a.alert_id, e.target.value); }} disabled={!!gate.why} />
           <div className="full btn-row">{REVIEW.map(([k, label]) => (
             <button key={k} className={`btn ${k === "approve_block" ? "danger" : ""}`} type="button" data-review={k} disabled={busy || stale || !!gate.why || (k === "approve_block" && gate.mine)}
               onClick={(e) => onReview(k, e.currentTarget)}>{label}</button>))}</div>

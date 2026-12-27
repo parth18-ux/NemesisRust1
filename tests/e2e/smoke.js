@@ -2829,7 +2829,18 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator("#al-drawer.beside").count() === (wide ? 1 : 0), "beside the list only where there is room");
     if (wide) {
       const ids = await page.locator("#al-table [data-open]").allTextContents();
-      if (ids.length > 1) { await page.locator("#al-table [data-open]").nth(1).click(); await page.waitForSelector(`#al-drawer h2:has-text("${ids[1]}")`); }
+      if (ids.length > 1) { // another alert, with the list still there; what was typed on the first one is kept
+        await page.selectOption("#who-key", {index: 1});
+        await page.goto(BASE + "/app?desk=2#/alerts/" + ids[0]);
+        await page.waitForSelector("#al-review [name=note]:enabled");
+        await page.fill("#al-review [name=note]", "half a note");
+        await page.locator("#al-table [data-open]", {hasText: ids[1]}).click(); await page.waitForSelector(`#al-drawer h2:has-text("${ids[1]}")`);
+        await page.locator("#al-table [data-open]", {hasText: ids[0]}).click(); await page.waitForSelector(`#al-drawer h2:has-text("${ids[0]}")`);
+        assert(await page.inputValue("#al-review [name=note]") === "half a note", "the note is kept");
+        await page.focus("#al-q"); await page.keyboard.press("Escape");
+        assert(await page.locator("#al-drawer").count() === 1, "Escape in the search is not meant for the alert");
+        await page.fill("#al-review [name=note]", ""); await page.focus("#al-close");
+      }
     }
     await page.keyboard.press("Escape");
     assert(await page.locator("#al-drawer").count() === 0, "closed");
@@ -2872,6 +2883,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       await page.waitForSelector("#al-table");
       assert(await bar.locator('a[aria-current="page"]').getAttribute("href") === "#/alerts", "marks the section");
     }
+  });
+
+  await check("landing: a link to a part of the page closes the phone menu and goes there", async () => {
+    await page.goto(BASE + "/");
+    await page.waitForSelector("#layers");
+    if (await page.locator("#menu").isVisible()) await page.click("#menu");
+    await page.click('.side .links a[href="/#layers"]');
+    await page.waitForFunction(() => { const y = document.querySelector("#layers")?.getBoundingClientRect().top; return y > -40 && y < innerHeight / 2; });
+    assert(await page.locator(".nav-scrim").count() === 0 && await page.locator(".work[inert]").count() === 0, "the menu is closed and the page can be used");
   });
 
   await check("landing: the money ring comes from the fictional fixture, can be played and read as a table", async () => {

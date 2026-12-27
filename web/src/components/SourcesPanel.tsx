@@ -1,15 +1,10 @@
 // The sources panel of every page. A page with result files lists them (numbered, with what each holds and the fields read from it);
 // any other lists the source captions in its #main, each under the name of the panel it belongs to.
 import {useEffect, useMemo, useState} from "react";
-import type {Fact} from "../lib/facts";
+import {walk} from "../lib/facts";
 import * as o from "../lib/opsFacts";
 import {sourceName} from "../lib/sourceNames";
 
-function* walk(x: unknown): Generator<Fact<unknown>> {
-  if (x && typeof x === "object" && "source" in x && "key" in x && "v" in x) yield x as Fact<unknown>;
-  else if (Array.isArray(x)) for (const y of x) yield* walk(y);
-  else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
-}
 const SLOT = "rt-sources", COLUMN = "(min-width:1600px)"; // the width where app.css gives the panel its own column
 const OPS_FACTS = [o.restored, o.rolledBack, o.rehearsal, o.loadTest, o.livePath, o.exceptions];
 const OPS_LIVE = "GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/dashboard?bucket=day";

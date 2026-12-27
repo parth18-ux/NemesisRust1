@@ -37,7 +37,7 @@ export default function App() {
         <MenuButton menu={menu} /><Brand />
         <div className="top-end">
           {isDemo && <span className="pill p-demo plain" data-chip="demo" title="Demonstration data: this server runs in demo mode">Demo data</span>}
-          <SourcesToggle src={src} />
+          {r && <SourcesToggle src={src} />}
           <ThemeButton />
         </div>
       </header>

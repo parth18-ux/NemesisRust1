@@ -7,7 +7,7 @@ import {api} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {funnel} from "../lib/facts";
-import {RECENT_ALERTS, URGENT, bandLabel, plainReasons, toRow, urgentFirst, type Alert} from "../lib/alerts";
+import {RECENT_ALERTS, URGENT, bandLabel, fetchUrgent, plainReasons, toRow, urgentFirst, type Alert} from "../lib/alerts";
 import {shortTime} from "../lib/cases";
 import {Refresh} from "../components/Refresh";
 import {fixed, money, num, words} from "../lib/transactions";
@@ -220,22 +220,23 @@ function AlertQueue({alerts}: {alerts: Res}) {
 /** What a person has to do now: how many alerts wait, and the ones to take first with the reason and the due time. */
 function Now({d, urgent, isDemo}: {d: any; urgent?: Res<Alert[]>; isDemo: boolean}) {
   const open = d.alerts.open?.value, inv = d.investigations;
-  const rows = urgent?.ok ? urgentFirst(urgent.v) : [], late = rows.filter((r) => r.overdue).length, due = rows.filter((r) => r.slaDue && !r.overdue).length;
+  const rows = urgent?.ok ? urgentFirst(urgent.v) : [], late = rows.filter((r) => r.overdue).length, due = rows.filter((r) => r.slaDue && !r.overdue).length, all = rows.length >= open; // every open alert was read
   const closed = inv.by_status.value ? inv.by_status.value.closed || 0 : null, cases = closed === null || typeof inv.total.value !== "number" ? null : inv.total.value - closed;
   const s = (n: number, one: string, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
-  const note = [rows.length ? (late ? `${num(late)} overdue` : due ? "None overdue" : "No due time set yet") : null, typeof d.alerts.unassigned?.value === "number" && open ? `${num(d.alerts.unassigned.value)} without an assignee` : null,
+  const note = [late ? `${num(late)}${all ? "" : " or more"} overdue` : all && rows.length ? (due ? "None overdue" : "No due time set yet") : null, typeof d.alerts.unassigned?.value === "number" && open ? `${num(d.alerts.unassigned.value)} without an assignee` : null,
     cases === null ? null : `${s(cases, "open investigation")}${inv.sla_breached?.value ? `, ${num(inv.sla_breached.value)} past its due time` : ""}`].filter(Boolean).join(" · ");
   if (typeof open !== "number") return <Answer id="dash-now" label="Needs a person now" value="Not available" note="The server gave no count of open alerts." />;
   if (!open) return <Answer id="dash-now" label="Needs a person now" value="Nothing" unit="is waiting for a decision" note={note}><div className="quiet"><EmptyArt /><p>{isDemo ? "Load the demo replay below, or open demonstration alerts on the Alerts page, to see the desk at work." : "New alerts appear here as payments arrive."}</p></div></Answer>;
   return (
-    <Answer id="dash-now" label="Needs a person now" value={num(open)} unit={open === 1 ? "alert waits for a decision" : "alerts wait for a decision"} note={note}>
+    <Answer id="dash-now" label="Needs a person now" value={num(open)} unit={open === 1 ? "open alert" : "open alerts"} note={note}>
       {urgent && !urgent.ok ? <Err r={urgent} /> : <>
         <ol className="urgent" aria-label="Take these first">{rows.slice(0, 5).map((r) => (
           <li key={r.id}><a href={`#/alerts/${encodeURIComponent(r.id)}`}>
             <span className="u-id"><b className="mono">{r.id}</b><Pill band={r.band} /></span>
             <span className="u-why">{plainReasons(r.a)[0] ?? "No reason code on this alert"}.<small>{r.payer} to {r.entity}</small></span>
             <span className="u-amt num">{money(r.a.payment?.amount_paid, r.a.payment?.payment_currency)}<small className={r.overdue ? "late" : ""}>{r.slaDue ? `${r.overdue ? "overdue since" : "due"} ${shortTime(r.slaDue)}` : "no due time"}</small></span></a></li>))}</ol>
-        <How label="How the order is worked out"><p>Overdue first, then the nearest due time, then priority, then risk, among the {num(rows.length)} open alerts read (the 50 of highest priority and the 50 of highest risk).</p></How>
+        {!rows.length && <p className="small">The open alerts are not among those of highest priority or risk. <a href="#/alerts">Open the list</a></p>}
+        <How label="How the order is worked out"><p>Overdue first, then the nearest due time, then priority, then risk, among {all ? "all" : "the"} {num(rows.length)} open alerts read{all ? "" : ` of ${num(open)}, taken from the top of the lists by priority and by risk`}. Open means not yet released or blocked.</p></How>
         <Cap>{`GET /api${URGENT.join(" and ")}`}</Cap></>}
     </Answer>);
 }
@@ -395,15 +396,14 @@ export default function Dashboard() {
   useEffect(() => () => { live.current = false; }, []);
   const load = useCallback(async () => {
     setBusy(true);
-    const [dash, drift, mc, alerts, stats, lure, ...urgent] = await Promise.all([
+    const [dash, drift, mc, alerts, stats, lure, urgent] = await Promise.all([
       settle(api(`/v2/dashboard?bucket=${bucketRef.current}`)), settle(api("/v2/drift")), settle(api("/v2/model-card")), settle(api(RECENT_ALERTS)),
-      settle(api("/v2/stats")), settle(api("/v2/alerts/summary")), ...URGENT.map((u) => settle(api(u))),
+      settle(api("/v2/stats")), settle(api("/v2/alerts/summary")), settle(fetchUrgent()),
     ]);
     if (!live.current) return;
     setBusy(false);
     if (!dash.ok) { setErr(dash.e); return; }
-    setErr(null); const bad = urgent.find((u) => !u.ok);
-    setData({dash: dash.v, drift, mc, alerts, stats, lure, urgent: bad ?? {ok: true, v: urgent.flatMap((u) => (u.ok ? u.v.alerts ?? [] : []))}}); setAt(Date.now());
+    setErr(null); setData({dash: dash.v, drift, mc, alerts, stats, lure, urgent}); setAt(Date.now());
   }, []);
   useEffect(() => { load(); }, [load, bucket]);
   // Retry reads again without a remount, and figures already read stay on screen when a refresh fails, under the reason and with the

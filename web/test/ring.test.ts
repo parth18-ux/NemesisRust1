@@ -32,6 +32,7 @@ describe("money ring", () => {
     const r = ringOf(many)!;
     expect(r.nodes.length).toBe(MAX_SIDE);
     expect(r.hidden).toBe(5);
+    expect(totalsAt(r, r.end).paid).toBe(many.reduce((a, p) => a + p.amount, 0)); // the totals keep every payment
   });
   it("draws nothing without a payment", () => expect(ringOf([])).toBeNull());
 });

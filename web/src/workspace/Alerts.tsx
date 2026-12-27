@@ -241,7 +241,7 @@ export default function Alerts() {
           onChange={changed} onClose={close} onInvestigate={() => { const id = openId; close(); setSel(new Set([id])); setDialog([id]); }} />)
         : split && state === "ready" && shown > 0 && <div className="desk-none"><EmptyArt />
           <p className="desk-h">Choose an alert to see why it was raised and decide.</p>
-          {first && <button className="btn" type="button" id="al-first" onClick={(e) => open(first.id, e.currentTarget)}>Open the most urgent, {first.id}</button>}</div>}
+          {first && <button className="btn" type="button" id="al-first" onClick={(e) => open(first.id, e.currentTarget)}>Start with {first.id}, the most urgent of those loaded</button>}</div>}
       </div>
       {dialog && <CaseDialog ids={dialog.filter((id) => !taken(dialog).some((r) => r.id === id))} taken={taken(dialog)} onClose={() => setDialog(null)} onDone={() => { setSel(new Set()); reload(); }} />}
     </section>

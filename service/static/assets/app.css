@@ -182,7 +182,7 @@ td .pill{margin-block:-2px;vertical-align:1px}
 /* ---- alerts: the list, and the chosen alert beside it. The desk fills the window, so the decision never leaves the view */
 .al-table table{display:block}
 .al-table :is(thead,tbody){display:block}
-.al-table thead tr{display:flex;gap:4px 14px;overflow-x:auto;scrollbar-width:none;padding:8px 12px;border-bottom:1px solid var(--rule)}
+.al-table thead tr{display:flex;flex-wrap:wrap;gap:4px 14px;padding:8px 12px;border-bottom:1px solid var(--rule)}
 .al-table thead th:not(.sr){position:static;flex:none;padding:0;border:0;background:none}
 .al-table tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;padding:10px 12px;border-bottom:1px solid var(--rule-2);cursor:pointer;font:var(--t-meta);color:var(--ink-2)}
 .al-table tbody td:not(.sr){display:block;padding:0;border:0;background:none;white-space:normal;overflow-wrap:anywhere}
@@ -461,7 +461,7 @@ a.src-link:is(:hover,:focus-visible){text-decoration:underline}
 
 /* ---- Copilot: a right-hand dock (body padding makes room for it), a drawer below 1200px */
 .copilot{position:fixed;top:0;right:0;bottom:0;z-index:41;width:min(420px,100vw);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--rule);box-shadow:var(--shadow-lg)}
-@media (min-width:1200px){body.copilot-docked{padding-right:420px}.copilot{box-shadow:none}}
+@media (min-width:1200px){body.copilot-docked{padding-right:420px}.copilot{box-shadow:none}body.copilot-docked .drawer:not(.beside){right:420px}}
 .cp-h{display:flex;align-items:center;gap:8px;min-height:var(--top-h);padding:8px 16px;border-bottom:1px solid var(--rule)}
 .cp-h h2{font:var(--t-drawer)}
 .cp-where{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

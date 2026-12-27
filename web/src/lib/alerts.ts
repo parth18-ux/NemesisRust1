@@ -66,11 +66,26 @@ export const RECENT_ALERTS = "/v2/alerts?sort=time&order=desc&limit=8";
 
 /** Where the most urgent alerts are looked for: the server sorts by priority and by risk, not by due time, so both lists are read. */
 export const URGENT = ["priority", "score"].map((k) => `/v2/alerts?sort=${k}&order=desc&limit=50`);
-/** The alerts that still need a person, most urgent first: overdue, then the nearest due time, then priority, then risk. */
+const PAGES = 4; // shortcut: a list whose first 200 alerts are all decided shows fewer; an open-only filter on the server would end that
+/** Both lists, each read on past decided alerts until it holds enough open ones. */
+export async function fetchUrgent(want = 5): Promise<Alert[]> {
+  return (await Promise.all(URGENT.map(async (u) => {
+    const got: Alert[] = [];
+    let at: number | null = 0;
+    for (let i = 0; i < PAGES && at !== null; i++) {
+      const p: any = await api(u + (at ? `&offset=${at}` : ""));
+      got.push(...(p.alerts ?? []));
+      at = got.filter((a) => !isFinal(a)).length >= want ? null : p.next ?? null;
+    }
+    return got;
+  }))).flat();
+}
+/** The alerts not yet released or blocked, most urgent first: overdue, then the nearest due time, then priority, then risk; work marked done comes last. */
 export function urgentFirst(alerts: Alert[], now = new Date().toISOString()): Row[] {
-  const rows = [...new Map(alerts.map((a) => [a.alert_id, a])).values()].filter((a) => !isFinal(a) && a.workflow?.state !== "done").map((a) => toRow(a, now));
+  const rows = [...new Map(alerts.map((a) => [a.alert_id, a])).values()].filter((a) => !isFinal(a)).map((a) => toRow(a, now));
   const prio = (r: Row) => (PRIOS.indexOf(r.prio) + 1 || PRIOS.length + 1);
-  return rows.sort((a, b) => (a.slaDue || "9").localeCompare(b.slaDue || "9") || prio(a) - prio(b) || (b.score ?? 0) - (a.score ?? 0) || b.time.localeCompare(a.time));
+  const done = (r: Row) => +(r.state === "done");
+  return rows.sort((a, b) => done(a) - done(b) || (a.slaDue || "9").localeCompare(b.slaDue || "9") || prio(a) - prio(b) || (b.score ?? 0) - (a.score ?? 0) || b.time.localeCompare(a.time));
 }
 
 // What each rule and motif code of the engine means, in a sentence for an analyst (context_rules.rs, engine.rs motif_reason).
@@ -85,19 +100,26 @@ const PLAIN: Record<string, string> = {
   cycle: "Money is coming back to an account it left", scatter_gather: "Money was split up and is being gathered again through this payer",
   pass_through: "The payer is passing on money it received within a day", fan_in: "Many accounts pay this payee within a day", fan_out: "The payer sends to many accounts within a day",
 };
-/** Why the alert exists, in plain words, strongest first: the rules that fired, the motifs, then the model's own top reason. */
+const CUE: Record<string, string> = {
+  authority: "it poses as an authority", redirection: "it sends the payment to a new account", pressure: "it uses time pressure or threats", credential: "it asks for an OTP, PIN or password",
+  remote_access: "it asks for screen sharing or remote access", refund: "it offers a refund that needs a payment", investment: "it promises very high returns", identity: "it threatens KYC or identity problems",
+  secrecy: "it asks to keep the payment secret",
+};
+const cue = (x: string) => CUE[x] ?? x.replace(/^intent model \((.*)\)$/, "the message model rates it $1 risk").replace(/_/g, " ");
+/** Why the alert exists, in plain words: the model's own top reason first when it alone raised the alert, then the rules that fired, strongest first, then the motifs. */
 export function plainReasons(a: Alert): string[] {
   const as = a.assessed || {}, ctx: string[] = as.context?.reasons || [], reasons: any[] = as.payment?.reasons || [];
   const order = Object.keys(PLAIN), out = ctx.filter((x) => PLAIN[x]).sort((x, y) => order.indexOf(x) - order.indexOf(y)).map((x) => PLAIN[x]);
-  const cues = ctx.filter((x) => x.startsWith("message cue: ")).map((x) => words(x.slice(13)));
-  if (cues.length) out.unshift(`The customer's message shows signs of a scam: ${cues.join(", ")}`);
+  const cues = ctx.filter((x) => x.startsWith("message cue: ")).map((x) => cue(x.slice(13)));
+  if (cues.length) out.unshift(`The customer's message looks like a scam: ${cues.join(", ")}`);
   const session = ctx.filter((x) => x.startsWith("session: ")).map((x) => words(x.slice(9)));
   if (session.length) out.push(`The banking session showed ${session.join(", ")}`);
   const has = (k: string) => ctx.includes("account graph: " + k);
   for (const m of new Set<string>(reasons.flatMap((r) => r.motifs || [])))
     if (PLAIN[m] && !(m === "pass_through" && (has("rapid_pass_through") || has("sender_mule_signature"))) && !(m === "fan_in" && has("fan_in_4plus"))) out.push(PLAIN[m]);
   if (has("sender_mule_signature") && has("rapid_pass_through")) out.splice(out.indexOf(PLAIN["account graph: rapid_pass_through"]), 1);
-  if (!out.length) { const top = reasons.find((r) => r.display ?? r.feature); if (top) out.push(`The payment model's strongest reason: ${top.display ?? top.feature}`); }
+  const top = reasons.find((r) => r.feature && !r.motifs?.length); // `feature` names it, `display` is its value
+  if (top && (!out.length || as.raised_by_context === false)) out.unshift(`The payment model's strongest reason is "${top.feature}"${top.display == null ? "" : `: ${top.display}`}`);
   return out;
 }
 

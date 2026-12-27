@@ -2,8 +2,8 @@
 import type {ReactNode} from "react";
 
 /** One page, one answer: a short label, the answer itself, one line of support, and what goes beside it. */
-export const Answer = ({label, value, unit, note, children, id, tone}: {label: ReactNode; value: ReactNode; unit?: ReactNode; note?: ReactNode; children?: ReactNode; id?: string; tone?: "ok" | "warn" | "bad"}) => (
-  <section className={`answer ${tone ?? ""}`} id={id}>
+export const Answer = ({label, value, unit, note, children, id}: {label: ReactNode; value: ReactNode; unit?: ReactNode; note?: ReactNode; children?: ReactNode; id?: string}) => (
+  <section className="answer" id={id}>
     <div className="answer-main">
       <h2 className="answer-k">{label}</h2>
       <p className="answer-v"><b>{value}</b>{unit && <> <span>{unit}</span></>}</p>

@@ -1,6 +1,6 @@
 // The money ring, RuseTect's own picture (lib/ring.ts holds the geometry): line art in olive and sage, one line per payment. With
 // `play` it can be run through time; without motion it shows the end, and the same payments can always be read as a table.
-import {useEffect, useMemo, useRef, useState, type ReactNode} from "react";
+import {useEffect, useMemo, useRef, useState} from "react";
 import {dotAt, ringOf, rosette, totalsAt, type Pay, type Ring as R} from "../lib/ring";
 import {Icon} from "./Icon";
 
@@ -37,7 +37,7 @@ export function RingArt({r, t = Infinity, names = {}, amount, label, plain}: {r:
 }
 
 /** The picture with its controls and running totals. `zero` is the clock time of minute 0, shown as HH:MM. */
-export function MoneyRing({pays, hub, names, amount, zero, auto, children}: {pays: Pay[]; hub?: string; names?: Record<string, string>; amount: (n: number) => string; zero: number; auto?: boolean; children?: ReactNode}) {
+export function MoneyRing({pays, hub, names, amount, zero, auto}: {pays: Pay[]; hub?: string; names?: Record<string, string>; amount: (n: number) => string; zero: number; auto?: boolean}) {
   const narrow = useMedia("(max-width:700px)");
   const r = useMemo(() => ringOf(pays, {narrow, hub}), [pays, narrow, hub]);
   const [t, setT] = useState(Infinity), [run, setRun] = useState(false);
@@ -75,7 +75,7 @@ export function MoneyRing({pays, hub, names, amount, zero, auto, children}: {pay
         <output className="num">{clock}</output>
       </div>
       <dl className="ring-tot"><div><dt>Paid in</dt><dd className="num">{amount(s.paid)}</dd></div><div><dt>Sent on</dt><dd className="num">{amount(s.sent)}</dd></div><div><dt>Left in the account</dt><dd className="num">{amount(s.left)}</dd></div></dl>
-      {children}
+      {r.rest.length > 0 && <p className="small muted">{r.hidden} more accounts with smaller amounts are in the totals, not in the picture.</p>}
     </div>);
 }
 

@@ -24,12 +24,12 @@ export function useMenu(route: unknown, main: RefObject<HTMLElement | null>) {
   const choose = () => { toMain.current = true; setOpen(false); };
   useEffect(() => { if (open) choose(); }, [route]); // eslint-disable-line react-hooks/exhaustive-deps -- a link or the Back button
   useEffect(() => {
-    if (!open) { if (toMain.current) { toMain.current = false; main.current?.focus(); } return; }
+    if (!open) { if (toMain.current) { toMain.current = false; main.current?.focus({preventScroll: /^#[\w-]+$/.test(location.hash)}); } return; } // a part of the page keeps its place
     side.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); btn.current?.focus(); } };
-    const wide = matchMedia("(min-width:1101px)"), close = () => setOpen(false); // the width where shared.css shows the side again
-    document.addEventListener("keydown", k); wide.addEventListener("change", close);
-    return () => { document.removeEventListener("keydown", k); wide.removeEventListener("change", close); };
+    const wide = matchMedia("(min-width:1101px)"), close = () => setOpen(false), part = () => choose(); // the width where shared.css shows the side again
+    document.addEventListener("keydown", k); wide.addEventListener("change", close); addEventListener("hashchange", part);
+    return () => { document.removeEventListener("keydown", k); wide.removeEventListener("change", close); removeEventListener("hashchange", part); };
   }, [open, main]);
   return {open, setOpen, choose, btn, side};
 }
