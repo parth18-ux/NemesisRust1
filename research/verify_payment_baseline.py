@@ -28,6 +28,7 @@ POOLED_EXPORT = "research/out/unified_pooled_base_xgb.json"
 UNIFIED_REPORT = "research/out/unified_train.json"
 EXCLUDED = ["fmt_code", "cur_code"]
 COMMERCIAL_USE = ("allowed", "not_allowed", "unverified")
+PARTS = ("train", "validation", "test")
 
 
 def git_blob(commit, path):
@@ -45,7 +46,58 @@ def require_equal(subject, recorded, expected):
         raise ValueError(f"{subject}: recorded {recorded!r}, expected {expected!r}")
 
 
+def require_text(subject, value):
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError(f"{subject}: {value!r} is not a non-empty text without outer spaces")
+
+
+def check_texts(subject, value):
+    """Every text in the manifest, at any depth: a blank one hides a missing fact."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            check_texts(f"{subject}.{key}", item)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            check_texts(f"{subject}[{index}]", item)
+    elif isinstance(value, str) or value is None:
+        require_text(subject, value)
+
+
+def registry(manifest):
+    """Every dataset by name; the pooled ones take what they do not state from pooled_defaults."""
+    pooled = {name: {**manifest["pooled_defaults"], **record} for name, record in manifest["datasets"].items()}
+    others = manifest["other_datasets"]
+    if both := sorted(pooled.keys() & others.keys()):
+        raise ValueError(f"datasets registered twice: {both}")
+    return {**pooled, **others}
+
+
+def check_registry_record(name, record):
+    for key in ("source", "labels", "split", "label_maturity"):
+        require_text(f"{name} {key}", record[key])
+    for key in ("time_ordered", "accounts_disjoint"):
+        if not isinstance(record[key], bool):
+            raise ValueError(f"{name} {key}: {record[key]!r} is not true or false")
+    accessed = record["accessed"]
+    if not isinstance(accessed, dict) or not set(accessed) <= set(PARTS):
+        raise ValueError(f"{name} accessed: {accessed!r} must name parts of {PARTS}")
+    for part, files in accessed.items():
+        require_text(f"{name} accessed {part}", files)
+        for path in files.split("; "):
+            if not (ROOT / path).is_file():
+                raise ValueError(f"{name} accessed {part}: no file {path}")
+    if record["hashes"] != "not recorded":
+        for file, entry in record["hashes"].items():
+            if not re.fullmatch("[0-9a-f]{64}", entry["sha256"]):
+                raise ValueError(f"{name} {file}: not a SHA-256")
+            if entry["sha256"] not in (ROOT / entry["evidence"]).read_text():
+                raise ValueError(f"{name} {file}: SHA-256 not found in {entry['evidence']}")
+
+
 def verify(manifest):
+    for key in ("task", "status", "scope", "registry_rules", "promotion_gate"):
+        require_text(key, manifest[key])
+    check_texts("manifest", manifest)
     commit = manifest["reference_commit"]
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("reference_commit must be a full Git SHA-1")
@@ -89,9 +141,18 @@ def verify(manifest):
             raise ValueError(f"{name}: licence object missing")
         if licence["commercial_use"] not in COMMERCIAL_USE:
             raise ValueError(f"{name} licence commercial_use: {licence['commercial_use']!r} not in {COMMERCIAL_USE}")
-        if not all(licence[key] for key in ("id", "source", "checked")):
-            raise ValueError(f"{name} licence: id, source and checked must not be empty")
-    return len(artifacts), len(datasets)
+        for key in ("id", "source", "checked"):
+            require_text(f"{name} licence {key}", licence[key])
+        require_text(f"{name} domain", record["domain"])
+
+    records = registry(manifest)
+    for name, record in records.items():
+        check_registry_record(name, record)
+        if name in report["test"] and "test" not in record["accessed"]:
+            raise ValueError(f"{name}: {UNIFIED_REPORT} scored its test part, so accessed must name test")
+        if name not in datasets:
+            require_text(f"{name} licence", record["licence"])
+    return len(artifacts), len(records)
 
 
 def main():

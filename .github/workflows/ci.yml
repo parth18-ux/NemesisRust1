@@ -77,9 +77,17 @@ jobs:
           python3 -I research/build_report.py
           git diff --exit-code -- docs/MODEL_CARD.md docs/research/research_review.html
 
+      - name: Evidence report matches the result files (ML-02, R-01, R-02, R-04)
+        run: |
+          python3 -I research/build_evidence.py --check
+          python3 -I research/test_build_evidence.py
+
       # cargo fmt --check is not run: the code base is not rustfmt-clean yet.
       - name: Verify frozen payment baseline (ML-01)
         run: python3 -I research/verify_payment_baseline.py
+
+      - name: Split checker and dataset registry tests (ML-01)
+        run: python3 -I research/test_check_splits.py
 
       - name: Pilot sender self-test
         run: python3 -I tools/pilot_sender.py --self-test

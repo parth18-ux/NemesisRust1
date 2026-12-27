@@ -272,8 +272,10 @@ endpoints copy every stored alert per request.
 ## 5. Honest limits
 
 * All results are on synthetic data.
-* The live payment model holds 0.716 PR-AUC on HI-Small but 0.336 on LI-Small, a lower laundering intensity it never
-  trained on (`results/full_eval_*.json`). A bank must retrain on its own data.
+* The previous payment models, trained on HI-Small only, had 0.716 PR-AUC on HI-Small but 0.336 on LI-Small, a lower
+  laundering intensity they never trained on (`results/retrain_extended.json`, `current`). The live models also train on
+  the first 60% of LI-Small. Their transfer to other data is in [the evidence report](MODEL_EVIDENCE.md). A bank must
+  retrain on its own data.
 * The ctx-1.3 mule signature, tuned on HI-Small validation weeks, does not transfer to LI-Small (no true positives).
 * Scale out numbers come from a 2 core container where Redis, the producer and the workers share the cores; they
   show the design works and give a floor, not a production capacity figure.

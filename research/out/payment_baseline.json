@@ -60,6 +60,19 @@
     "validation": "Previously used for pooled adoption comparisons. HI-Small validation supplied the calibration and threshold reference.",
     "test": "Historical test results have been accessed. A sealed confirmation cohort is still required."
   },
+  "registry_rules": "Every dataset used is in datasets (pooled payment training) or other_datasets. A record in datasets takes the fields it lacks from pooled_defaults. accessed names the parts that earlier training, tuning or testing read, with the files that show it. A hash identifies the named file only: the bytes used by the historical pooled run are unverified. research/check_splits.py enforces time_ordered, accounts_disjoint and accessed.",
+  "pooled_defaults": {
+    "split": "60/20/20 by row in time order, at pooled_row_cutoffs",
+    "hashes": "not recorded",
+    "label_maturity": "Set by the simulator together with each row. There is no delay before a label is known, so label delay is not tested.",
+    "time_ordered": true,
+    "accounts_disjoint": false,
+    "accessed": {
+      "train": "research/out/unified_train.json",
+      "validation": "research/out/pooled_hardening.json",
+      "test": "research/out/unified_train.json; research/out/pooled_hardening.json"
+    }
+  },
   "datasets": {
     "hismall": {
       "source": "IBM AMLworld (Altman et al.), HI-Small",
@@ -82,7 +95,27 @@
         "commercial_use": "allowed",
         "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
         "checked": "2026-12-24"
-      }
+      },
+      "hashes": {
+        "HI-Small_Trans.csv": {
+          "sha256": "b19d39f515523373f991b689c07e11e7b0b95c17a2c27a87d91584ae16c5b040",
+          "evidence": "research/out/calibration_eval.json"
+        },
+        "hi_small_sorted.csv.gz": {
+          "sha256": "5e849e9259bcc71a0f1bee5acdfce3ee7d7cf157fac210024fd50a2d5276a7f9",
+          "evidence": "research/out/retrain_data_manifest.json"
+        },
+        "HI-Small_Patterns.txt": {
+          "sha256": "2c546b5ce6009e73851f0139af053cf845f08bf92f3bc82fe1eb937dec2ef39b",
+          "evidence": "research/out/retrain_data_manifest.json"
+        }
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json; service/models/cascade_config.json",
+        "validation": "research/out/pooled_hardening.json; research/out/calibration_eval.json; results/retrain_extended.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/retrain_cohorts.json; results/retrain_extended.json; service/models/benchmark_results.json; results/context_tuning_HI.json; results/coordination_eval.json; results/full_eval_HI.json; results/holdout_eval.json; results/l2_halves_check.json; results/layered_engine.json; results/live_path_audit.json; results/model_comparison_sequence.json; results/model_comparison_tabular.json; results/motif_reasons.json; results/mule_signature_check.json; results/pilot_rehearsal.json; results/postanalysis.json; results/sequence_blend_check.json; research/out/account_aggregation.json; research/out/aml_hardening.json; research/out/evasion_suite.json; research/out/full_hi_eval.json; research/out/hardened_eval.json; research/out/hardened_eval_served.json; research/out/hardened_transfer.json; research/out/l3_eval.json; research/out/l3_stack_eval.json; research/out/regression_metrics.json; research/out/served_eval.json; research/out/slice_results.json; research/out/structuring_defence.json"
+      },
+      "demo_slice": "service/models/demo_stream.csv.gz is rows 3,962,676 to 4,122,675 (research/full_hi_eval.py), so its evaluation window, from slice row 100,000, lies in the test part."
     },
     "himed": {
       "source": "IBM AMLworld (Altman et al.), HI-Medium",
@@ -95,8 +128,6 @@
         "train_positives": 15536,
         "test_positives": 10642
       },
-      "8an_raw_download_sha256": "3126afb8155e7c8815d62bc5370549a7b5ae6bf7dfe872b3cd7813e66a3d7ff5",
-      "raw_hash_scope": "Published 8an raw download. Identity with the historical pooled input is unverified.",
       "pooled_row_cutoffs": {
         "train_end": 19138942,
         "validation_end": 25518590
@@ -106,6 +137,29 @@
         "commercial_use": "allowed",
         "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
         "checked": "2026-12-24"
+      },
+      "hashes": {
+        "HI-Medium_Trans.csv": {
+          "sha256": "3126afb8155e7c8815d62bc5370549a7b5ae6bf7dfe872b3cd7813e66a3d7ff5",
+          "evidence": "research/out/retrain_data_manifest.json"
+        },
+        "HI-Medium_Trans.csv.gz": {
+          "sha256": "557d92a75e3c1314914ddf63a57a7c2215b927721166365e547352efce6c94a8",
+          "evidence": "research/out/retrain_data_manifest.json"
+        },
+        "hi_medium_sorted.csv.gz": {
+          "sha256": "7d00dc6efc0c1db15f5114ee6fbb58e62060dc94f411beb42dc766449cca7c29",
+          "evidence": "research/out/retrain_data_manifest.json"
+        },
+        "HI-Medium_Patterns.txt": {
+          "sha256": "d612cd7ed6f7761c0e36f3b788dfbae68aa0842c77145b192c777c22daba5c9f",
+          "evidence": "research/out/retrain_data_manifest.json"
+        }
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json; research/out/aml_hardening.json",
+        "validation": "research/out/pooled_hardening.json; research/out/aml_hardening.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/aml_hardening.json; research/out/hardened_transfer.json"
       }
     },
     "hi_large": {
@@ -128,6 +182,11 @@
         "commercial_use": "allowed",
         "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
         "checked": "2026-12-24"
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json",
+        "validation": "research/out/pooled_hardening.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "li_small": {
@@ -150,6 +209,11 @@
         "commercial_use": "allowed",
         "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
         "checked": "2026-12-24"
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json; service/models/cascade_config.json",
+        "validation": "research/out/pooled_hardening.json; results/retrain_extended.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; results/full_eval_LI.json; results/context_tuning_LI_fixed.json; results/coordination_eval.json; results/l2_halves_check.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "li_medium": {
@@ -172,6 +236,11 @@
         "commercial_use": "allowed",
         "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
         "checked": "2026-12-24"
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json",
+        "validation": "research/out/pooled_hardening.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "li_large": {
@@ -194,6 +263,11 @@
         "commercial_use": "allowed",
         "source": "Kaggle API metadata, ealtman2019/ibm-transactions-for-anti-money-laundering-aml; https://github.com/IBM/AML-Data",
         "checked": "2026-12-24"
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json",
+        "validation": "research/out/pooled_hardening.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "samld": {
@@ -216,6 +290,21 @@
         "commercial_use": "not_allowed",
         "source": "Kaggle API metadata, berkanoztas/synthetic-transaction-monitoring-dataset-aml",
         "checked": "2026-12-24"
+      },
+      "hashes": {
+        "samld_aml.csv.gz": {
+          "sha256": "c24edfe279c43839f13768b57e19818f37d6d6a01778df2cd888b3060f740869",
+          "evidence": "research/out/retrain_data_manifest.json"
+        },
+        "samld_aml.csv.gz.types": {
+          "sha256": "b4bf17e512642b2d949e7fb26c388dd160af2ba3307bef1f9455bb0fdd151691",
+          "evidence": "research/out/retrain_data_manifest.json"
+        }
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json; research/out/aml_hardening.json",
+        "validation": "research/out/pooled_hardening.json; research/out/aml_hardening.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/aml_hardening.json; research/out/hardened_transfer.json; research/out/transfer_samld.json"
       }
     },
     "amlgentex": {
@@ -239,6 +328,11 @@
         "commercial_use": "allowed",
         "source": "https://huggingface.co/api/datasets/AMLGentex/sweden_100K_difficult (cardData.license, revision f09ec96982c58759b0475531e263dd065cbdd1f3)",
         "checked": "2026-12-24"
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json",
+        "validation": "research/out/pooled_hardening.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/amlgentex_transfer.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "banksim": {
@@ -261,6 +355,11 @@
         "commercial_use": "not_allowed",
         "source": "Kaggle API metadata, ealaxi/banksim1",
         "checked": "2026-12-24"
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json",
+        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "sparkov": {
@@ -283,6 +382,11 @@
         "commercial_use": "allowed",
         "source": "Kaggle API metadata, kartik2112/fraud-detection",
         "checked": "2026-12-24"
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json",
+        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "paysim": {
@@ -306,6 +410,11 @@
         "source": "Kaggle API metadata, ealaxi/paysim1",
         "checked": "2026-12-24",
         "note": "Attribution and share-alike conditions apply."
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json; results/paysim_eval.json",
+        "validation": "research/out/pooled_hardening.json; results/paysim_eval.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; results/paysim_eval.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "tabformer": {
@@ -329,6 +438,11 @@
         "source": "https://github.com/IBM/TabFormer LICENSE",
         "checked": "2026-12-24",
         "note": "Licence of the repository that contains the data; the data has no separate licence statement."
+      },
+      "accessed": {
+        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json",
+        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
     "ieee": {
@@ -353,6 +467,304 @@
         "source": "https://github.com/SmartMobileHouse/fraud-decision-lab/blob/main/DATA_LICENSES.md, quoting rule 7A",
         "checked": "2026-12-24",
         "note": "A third party reports the rules as \"non-commercial purposes only\". The rules page itself was not readable, so this is not confirmed at the source."
+      },
+      "label_maturity": "not recorded",
+      "accessed": {
+        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json",
+        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json",
+        "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/other_ieee.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
+      },
+      "domain_source": "https://arxiv.org/html/2208.14417v3 (Fraud Dataset Benchmark: card-not-present fraud data provided by Vesta Corporation), checked 2026-12-27. The Kaggle competition page was not readable."
+    }
+  },
+  "other_datasets": {
+    "amlsim": {
+      "source": "IBM AMLSim, 10K parameter set, generated by this project",
+      "labels": "simulated laundering",
+      "licence": "Apache-2.0 (docs/HOLDOUT_PREREG.md)",
+      "split": "no training; steps 0 to 575 build state, steps 576 to 719 are the test",
+      "hashes": {
+        "tx_log.csv": {
+          "sha256": "01b11d74c401ee414eb08140e142eb4c993025ddd82a8ccea18b54350eb72b8b",
+          "evidence": "research/out/holdout_amlsim.json"
+        },
+        "amlsim_aml.csv": {
+          "sha256": "67c816706990711e348c4eb3a593e9e0b58bc0216300e651db0bdaeed2e5c214",
+          "evidence": "results/drift_amlsim.json"
+        }
+      },
+      "label_maturity": "Set by the simulator together with each row. There is no delay before a label is known, so label delay is not tested.",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "test": "research/out/holdout_amlsim.json; results/drift_amlsim.json"
+      }
+    },
+    "amlgentex_easy": {
+      "source": "AMLGentex/sweden_100K_easy on Hugging Face",
+      "labels": "simulated suspicious-activity labels",
+      "licence": "MIT (research/amlgentex_transfer.py)",
+      "split": "by step: first 60% train, last 20% test",
+      "hashes": "not recorded",
+      "label_maturity": "Set by the simulator together with each row. There is no delay before a label is known, so label delay is not tested.",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/amlgentex_transfer.json",
+        "test": "research/out/amlgentex_transfer.json"
+      }
+    },
+    "baf": {
+      "source": "Feedzai Bank Account Fraud, Base and Variants I to V, https://www.kaggle.com/datasets/sgpjesus/bank-account-fraud-dataset-neurips-2022",
+      "labels": "simulated application fraud",
+      "licence": "not recorded",
+      "split": "months 0 to 4 train, month 5 validation, months 6 to 7 test (docs/RETRAINING.md); Variants III and IV hold the same test applications (results/baf_variant_eval.json)",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "service/models/l0_config.json",
+        "validation": "results/retrain_l0_variants.json",
+        "test": "results/retrain_l0_variants.json; results/baf_variant_eval.json; service/models/benchmark_results.json"
+      }
+    },
+    "aalto_keystrokes": {
+      "source": "Aalto 136M Keystrokes, https://userinterfaces.aalto.fi/136Mkeystrokes/",
+      "labels": "who typed the sentence (real)",
+      "licence": "non-commercial use with attribution (docs/SESSION_AND_NETWORK.md)",
+      "split": "by person into train, validation and test (docs/SESSION_AND_NETWORK.md)",
+      "hashes": "not recorded",
+      "label_maturity": "Known when the sentence is typed.",
+      "time_ordered": false,
+      "accounts_disjoint": true,
+      "accessed": {
+        "train": "results/aalto_eval.json",
+        "validation": "results/aalto_eval.json",
+        "test": "results/aalto_eval.json"
+      }
+    },
+    "balabit_mouse": {
+      "source": "Balabit Mouse Dynamics Challenge, https://github.com/balabit/Mouse-Dynamics-Challenge",
+      "labels": "real impostor sessions",
+      "licence": "not recorded",
+      "split": "the challenge's public labelled test sessions",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "test": "results/balabit_eval.json"
+      }
+    },
+    "uci_sms": {
+      "source": "UCI SMS Spam Collection, GitHub mirror (docs/datasets.md)",
+      "labels": "real spam, not scam",
+      "licence": "not recorded",
+      "split": "5-fold cross-validation, grouped by distinct text",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "service/models/message_model.json",
+        "validation": "results/message_model_eval.json"
+      }
+    },
+    "scam_corpus": {
+      "source": "ml/scam_corpus.py, written by this project from public advisories (docs/datasets.md)",
+      "labels": "synthetic scam messages",
+      "licence": "own work",
+      "split": "5-fold cross-validation, grouped by template; a separate holdout of 412 messages from 144 templates, new fills made for one test of the rules (docs/CONTEXT_LAYER.md)",
+      "hashes": "not recorded",
+      "label_maturity": "Set by the author with each template.",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "service/models/message_model.json",
+        "validation": "results/message_model_eval.json; results/fusion_oof.json",
+        "test": "results/holdout_eval.json; results/fusion_oof.json"
+      }
+    },
+    "hinglish_scam": {
+      "source": "bolewara/hinglish-scam-text-dataset on Hugging Face",
+      "labels": "scam messages",
+      "licence": "CC BY 4.0 (research/out/message_external_eval.json)",
+      "split": "test only, rows not in UCI SMS",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "test": "research/out/message_external_eval.json"
+      }
+    },
+    "elliptic": {
+      "source": "Elliptic Bitcoin transactions (Weber et al. 2019)",
+      "labels": "real illicit labels",
+      "licence": "not recorded",
+      "split": "train time steps 1 to 34, test 35 to 49",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_elliptic.json",
+        "test": "research/out/other_elliptic.json"
+      }
+    },
+    "ellipticpp": {
+      "source": "Elliptic++ wallets (Elmougy and Liu 2023)",
+      "labels": "real illicit labels",
+      "licence": "not recorded",
+      "split": "train time steps 1 to 34, test 35 to 49; a wallet can be in both",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_ellipticpp.json",
+        "test": "research/out/other_ellipticpp.json"
+      }
+    },
+    "bitcoinheist": {
+      "source": "BitcoinHeist (UCI 526)",
+      "labels": "real ransomware addresses",
+      "licence": "not recorded",
+      "split": "by date 60/20/20",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_bitcoinheist.json",
+        "validation": "research/out/other_bitcoinheist.json",
+        "test": "research/out/other_bitcoinheist.json"
+      }
+    },
+    "ethereum": {
+      "source": "Ethereum Fraud Detection, Hugging Face mirror JoshikaV05/ethereum_fraud_detection",
+      "labels": "real Etherscan flags",
+      "licence": "not recorded",
+      "split": "stratified 5-fold cross-validation, no time column",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_ethereum.json",
+        "test": "research/out/other_ethereum.json"
+      }
+    },
+    "dgraph": {
+      "source": "DGraph-Fin (Huang et al. 2022)",
+      "labels": "real loan default",
+      "licence": "non-commercial, registration needed (docs/research/RuseTect research audit and roadmap.md)",
+      "split": "official masks; scored on the validation mask because the mirror hides the test labels",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_dgraph.json",
+        "validation": "research/out/other_dgraph.json"
+      }
+    },
+    "berka": {
+      "source": "Berka PKDD99 (CTU)",
+      "labels": "real loan default",
+      "licence": "not recorded",
+      "split": "loans in time order, 70% train, 30% test",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_berka.json",
+        "test": "research/out/other_berka.json"
+      }
+    },
+    "rba_logins": {
+      "source": "RBA logins (Wiefling et al.), Hugging Face mirror ersindemirel94/rba-dataset",
+      "labels": "account takeover, generated from real login statistics (docs/DATASET_AUDIT.md)",
+      "licence": "CC BY 4.0 (docs/research/RuseTect research audit and roadmap.md)",
+      "split": "time cuts at 60% and 80% of the takeover logins",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_rba.json",
+        "test": "research/out/other_rba.json"
+      }
+    },
+    "ulb_cards": {
+      "source": "ULB credit card (Dal Pozzolo et al.)",
+      "labels": "real card fraud",
+      "licence": "CC BY 4.0 for the mirror (docs/research/RuseTect research audit and roadmap.md)",
+      "split": "by time 60/20/20",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": true,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_ulb.json",
+        "test": "research/out/other_ulb.json"
+      }
+    },
+    "review_graphs": {
+      "source": "YelpChi and InstrumentReviews, as packaged by CARE-GNN (research/other_datasets.py)",
+      "labels": "review spam",
+      "licence": "not recorded",
+      "split": "stratified 40/60 train and test, 3 seeds, no time",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "research/out/other_gad.json",
+        "test": "research/out/other_gad.json"
+      }
+    },
+    "name_matching_cases": {
+      "source": "fictitious names made by research/sanctions_eval_v2.py and research/payee_check_eval_v2.py",
+      "labels": "synthetic name variants",
+      "licence": "own work",
+      "split": "validation sets the thresholds, test is scored once per version",
+      "hashes": "not recorded",
+      "label_maturity": "Set by the generator with each pair.",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "validation": "research/out/sanctions_eval_v2.json; research/out/payee_check_eval_v2.json; research/out/sanctions_eval.json; research/out/payee_check_eval.json",
+        "test": "research/out/sanctions_eval_v2.json; research/out/payee_check_eval_v2.json; research/out/sanctions_eval.json; research/out/payee_check_eval.json"
+      }
+    },
+    "pramaan_sessions": {
+      "source": "PRAMAAN login simulator and HMOG touch data, used by its authors to train service/models/auth_xgb.json",
+      "labels": "simulated attacks",
+      "licence": "MIT for PRAMAAN; HMOG not recorded (service/models/auth_config.json)",
+      "split": "not recorded",
+      "hashes": "not recorded",
+      "label_maturity": "not recorded",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "train": "service/models/auth_config.json",
+        "test": "research/out/pramaan_eval.json; service/models/auth_config.json"
+      }
+    },
+    "challenge_probes": {
+      "source": "scam probes and scenarios written by this project",
+      "labels": "authored cases",
+      "licence": "own work",
+      "split": "none: rules were changed after the probes were read, so they are development data",
+      "hashes": "not recorded",
+      "label_maturity": "Set by the author with each case.",
+      "time_ordered": false,
+      "accounts_disjoint": false,
+      "accessed": {
+        "validation": "results/challenge_results.json; results/scenario_suite.json"
       }
     }
   },
@@ -373,7 +785,7 @@
   "open_checks": [
     "Pin exact historical raw and derived data revisions and hashes and verify lineage from source to model input.",
     "Confirm that the recorded licences apply to the exact historical input files once those are pinned, read the IEEE-CIS competition rules at the source, and resolve commercial use of the pooled model given its non-commercial training sources (samld, banksim, and ieee as reported).",
-    "Audit duplicates and cross-split entity or proxy overlap, including across sibling generator datasets. Existing unseen-account tests cover selected positive training accounts.",
+    "Run research/check_splits.py on the historical split files once they are pinned: it rejects duplicates, time overlap and reuse, and counts shared accounts. Not run on real data yet. Overlap across sibling generator datasets is not checked.",
     "Record label timing and maturity for any future partner cohort before evaluating it."
   ],
   "promotion_gate": "8ao defers 8an. Retain the incumbent until an eligible sealed confirmation cohort and independent review support a change."
