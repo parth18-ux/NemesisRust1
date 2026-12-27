@@ -5,12 +5,16 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import random
+import resource
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_splits  # noqa: E402
 from check_splits import check  # noqa: E402
 from verify_payment_baseline import MANIFEST, registry, verify  # noqa: E402
 
@@ -112,6 +116,45 @@ class Splits(unittest.TestCase):
                 capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, code, result.stderr)
             self.assertIn(text, result.stdout + result.stderr)
+
+
+    def test_times_in_two_forms_are_refused_with_the_file_named(self):
+        forms = {"a number": "1661990700", "a date with a zone": "2022-09-01T00:05Z", "a date without a zone": "2022/09/01 00:05"}
+        for one, first in forms.items():
+            for two, second in forms.items():
+                if one == two:
+                    continue
+                with self.assertRaisesRegex(ValueError, f"later.csv line 3: time '{second}' is {two}, but line 2 has {one}"):
+                    self.run_check([f"1,{first},A,B,1,0", f"2,{second},A,B,1,0"])
+                files = {part: self.file(f"{part}.csv", [f"1,{time},A,B,1,0"]) for part, time in (("train", first), ("test", second))}
+                with self.assertRaisesRegex(ValueError, f"train.csv has {one} as time, but .*test.csv has {two}"):
+                    check({"fresh": FRESH}, "fresh", files)
+
+    def test_buckets_on_disk_give_the_answer_of_plain_sets(self):
+        rng = random.Random(7)
+        rows = {part: [(rng.randrange(12), rng.randrange(12), rng.randrange(4)) for _ in range(300)] for part in ("train", "validation", "test")}
+        files = {part: self.file(f"{part}.csv", [f"2022/09/01,{a},{b},{c}" for a, b, c in some], "ts,fa,ta,amt_paid") for part, some in rows.items()}
+        with mock.patch.multiple(check_splits, BUCKETS=3, BUFFER=32):
+            faults, notes = check({"fresh": FRESH}, "fresh", files)
+        for a, b in (("train", "validation"), ("train", "test"), ("validation", "test")):
+            self.assertIn(f"{len(set(rows[a]) & set(rows[b]))} payments are in both {a} and {b}", faults)
+            accounts = [{end for row in rows[part] for end in row[:2]} for part in (a, b)]
+            self.assertIn(f"{len(accounts[0] & accounts[1])} accounts are in both {a} and {b}", notes)
+
+    def test_a_full_disk_is_an_error_and_leaves_no_files(self):
+        manifest = self.dir / "registry.json"
+        manifest.write_text(json.dumps({"pooled_defaults": {}, "datasets": {}, "other_datasets": {"fresh": FRESH}}))
+        spool = self.dir / "spool"
+        spool.mkdir()
+        result = subprocess.run(
+            [sys.executable, "-I", check_splits.__file__, "fresh", "--manifest", str(manifest),
+             "--train", str(self.file("t.csv", TRAIN)), "--validation", str(self.file("v.csv", LATER))],
+            capture_output=True, text=True, check=False, env={"TMPDIR": str(spool)},
+            preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8)))  # one digest is 16 bytes
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot write temporary files", result.stderr)
+        self.assertNotIn("accepted", result.stdout)
+        self.assertEqual(list(spool.iterdir()), [])
 
 
 class Registry(unittest.TestCase):

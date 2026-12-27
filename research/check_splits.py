@@ -10,6 +10,8 @@ Payment files only: CSV or CSV.gz with the header of the converted payment files
   * the same payment in two parts (all columns except the row number and the label; times, amounts and spaces normalised)
   * a part that starts before the earlier part ends (equal times are allowed: row cutoffs fall inside a minute)
   * accounts (with their bank, when fb and tb are there) in two parts: an error only if the registry says accounts_disjoint, else a count
+A file or a set of files must write times in one form only: numbers, dates with a zone, or dates without a zone.
+Memory stays small: digests go to temporary files (about 48 bytes per payment, in TMPDIR) and are compared one bucket at a time.
 """
 import argparse
 import csv
@@ -22,17 +24,69 @@ import json
 import math
 from pathlib import Path
 import sys
+import tempfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_payment_baseline import MANIFEST, PARTS, check_registry_record, registry  # noqa: E402
 
 NOT_PAYMENT = ("row", "y")
+DIGEST = 16
+BUCKETS = 256  # at most one per value of a digest's first byte
+BUFFER = 64 * 1024  # bytes held per bucket before they are written
+
+
+class Spool:
+    """A set of digests on disk, split into buckets. Files are open only while written, so no open-file limit applies."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.buffers = [bytearray() for _ in range(BUCKETS)]
+
+    def add(self, fields):
+        digest = hashlib.blake2b(json.dumps(fields).encode(), digest_size=DIGEST).digest()
+        bucket = digest[0] % BUCKETS
+        self.buffers[bucket] += digest
+        if len(self.buffers[bucket]) >= BUFFER:
+            self.flush(bucket)
+
+    def flush(self, bucket):
+        try:
+            with open(f"{self.folder}.{bucket}", "ab") as file:
+                file.write(self.buffers[bucket])
+        except OSError as error:
+            raise OSError(f"cannot write temporary files in {self.folder.parent}: {error.strerror}. "
+                          "Free disk space, or set TMPDIR to a larger disk") from error
+        self.buffers[bucket].clear()
+
+    def close(self):
+        for bucket in range(BUCKETS):
+            self.flush(bucket)
+
+    def read(self, bucket):
+        data = Path(f"{self.folder}.{bucket}").read_bytes()
+        return {data[i:i + DIGEST] for i in range(0, len(data), DIGEST)}
+
+
+def count_shared(spools):
+    """How many digests each pair of parts shares, one bucket in memory at a time."""
+    shared = dict.fromkeys(combinations(spools, 2), 0)
+    for bucket in range(BUCKETS):
+        sets = {part: spool.read(bucket) for part, spool in spools.items()}
+        for a, b in shared:
+            shared[a, b] += len(sets[a] & sets[b])
+    return shared
 
 
 def file_sha256(path):
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def time_form(time):
+    if isinstance(time, float):
+        return "a number"
+    return "a date with a zone" if time.tzinfo else "a date without a zone"
 
 
 def parse_time(text):
@@ -56,9 +110,8 @@ def parse_amount(text):
     return str(value.normalize() + 0)
 
 
-def read_part(path, time_ordered):
-    """Header, payment digests, accounts, first and last time of one file.
-    shortcut: digests and accounts stay in memory, sort on disk when a file no longer fits."""
+def read_part(path, time_ordered, rows, accounts):
+    """Put the payments and accounts of one file in the two spools. Return its header, time form, first and last time."""
     with (gzip.open if str(path).endswith(".gz") else open)(path, "rt", newline="", encoding="utf-8-sig") as file:
         reader = csv.reader(file, strict=True)
         header = [name.strip() for name in next(reader, [])]
@@ -70,7 +123,8 @@ def read_part(path, time_ordered):
         ts = header.index("ts") if "ts" in header else None
         banks = {"fb", "tb"} <= set(header)
         ends = [[header.index(name) for name in end] for end in ((("fb", "fa"), ("tb", "ta")) if banks else (("fa",), ("ta",)))]
-        rows, accounts, first, last = set(), set(), None, None
+        form = form_line = first = last = None
+        empty = True
         for cells in reader:
             try:
                 if len(cells) != len(header):
@@ -81,19 +135,27 @@ def read_part(path, time_ordered):
                     raise ValueError("empty account or bank")
                 if ts is not None:
                     time = parse_time(cells[ts])
+                    if form is None:
+                        form, form_line = time_form(time), reader.line_num
+                    elif time_form(time) != form:
+                        raise ValueError(f"time {cells[ts]!r} is {time_form(time)}, but line {form_line} has {form}; use one form")
                     cells[ts] = str(time)
                     if time_ordered:
                         first = time if first is None else min(first, time)
                         last = time if last is None else max(last, time)
                 for i in amounts:
                     cells[i] = parse_amount(cells[i])
-            except (ValueError, TypeError) as error:
+            except (ValueError, OverflowError) as error:
                 raise ValueError(f"{path} line {reader.line_num}: {error}") from None
-            rows.add(hashlib.blake2b(json.dumps([cells[i] for i in payment]).encode(), digest_size=16).digest())
-            accounts.update(pair)
-    if not rows:
+            rows.add([cells[i] for i in payment])
+            for account in pair:
+                accounts.add(account)
+            empty = False
+    if empty:
         raise ValueError(f"{path}: no rows")
-    return header, rows, accounts, first, last
+    rows.close()
+    accounts.close()
+    return header, form, first, last
 
 
 def check(records, dataset, files, rerun=None):
@@ -119,16 +181,25 @@ def check(records, dataset, files, rerun=None):
         return [f"{reason}. Use --rerun \"why\" only to repeat an old result" for reason in used], notes
     notes += [f"declared rerun ({rerun}): {reason}" for reason in used]
 
-    parts = {part: read_part(files[part], record["time_ordered"]) for part in PARTS if part in files}
-    for (a, (head_a, rows_a, acc_a, _, last_a)), (b, (head_b, rows_b, acc_b, first_b, _)) in combinations(parts.items(), 2):
+    with tempfile.TemporaryDirectory(prefix="check_splits_") as folder:
+        rows, accounts, parts = {}, {}, {}
+        for part in (part for part in PARTS if part in files):
+            rows[part], accounts[part] = Spool(Path(folder, f"{part}_rows")), Spool(Path(folder, f"{part}_accounts"))
+            parts[part] = read_part(files[part], record["time_ordered"], rows[part], accounts[part])
+        for (a, (_, form_a, *_)), (b, (_, form_b, *_)) in combinations(parts.items(), 2):
+            if form_a and form_b and form_a != form_b:
+                raise ValueError(f"{files[a]} has {form_a} as time, but {files[b]} has {form_b}; use one form")
+        same_rows, same_accounts = count_shared(rows), count_shared(accounts)
+    for a, b in same_rows:
+        (head_a, _, _, last_a), (head_b, _, first_b, _) = parts[a], parts[b]
         if head_a != head_b:
             faults.append(f"{a} and {b} have different headers, so their rows cannot be compared")
-        elif same := len(rows_a & rows_b):
-            faults.append(f"{same} payments are in both {a} and {b}")
+        elif same_rows[a, b]:
+            faults.append(f"{same_rows[a, b]} payments are in both {a} and {b}")
         if record["time_ordered"] and first_b < last_a:
             faults.append(f"{b} starts at {first_b}, before {a} ends at {last_a}")
-        shared = f"{len(acc_a & acc_b)} accounts are in both {a} and {b}"
-        if record["accounts_disjoint"] and acc_a & acc_b:
+        shared = f"{same_accounts[a, b]} accounts are in both {a} and {b}"
+        if record["accounts_disjoint"] and same_accounts[a, b]:
             faults.append(f"{shared}, and the registry says accounts_disjoint")
         else:
             notes.append(shared)

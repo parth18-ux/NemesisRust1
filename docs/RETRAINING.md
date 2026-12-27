@@ -17,6 +17,10 @@ part, add `--rerun "why"`. After a test part is read, add it to `accessed` by ha
 It also refuses any file whose hash the registry lists for a dataset with a read test part. It cannot detect a relabelled slice of old
 data, or a file whose hash is not recorded.
 
+Memory stays small also for the large files: the checker writes short digests to temporary files, compares them bucket by bucket, and
+removes them at the end unless it is killed. If the disk is full it stops with an error. Set `TMPDIR` to use another disk. All files must write times in one
+form: numbers, dates with a zone, or dates without a zone. The checker never guesses a zone; a mix is an error that names the file.
+
 ## Payment models (L1 gatekeeper, L2 XGBoost + LightGBM)
 
 **Preprocessing.** `ml/build_live_features.py` streams every payment of each file, in time order, through

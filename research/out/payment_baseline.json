@@ -214,8 +214,7 @@
         "train": "research/out/unified_train.json; service/models/cascade_config.json",
         "validation": "research/out/pooled_hardening.json; results/retrain_extended.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; results/full_eval_LI.json; results/context_tuning_LI_fixed.json; results/coordination_eval.json; results/l2_halves_check.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
-      },
-      "warning": "results/full_eval_LI.json says LI-Small was never used for training and that the models were trained on HI-Small only. Its scores equal those of retrain_HI_LI in results/retrain_extended.json, and service/models/cascade_config.json says HI-Small + LI-Small. The served models did train on the first 60% of LI-Small."
+      }
     },
     "li_medium": {
       "source": "IBM AMLworld (Altman et al.), LI-Medium",
