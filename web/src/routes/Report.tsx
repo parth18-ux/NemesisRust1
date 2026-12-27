@@ -1,6 +1,6 @@
 // Benchmark report (/report). Every figure is a fact from src/lib/reportFacts.ts, read from a committed result file at build time;
 // each section ends with the files it came from.
-import type {ReactNode} from "react";
+import {Fragment, type ReactNode} from "react";
 import * as r from "../lib/reportFacts";
 import {collect, fmt, type Fact} from "../lib/facts";
 import {useMedia} from "../components/Ring";
@@ -53,14 +53,14 @@ function Evaluation({e, id}: {e: typeof r.evalHI; id: string}) {
 
 /** Every model on the same split as a bar, its length the PR-AUC of the test period: the report's one picture. The table below has the figures. */
 function ModelBars() {
-  const phone = useMedia("(max-width:700px)"), list = r.models, top = list[0].ap.v, row = 22, L = phone ? 162 : 200, W = phone ? 360 : 720, end = phone ? 44 : 64, H = list.length * row;
+  const phone = useMedia("(max-width:700px)"), list = r.models, top = list[0].ap.v, row = 22, L = phone ? 162 : 200, W = phone ? 360 : 720, end = phone ? 44 : 64, H = list.length * row, est = list.filter((m) => m.evaluation.v !== "full test set");
   return (
     <figure className="hero-r rep-bars">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`PR-AUC of ${list.length} models on the test period, best first: ${list.map((m) => `${m.name} ${fmt.dec(m.ap.v)}`).join(", ")}`}>
-        {list.map((m, i) => <g key={m.name} className={i ? "" : "best"}><text x={L - 12} y={i * row + 15} textAnchor="end">{m.name}</text>
+        {list.map((m, i) => <g key={m.name} className={i ? "" : "best"}><text x={L - 12} y={i * row + 15} textAnchor="end">{m.name}{est.includes(m) && " *"}</text>
           <rect x={L} y={i * row + 4} width={Math.max(1, (m.ap.v / top) * (W - L - end))} height={row - 9} rx={2} /><text className="n" x={L + (m.ap.v / top) * (W - L - end) + 6} y={i * row + 15}>{fmt.dec(m.ap.v)}</text></g>)}
       </svg>
-      <figcaption><b>PR-AUC, same split for every model.</b> It weighs how many flagged payments are laundering against how much laundering is found. Guessing at random would score about {fmt.dec(r.dataset.testPrevalence.v)}, the share of laundering in the test period.</figcaption>
+      <figcaption><b>PR-AUC, same split for every model.</b> It weighs how many flagged payments are laundering against how much laundering is found. Guessing at random would score about {fmt.dec(r.dataset.testPrevalence.v)}, the share of laundering in the test period.{est.map((m) => <Fragment key={m.name}> * {m.name}: {m.evaluation.v}.</Fragment>)}</figcaption>
     </figure>);
 }
 

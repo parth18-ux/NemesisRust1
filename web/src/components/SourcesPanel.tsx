@@ -7,7 +7,7 @@ import {sourceName} from "../lib/sourceNames";
 
 const SLOT = "rt-sources", COLUMN = "(min-width:1600px)"; // the width where app.css gives the panel its own column
 const OPS_FACTS = [o.restored, o.rolledBack, o.rehearsal, o.loadTest, o.livePath, o.exceptions];
-const OPS_LIVE = "GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/dashboard?bucket=day";
+const OPS_LIVE = "GET /api/health, /api/v2/drift, /api/v2/live, /api/v2/live?action=shadow_review, /api/v2/dashboard?bucket=day";
 /** Result file -> the keys read from it (array positions shown as #). */
 function keysOf(facts: unknown) {
   const keys = new Map<string, Set<string>>();
@@ -24,6 +24,7 @@ const clean = (e: Element | null | undefined) => (e?.textContent ?? "").replace(
 function captions(): Caption[] {
   const out = new Map<string, Caption>();
   for (const e of document.querySelectorAll("#main .src")) {
+    if (e.querySelector('a[href^="#src-"]')) continue; // a citation of a listed file
     const text = clean(e).replace(/^source: /i, "");
     const box = e.closest("article,section,dialog,.sect,.card");
     const where = clean(box?.querySelector("h2,h3") ?? document.getElementById("title"));
@@ -38,7 +39,6 @@ export function useSources({sources: files}: {sources?: string[]}, watch: string
   const [caps, setCaps] = useState<Caption[]>([]);
   const [open, setOpen] = useState(() => { if (!column) return false; try { const s = localStorage.getItem(SLOT); if (s) return s === "open"; } catch { /* storage blocked */ } return matchMedia(COLUMN).matches; });
   useEffect(() => {
-    if (files) return;
     const main = document.getElementById("main");
     if (!main) return;
     const read = () => setCaps((old) => { const now = captions(); return JSON.stringify(now) === JSON.stringify(old) ? old : now; }); // the shell re-renders only on a change
@@ -46,7 +46,7 @@ export function useSources({sources: files}: {sources?: string[]}, watch: string
     const mo = new MutationObserver(read);
     mo.observe(main, {childList: true, subtree: true});
     return () => mo.disconnect();
-  }, [files, watch]);
+  }, [watch]);
   // a followed citation opens the panel (without changing the saved choice) and shows its entry; the address keeps the page's route
   useEffect(() => {
     const cite = (e: MouseEvent) => {
@@ -65,7 +65,7 @@ export function useSources({sources: files}: {sources?: string[]}, watch: string
     // below the content the panel opens out of view
     if (!open && !matchMedia(COLUMN).matches) setTimeout(() => document.getElementById("sources")?.scrollIntoView({block: "nearest"}), 0);
   };
-  return {open, toggle, caps, count: files ? files.length + 1 : caps.length};
+  return {open, toggle, caps, count: files ? files.length + 1 + caps.length : caps.length};
 }
 type Src = ReturnType<typeof useSources>;
 
@@ -86,6 +86,7 @@ export function SourcesPanel({src, files, facts = OPS_FACTS, live = OPS_LIVE}: {
               {keys.has(file) && <details><summary>Fields read</summary><div className="keys">{[...keys.get(file)!].join(" · ")}</div></details>}</li>
           ))}
           <li id={`src-${files.length + 1}`}><span className="n">{files.length + 1}</span><b>Read live from this server</b><code>{live}</code></li>
+          {caps.map((c, i) => <li key={c.where + c.text}><span className="n">{files.length + 2 + i}</span><b>{c.where}</b><span className="cap">{c.text}</span></li>)}
         </ol>
       </> : <>
         <p className="lead">Where the figures on this page come from.</p>

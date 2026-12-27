@@ -21,8 +21,12 @@ const results = [];
 async function check(name, fn) {
   if (process.env.ONLY && !name.includes(process.env.ONLY)) return; // ONLY=<text>: run just the checks whose name has it
   const t0 = Date.now();
-  try { await fn(); results.push(["PASS", name, `${Date.now() - t0} ms`]); } catch (e) { results.push(["FAIL", name, e.message.split("\n")[0]]); }
+  try { await fn(); results.push(["PASS", name, `${Date.now() - t0} ms`]); } catch (e) { results.push(["FAIL", name, `${e.message.split("\n")[0]} ${where(e)}`]); }
 }
+// where a check stopped: the line of this file, the page's address and the last requests that got no answer
+let at = () => "";
+const refused = [];
+const where = (e) => `[line ${/smoke\.js:(\d+)/.exec(e.stack)?.[1] ?? "?"}, ${at()}${refused.length ? `, no answer: ${refused.slice(-3).join(", ")}` : ""}]`;
 function assert(c, msg) { if (!c) throw new Error(msg); }
 
 (async () => {
@@ -34,6 +38,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   // CSP violations are recorded in the page (the browser also logs them to the console as errors)
   await ctx.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   const page = await ctx.newPage();
+  at = () => page.url();
+  page.on("requestfailed", (r) => refused.push(`${r.url()} ${r.failure()?.errorText}`));
   // the selects of a list are folded behind its Filters button: open it first, as a person does
   for (const act of ["selectOption", "fill"]) {
     const plain = page[act].bind(page);
@@ -116,7 +122,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator("#rehearsals .card").count() === 3, "three rehearsal cards");
     const bars = await page.locator(".rep-bars g").evaluateAll((l) => l.map((g) => [g.querySelector("text").textContent, g.querySelector(".n").textContent, g.querySelector("rect").getBoundingClientRect().width]));
     const rows = await page.locator("#models tbody tr").evaluateAll((l) => l.map((x) => [x.cells[0].textContent, x.cells[2].textContent]));
-    assert(bars.length === rows.length && bars.every((b, i) => b[0] === rows[i][0] && b[1] === rows[i][1] && (!i || b[2] <= bars[i - 1][2])), "the picture shows the table's figures: " + JSON.stringify(bars[0]));
+    assert(bars.length === rows.length && bars.every((b, i) => b[0].replace(" *", "") === rows[i][0] && b[1] === rows[i][1] && (!i || b[2] <= bars[i - 1][2])), "the picture shows the table's figures: " + JSON.stringify(bars[0]));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
   });
@@ -266,15 +272,21 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const good = {...h, ready: true, durable: true, drift: "ok", store: {kind: "redis", reachable: true}, signing: {...h.signing, ephemeral: false}, audit: {stored: true, unsaved: 0}};
     let body = good;
     const mock = (rt) => (body ? rt.fulfill({json: body}) : rt.fulfill({status: 500, json: {detail: "health down"}}));
+    const fed = async (rt) => { const res = await rt.fetch(), j = await res.json(); await rt.fulfill({response: res, json: rt.request().url().includes("drift") ? {...j, warming_up: false} : {...j, events: [{event_id: "e", latency_ms: 1, received_at: "2026-01-01T00:00:00Z"}]}}); };
     await page.route("**/api/health", mock);
+    await page.route(/\/api\/v2\/(live|drift)$/, fed);
     try {
       const again = async (want) => { await page.click("[data-refresh] button"); await page.waitForFunction((w) => document.querySelector("#ops-now .answer-v")?.textContent === w, want); };
       await again("Running as planned");
       assert((await at()).length === 0, "nothing to check");
+      await page.unroute(/\/api\/v2\/(live|drift)$/, fed);
+      body = {...good, audit: {stored: true, unsaved: 2}}; await again("Running, with things to check");
+      await page.locator('[data-trouble="pl-audit"] button').click();
+      assert(await page.evaluate(() => document.activeElement.id) === "pl-audit", "Details moves to the audit log");
       body = {...good, ready: false}; await again("Not ready");
       body = null; await again("Status not available");
       assert((await page.textContent("#ops-now")).includes("health could not be read"), "the failure is named");
-    } finally { await page.unroute("**/api/health", mock); }
+    } finally { await page.unroute("**/api/health", mock); await page.unroute(/\/api\/v2\/(live|drift)$/, fed); }
     errors.splice(0, errors.length, ...errors.filter((e) => !/status of 500/.test(e))); // the answer made to fail above
   });
 

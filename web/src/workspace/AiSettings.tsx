@@ -10,6 +10,9 @@ import {ErrorState, Loading} from "../components/States";
 const fail = (e: unknown) => (e instanceof ApiError ? (e.status === 503 ? "AI is not configured." : e.status === 403 ? "A supervisor key is needed for this (choose one under Acting as)." : e.explain) : String((e as Error)?.message ?? e));
 const yes = (b: boolean) => (b ? <span aria-label="yes">✓</span> : <span aria-label="no" className="muted">no</span>);
 
+/** What uses AI, with the task whose route the server asks for (copilot.rs, runs.rs, reports.rs, evidence_extract.rs). */
+const USES = [["Copilot", "reasoning"], ["Agent investigation", "investigation"], ["AI report drafts", "reasoning"], ["Text extraction from evidence files, which also needs its own approval", "multimodal"]] as const;
+
 function Routes({st}: {st: Status}) {
   const [cfg, setCfg] = useState<Config | null | {error: string}>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -64,7 +67,7 @@ export default function AiSettings() {
           <How label="Where the keys go"><p>Provider keys are server environment variables: <span className="mono">ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, RUSETECT_AI_SELFHOSTED_URL</span>.</p></How></div>
         <div className="answer-side ai-split">
           <div><h3>Works without AI</h3><ul><li>Payment, message and behaviour scoring</li><li>Alerts, cases, evidence packs and reports</li><li>The case narrative, written from fixed templates</li></ul></div>
-          <div><h3>{st.configured ? "Uses AI" : "Needs AI, so off now"}</h3><ul><li>Copilot</li><li>Agent investigation</li><li>AI report drafts</li><li>Text extraction from evidence files, which also needs its own approval</li></ul></div>
+          <div><h3>{st.configured ? "Uses AI" : "Needs AI, so off now"}</h3><ul>{USES.map(([name, task]) => <li key={name}>{name}{st.configured && !st.routes?.[task]?.length && <b> (off: no model is set for the task “{task}”)</b>}</li>)}</ul></div>
           <p className="small muted">AI can only propose. It never approves, blocks or releases a payment, and never closes a case.</p></div>
       </section>
       <div className="ai-grid">

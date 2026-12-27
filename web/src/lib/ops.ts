@@ -36,18 +36,23 @@ export function auditState(a: {stored?: boolean; unsaved?: number} | null | unde
     unsaved: n === null ? "unsaved entries not reported" : `${n.toLocaleString("en-US")} unsaved ${n === 1 ? "entry" : "entries"}`, warn: n !== null && n > 0};
 }
 
+/** The server lists at most this many payments without a decision. */
+export const UNSCORED_MAX = 200;
 export type Trouble = {state: "bad" | "warn"; what: string; why: string; at: string};
 /** What needs a look now, worst first: the health lights that are not green, entries not saved, signals that did not load, payments without
  * a decision, and committed checks that failed. `at` is the id of the part of the page with the details. */
-export function troubles(x: {health: any; failed: Array<{what: string; why: string; at: string}>; unscored: number; checks: Array<{ok: boolean; what: string; why: string; at: string}>}): Trouble[] {
+export function troubles(x: {health: any; warming?: boolean; quiet?: boolean; failed: Array<{what: string; why: string; at: string}>; unscored: number; checks: Array<{ok: boolean; what: string; why: string; at: string}>}): Trouble[] {
   const h = x.health, l = h ? lights(h) : null, out: Trouble[] = [];
   const say: Array<[Light | undefined, string, string]> = [[l?.ready, "The server is not ready", "pl-latency"], [l?.drift, h?.drift === "alert" ? "Drift alert" : h?.drift === "unavailable" ? "Drift is not available" : "Drift warning", "pl-drift"],
     [l?.store, h?.store?.reachable === false ? "The store does not answer" : "Decisions are kept in memory only", "pl-latency"], [l?.signing, "The signing key is temporary", "ops-health"]];
-  for (const [light, what, at] of say) if (light?.state === "bad" || light?.state === "warn") out.push({state: light.state, what, why: `${light.why}.`, at});
+  for (const [light, what, at] of say) if (light && light.state !== "ok") out.push(light.state === "off" ? {state: "warn", what: "A signal is not reported", why: `${light.why}.`, at} : {state: light.state, what, why: `${light.why}.`, at});
+  if (h && x.warming) out.push({state: "warn", what: "Drift is not judged yet", why: "Too few payments have arrived to compare them with the reference.", at: "pl-drift"});
+  if (h && x.quiet) out.push({state: "warn", what: "No live payment received yet", why: "Payments arrive through the signed webhook.", at: "pl-latency"});
   const a = auditState(h?.audit);
+  if (h && typeof h.audit?.unsaved !== "number") out.push({state: "warn", what: "A signal is not reported", why: "The server does not say whether the audit log is saved.", at: "pl-audit"});
   if (a.warn) out.push({state: "bad", what: "Audit log not fully saved", why: `${a.unsaved} waiting in this server's memory.`, at: "pl-audit"});
   for (const f of x.failed) out.push({state: "warn", ...f});
-  if (x.unscored) out.push({state: "warn", what: `${x.unscored.toLocaleString("en-US")} ${x.unscored === 1 ? "payment" : "payments"} without a decision`, why: "The payment model was not trained on their rail or currency. The bank's own checks apply.", at: "pl-unscored"});
+  if (x.unscored) out.push({state: "warn", what: `${x.unscored >= UNSCORED_MAX ? "At least " : ""}${x.unscored.toLocaleString("en-US")} ${x.unscored === 1 ? "payment" : "payments"} without a decision`, why: "The payment model was not trained on their rail or currency. The bank's own checks apply.", at: "pl-unscored"});
   for (const c of x.checks) if (!c.ok) out.push({state: "bad", what: c.what, why: c.why, at: c.at});
   return out.sort((p, q) => Number(q.state === "bad") - Number(p.state === "bad"));
 }

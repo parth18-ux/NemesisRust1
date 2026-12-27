@@ -72,7 +72,6 @@ input::file-selector-button{height:var(--control-h);margin-right:8px;padding:0 1
 .cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cols-eq,.ai-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .sect{border-top:1px solid var(--rule-2);padding-top:12px;min-width:0}
-.sect-h{padding-top:16px}
 .mt{margin-top:16px}
 .banner{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--radius-sm);background:var(--surface-2);color:var(--ink-2);font:var(--t-control)}
 .banner>div{flex:1 1 240px}
@@ -643,8 +642,8 @@ a.src-link:is(:hover,:focus-visible){text-decoration:underline}
 .answer-side .ev-btns .btn{min-height:32px;padding-inline:12px}
 /* a part of a page: a rule and a heading instead of a box */
 .part{min-width:0;padding-top:16px;border-top:1px solid var(--rule)}
-.part:focus{outline:none}
-.part:focus-visible{outline:2px solid var(--accent);outline-offset:8px}
+.part:focus,#pl-audit:focus{outline:none}
+.part:focus-visible,#pl-audit:focus-visible{outline:2px solid var(--accent);outline-offset:8px}
 .part>*+*{margin-top:12px}
 .part>.card-h h2{margin:0;font:400 24px/30px var(--serif)}
 main>:is(.grid,.ai-grid):has(>.part,>.stack>.part){gap:40px}
@@ -729,7 +728,7 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
 @media (max-width:1100px){.as-desk{grid-template-columns:minmax(0,1fr)}.as-side{position:static}.as-doc{padding:24px}}
 @media (max-width:700px){.rp,.as-doc{padding:0;border:0;background:none}.rp .rp-head{padding-top:20px}}
 @media (max-width:1100px){.cols-2,.cols-3,.cols-eq,.ai-grid,.ws-grid,.ar-grid,.str-grid{grid-template-columns:minmax(0,1fr)}}
-@media (min-width:1200px) and (max-width:1599px){body.copilot-docked :is(.cols-2,.cols-3,.cols-eq,.ai-grid,.ws-grid,.ar-grid,.str-grid,.sc-desk,.bh-desk,.rp-head,.rp-two,.as-desk){grid-template-columns:minmax(0,1fr)}body.copilot-docked .as-side{position:static}body.copilot-docked :is(.rp,.as-doc){padding:24px}}
+@media (min-width:1200px) and (max-width:1599px){body.copilot-docked :is(.cols-2,.cols-3,.cols-eq,.ai-grid,.ws-grid,.ar-grid,.str-grid,.answer,.ai-split,.sc-desk,.bh-desk,.rp-head,.rp-two,.as-desk){grid-template-columns:minmax(0,1fr)}body.copilot-docked .as-side{position:static}body.copilot-docked :is(.rp,.as-doc){padding:24px}}
 @media (max-width:1279px){.who label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.nw-main{grid-template-columns:200px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:auto}.nw-view{height:clamp(460px,64vh,760px)}.nw-main>.nw-panel{grid-column:1/-1;border-top:1px solid var(--rule)}.nw-main>.nw-view{border-right:0}}
 @media (max-width:1599px){body.copilot-docked .nw-main{grid-template-columns:200px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:auto}body.copilot-docked .nw-view{height:clamp(460px,64vh,760px)}body.copilot-docked .nw-main>.nw-panel{grid-column:1/-1;border-top:1px solid var(--rule)}}
 /* the alert filters and Clear: three rows of three cells where one row has no room, the search in two */

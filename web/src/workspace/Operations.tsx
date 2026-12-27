@@ -5,7 +5,7 @@ import {useCallback, useEffect, useState, type ReactNode} from "react";
 import {api, ApiError} from "../lib/api";
 import {toast} from "../lib/toast";
 import {fmt} from "../lib/facts";
-import {auditState, driftRows, exceptionState, latencyStats, modelHashes, restoreGap, troubles} from "../lib/ops";
+import {auditState, driftRows, exceptionState, latencyStats, modelHashes, restoreGap, troubles, UNSCORED_MAX} from "../lib/ops";
 import * as o from "../lib/opsFacts";
 import {money, txnHref} from "../lib/transactions";
 import {How} from "../components/Answer";
@@ -35,7 +35,7 @@ export function Now({health, drift, live, day, unscored}: {health: Res; drift: R
   const h = health?.ok ? health.v : null, r = o.restored;
   const gap = restoreGap({appBefore: r.appBefore.v, appAfter: r.appAfter.v, evBefore: r.evBefore.v, evAfter: r.evAfter.v, packUnchanged: r.packUnchanged.v});
   const late = o.exceptions.v.filter((e) => exceptionState(e.expires, new Date()).state === "expired");
-  const list = troubles({health: h, unscored: unscored?.ok ? unscored.v.events?.length ?? 0 : 0,
+  const list = troubles({health: h, warming: drift?.ok && drift.v.warming_up === true, quiet: live?.ok && !live.v.events?.length, unscored: unscored?.ok ? unscored.v.events?.length ?? 0 : 0,
     failed: ([[health, "The server's health could not be read", "pl-latency"], [drift, "The drift status could not be read", "pl-drift"], [live, "The live feed could not be read", "pl-latency"],
       [day, "The alert volume could not be read", "pl-volume"], [unscored, "The list of payments without a decision could not be read", "pl-unscored"]] as Array<[Res, string, string]>)
       .flatMap(([x, what, at]) => (x && !x.ok ? [{what, why: x.e, at}] : [])),
@@ -50,10 +50,10 @@ export function Now({health, drift, live, day, unscored}: {health: Res; drift: R
         <p className="answer-v"><b className="words">{!h ? "Status not available" : !h.ready ? "Not ready" : list.length ? "Running, with things to check" : "Running as planned"}</b></p>
         <p className="answer-n">Shadow pilot: RuseTect scores a copy of the payment stream and changes no payment. These signals say whether the pilot runs as planned, not whether it is right: accuracy on a bank's real payments is not yet measured.</p></div>
       <div className="answer-side"><h3 className="answer-k">{list.length ? `To check now: ${list.length}` : "To check now"}</h3>
-        {list.length ? <ul className="ops-list">{list.map((t) => <li key={t.what} data-trouble={t.at}><span className={`dot ${t.state}`} aria-hidden="true" />
+        {list.length ? <ul className="ops-list">{list.map((t) => <li key={t.what + t.why} data-trouble={t.at}><span className={`dot ${t.state}`} aria-hidden="true" />
           <div><b>{t.what}</b> <span className="sr">({t.state === "bad" ? "problem" : "warning"})</span><p>{t.why}</p></div>
           <button className="btn quiet" type="button" aria-label={`Details: ${t.what}`} onClick={() => go(t.at)}>Details</button></li>)}</ul>
-          : <p className="muted">{h ? "Nothing. Every signal on this page is as it should be." : "The signals did not arrive."}</p>}</div>
+          : <p className="muted">{h ? "Nothing. The server's health, its signals and the last rehearsals were checked." : "The signals did not arrive."}</p>}</div>
     </section>
   );
 }
@@ -64,7 +64,7 @@ export function Unscored({r}: {r: Res}) {
   return (
     <Card id="pl-unscored" title="Payments not scored" aside={r?.ok ? <span className="pill">{num(rows.length)} listed</span> : undefined}>
       <Err r={r} />
-      <p className="small">The payment model was not trained on the rail or currency of these payments, so RuseTect gives no decision on them: they are neither allowed nor held, and open no alert. The bank's own checks apply.</p>
+      <p className="small">The payment model was not trained on the rail or currency of these payments, so RuseTect gives no decision on them: they are neither allowed nor held, and open no alert. The bank's own checks apply. At most the latest {UNSCORED_MAX} are listed.</p>
       {r?.ok && (rows.length ? <div className="table-wrap"><table>
         <caption className="sr">Payments stored without a score, newest first</caption>
         <thead><tr><th scope="col">Received (UTC)</th><th scope="col">Event</th><th scope="col">Payer</th><th scope="col">Payee</th><th scope="col" className="r">Amount</th><th scope="col">Why</th></tr></thead>
@@ -96,7 +96,7 @@ export function Live({health, drift, live, day, unscored}: {health: Res; drift: 
         <div className="card kpi"><h3>Store</h3><div className="v">{h?.store?.kind ?? "n/a"}</div><div className="sub">{h ? (h.durable ? "durable" : "not durable") : ""}</div></div>
         <div className="card kpi"><h3>Drift</h3><div className="v">{h?.drift ?? d?.status ?? "n/a"}</div><div className="sub">{d?.reasons?.length ? `${d.reasons.length} reason(s) below` : "no reason reported"}</div></div>
         <div className="card kpi"><h3>Signing</h3><div className="v">{h?.signing?.alg ?? "n/a"}</div><div className="sub">key {h?.signing?.key_id ?? "n/a"}{h?.signing?.ephemeral ? " (ephemeral)" : ""}</div></div>
-        <div className="card kpi" id="pl-audit"><h3>Audit log kept in</h3><div className="v">{log.kept}</div><div className="sub">{log.unsaved}</div></div>
+        <div className="card kpi" id="pl-audit" tabIndex={-1}><h3>Audit log kept in</h3><div className="v">{log.kept}</div><div className="sub">{log.unsaved}</div></div>
       </div>
       <div className="grid cols-2">
         <Card id="pl-drift" title="Drift" aside={d ? <><Status s={d.status} />{d.warming_up && <span className="pill plain">warming up</span>}</> : undefined}>

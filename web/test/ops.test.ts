@@ -28,6 +28,9 @@ describe("what needs a look", () => {
     expect(t.map((x) => [x.state, x.at])).toEqual([["bad", "pl-drift"], ["bad", "pl-audit"], ["bad", "ops-restore"], ["warn", "pl-latency"], ["warn", "pl-volume"], ["warn", "pl-unscored"]]);
     expect(t.find((x) => x.at === "pl-unscored")!.what).toBe("1 payment without a decision");
     expect(troubles({health: null, ...none})).toEqual([]);
+    // unknown is never "all well"
+    expect(troubles({health: {...good, audit: undefined, drift: undefined}, warming: true, quiet: true, ...none}).map((x) => x.at)).toEqual(["pl-drift", "pl-drift", "pl-latency", "pl-audit"]);
+    expect(troubles({health: good, ...none, unscored: 200})[0].what).toBe("At least 200 payments without a decision");
   });
 });
 
