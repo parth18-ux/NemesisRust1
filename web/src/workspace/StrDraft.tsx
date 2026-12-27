@@ -5,6 +5,7 @@ import {saveJson} from "../lib/alerts";
 import {enc, words} from "../lib/cases";
 import {fetchStr, reason, show, strSections} from "../lib/reports";
 import {money} from "../lib/alerts";
+import {ErrorState, Loading} from "../components/States";
 
 export default function StrDraft({id}: {id: string}) {
   const [s, setS] = useState<any | {error: string} | null>(null);
@@ -14,8 +15,8 @@ export default function StrDraft({id}: {id: string}) {
     fetchStr(id).then((d) => live && setS(d), (e) => live && setS({error: reason(e)}));
     return () => { live = false; };
   }, [id]);
-  if (!s) return <p className="muted" role="status">Loading the STR draft of {id}…</p>;
-  if (s.error) return <div className="banner err" role="alert">{s.error} <a href="#/reports">All reports</a></div>;
+  if (!s) return <Loading label={`Loading the STR draft of ${id}…`} rows={6} />;
+  if (s.error) return <ErrorState what="The STR draft could not be loaded." text={s.error}><a href="#/reports">All reports</a></ErrorState>;
   const sec = strSections(s);
   return (
     <article className="rp" aria-labelledby="str-h" data-str={id}>

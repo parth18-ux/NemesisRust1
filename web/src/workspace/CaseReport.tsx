@@ -9,6 +9,7 @@ import {cyStyle, loadCytoscape} from "../lib/cytoscape";
 import {hashOf, snapshot} from "../lib/network";
 import {Body, Legend} from "./Assistant";
 import {Evidence} from "./Evidence";
+import {ErrorState} from "../components/States";
 
 /** The network snapshot: the same graph module and styles as the Network section, depth 1 around each account above. */
 function Snapshot({seeds}: {seeds: Array<{bank: string; account: string}>}) {
@@ -46,7 +47,7 @@ export default function CaseReport({id}: {id: string}) {
   if (!R) return <p className="muted" role="status">Building the report of {id}: reading the case, payments, evidence packs, narrative and ledger, and verifying…</p>;
   if ("error" in R) return R.notFound
     ? <div className="banner" role="alert">No investigation <span className="mono">{id}</span>. <a href="#/reports">All reports</a></div>
-    : <div className="banner err" role="alert">{R.error}</div>;
+    : <ErrorState what="The report could not be built." text={R.error} />;
 
   const {d, alerts, txns, packs, narr, audit, verify} = R, inv = d.investigation;
   const ledger: any[] = d.audit_entries || [];

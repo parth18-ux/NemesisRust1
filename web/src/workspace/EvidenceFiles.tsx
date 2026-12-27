@@ -8,6 +8,7 @@ import {useLive} from "../lib/store";
 import {toast} from "../lib/toast";
 import {AI_OFF, NOT_CONFIGURED, QUESTION_MAX, deleteFile, evidenceError, extract, fileName, getContent, kindOf, listFiles, sizeText, uploadFile,
   type Citation, type Extraction, type FileList, type Meta} from "../lib/evidenceFiles";
+import {ErrorState, Loading} from "../components/States";
 
 /** `ok` null: neither done nor failed, the server is set up not to do it. */
 type Note = {ok: boolean | null; text: string} | null;
@@ -146,11 +147,11 @@ export function EvidenceFiles({caseId, me, onSaved}: {caseId: string; me: Me; on
       <p className="small muted" id="ef-role">{!write ? "Uploading, downloading and extracting need an analyst or supervisor key; deleting needs a supervisor key."
         : `${canDelete ? "" : "Deleting needs a supervisor key. "}Files are stored encrypted and deleted when they expire. File names are not kept.`}</p>
       <div id="ef-msg" role="status" aria-live="polite">{off && <p className="banner">{off}</p>}{busy && <p className="small muted">{busy}</p>}<NoteLine n={note} /></div>
-      {listErr && <p className="msg err" role="alert">The files of this case could not be listed. {listErr}</p>}
+      {listErr && <ErrorState what="The files of this case could not be listed." text={listErr} onRetry={load} />}
       {!!list?.unreadable && <p className="msg err">{list.unreadable} stored {list.unreadable === 1 ? "file" : "files"} of this case cannot be decrypted. Was the server's encryption key changed?</p>}
       {!off && !listErr && !!list?.files.length && !list.ai_extraction && <p className="banner" id="ef-ai-off">Extract with AI is off. {AI_OFF}</p>}
       {off || listErr ? null : !key ? <p className="small muted">Choose a key to see the files of this case.</p>
-        : !list ? <p className="small muted">Loading files…</p>
+        : !list ? <Loading label="Loading files…" rows={2} />
           : !list.files.length ? !list.unreadable && <p className="small muted">No file attached to this case.</p>
             : <ul className="ev-list" aria-label="Evidence files">{list.files.map((f) => <FileRow key={`${f.sha256} ${f.uploaded_at}`} f={f} caseId={caseId} write={write} ai={!!list.ai_extraction} canDelete={canDelete} onDeleted={changed} />)}</ul>}
       {list?.more && <p className="small muted">Only the newest {list.files.length} files are shown.</p>}

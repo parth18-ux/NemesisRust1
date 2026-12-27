@@ -9,6 +9,7 @@ import {parseHash, useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
 import {BANDS, COLS, PRIOS, STATES, STATUSES, appendRows, caseMap, fetchAlert, listPath, money, nextSort, replayMule, toRow, words, type Alert, type Filters, type Row, type Sort} from "../lib/alerts";
 import {AlertDrawer, Band, NetLink, PrioPill, StatusCell} from "./AlertDrawer";
+import {ErrorState, Loading} from "../components/States";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const NO_FILTERS: Filters = {q: "", band: "", status: "", state: "", prio: "", assignee: ""};
@@ -143,7 +144,7 @@ export default function Alerts() {
       <div className="card-h"><h2 id="al-h">Alerts</h2>
         <button className="btn" type="button" id="al-refresh" onClick={() => load(f, sort)}>Refresh</button>
         <button className="btn primary" type="button" id="al-case" disabled={!sel.size} onClick={() => setDialog(ids)}>{sel.size ? `Create investigation (${sel.size})` : "Create investigation"}</button></div>
-      {meta.demoN > 0 && <div className="banner demo" role="note" id="al-demo"><b>Demonstration data</b><span><span id="al-demo-n">{meta.demoN === meta.total ? `All ${fmt(meta.total)} matching alerts are` : `${fmt(meta.demoN)} of ${fmt(meta.total)} matching alerts are`}</span> marked Demo: opened by
+      {state === "ready" && meta.demoN > 0 && <div className="banner demo" role="note" id="al-demo"><b>Demonstration data</b><span><span id="al-demo-n">{meta.demoN === meta.total ? `All ${fmt(meta.total)} matching alerts are` : `${fmt(meta.demoN)} of ${fmt(meta.total)} matching alerts are`}</span> marked Demo: opened by
         demo replays and fictional fixtures through /api/v2/assess on this demo-mode instance, not from a bank's payments. Alerts from the signed webhook are never marked.</span></div>}
       <div className="toolbar" role="search">
         <label className="field grow">Search<input id="al-q" type="search" placeholder="Alert, account, transaction, typology, assignee" value={f.q} onChange={(e) => set("q")(e.target.value)} /></label>
@@ -157,7 +158,7 @@ export default function Alerts() {
       {s.isDemo && state === "ready" && meta.all === 0 && <div id="al-seedbox" className="banner"><span>No alert yet. Replay the fictional mule fixture (12 victims pay one mule, who forwards to a collector)
         through <span className="mono">/api/v2/assess</span> to open demonstration alerts.</span><button className="btn primary" type="button" id="al-seed" disabled={!!seeding} onClick={seed}>{seeding || "Load demonstration alerts"}</button></div>}
       <div className="table-wrap al-table" id="al-table">
-        {typeof state === "object" ? <div className="banner err" role="alert">{state.error}</div> : state === "loading" ? <p className="muted" role="status">Loading…</p> : (
+        {typeof state === "object" ? <ErrorState what="The alerts could not be loaded." text={state.error} onRetry={() => load(f, sort)} /> : state === "loading" ? <Loading rows={8} /> : (
           <table>
             <caption className="sr">Alerts, {meta.total} matching</caption>
             <thead><tr><th scope="col"><input type="checkbox" id="al-all" aria-label="Select all loaded alerts" checked={allSel}
@@ -183,7 +184,7 @@ export default function Alerts() {
               : <tr><td colSpan={COLS.length + 1} className="empty">{meta.all ? "No alert matches these filters." : "The review desk holds no alert yet."}</td></tr>}</tbody>
           </table>)}
       </div>
-      <div className="pager" id="al-pager">
+      <div className="pager" id="al-pager" hidden={state !== "ready"}>
         <span>{meta.total ? `${shown} of ${fmt(meta.total)} loaded` : "0 alerts"} {meta.total !== meta.all ? `(filtered from ${fmt(meta.all)})` : ""}</span>
         <span className="sp">{sel.size} selected</span>
         {more && <button className="btn" type="button" id="al-more" disabled={loadingMore} onClick={loadMore}>{loadingMore ? "Loading…" : "Load more"}</button>}

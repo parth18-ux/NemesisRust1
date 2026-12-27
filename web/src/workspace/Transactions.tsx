@@ -10,6 +10,7 @@ import {BANDS, CSV_MAX_BYTES, CURRENCIES, FORMATS, MOTIFS, PAGE, SOURCES, SORT_C
   scoreBody, searchHash, sortRows, toInput, txnHref, words, type Filters, type Sort} from "../lib/transactions";
 import {Band} from "./AlertDrawer";
 import {TransactionDetail} from "./TransactionDetail";
+import {ErrorState, Loading} from "../components/States";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const enc = encodeURIComponent;
@@ -37,6 +38,7 @@ function Stats() {
 function Results({f, offset}: {f: Filters; offset: number}) {
   const [r, setR] = useState<any>(null);
   const [err, setErr] = useState("");
+  const [again, setAgain] = useState(0);
   const [sort, setSort] = useState<Sort>({key: "time", dir: -1});
   const path = listPath(f, offset);
   useEffect(() => {
@@ -44,16 +46,14 @@ function Results({f, offset}: {f: Filters; offset: number}) {
     setR(null); setErr("");
     api(path).then((x) => live && setR(x), (e) => live && setErr(fail(e)));
     return () => { live = false; };
-  }, [path]);
-  if (err) return <div className="banner err" role="alert">{err}</div>;
-  if (!r) return <p className="muted" role="status">Loading…</p>;
+  }, [path, again]);
+  if (err) return <ErrorState what="The payments could not be loaded." text={err} onRetry={() => setAgain(again + 1)} />;
+  if (!r) return <Loading rows={8} />;
   const rows = sortRows<any>(r.transactions ?? [], sort), p = pager(offset, rows.length, r.total);
   const go = (o: number) => { location.hash = searchHash(f, o); };
   return (
     <>
-      {r.window?.note && <p className="small muted">{r.window.note}</p>}
-      <p className="small muted">data: <span className="mono">{r.data}</span></p>
-      <p className="small muted" id="tx-sort-note">Sorting reorders the rows on this page, not the whole result. Each page holds up to {PAGE} payments.</p>
+      <p className="small muted" id="tx-sort-note">Data: <span className="mono">{r.data}</span>. {r.window?.note} Sorting reorders the rows on this page, not the whole result. Each page holds up to {PAGE} payments.</p>
       <div className="table-wrap" id="tx-table">
         <table><caption className="sr">Stored payments, {r.total} matching. Sorting reorders the rows on this page.</caption>
           <thead><tr>{COLS.map(([k, label, cls]) => (
@@ -193,7 +193,7 @@ function Search() {
           <label className="field">Max amount<input name="max_amount" type="number" min="0" step="any" inputMode="decimal" defaultValue={f.max_amount ?? ""} /></label>
           <label className="field">From (UTC)<input name="from" type="datetime-local" defaultValue={toInput(f.from)} /></label>
           <label className="field">To (UTC)<input name="to" type="datetime-local" defaultValue={toInput(f.to)} /></label>
-          <button className="btn primary" type="submit">Search</button><button className="btn" type="button" id="tx-clear" onClick={() => { location.hash = "#/transactions"; }}>Clear</button>
+          <div className="btn-row"><button className="btn primary" type="submit">Search</button><button className="btn" type="button" id="tx-clear" onClick={() => { location.hash = "#/transactions"; }}>Clear</button></div>
         </form>
         <Results f={f} offset={offset} />
         <p className="src">Source: GET /api/v2/transactions (stored decisions: live events, /assess alerts and the demo replay; newest payment first). Risk is the cascade's served model risk;

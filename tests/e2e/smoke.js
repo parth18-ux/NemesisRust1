@@ -175,10 +175,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   });
 
   // UI-03: the /app shell is React; the nine older sections are mounted by an adapter and keep the DOM ids they use
-  await check("shell: nav A to J and L, deep link, health chips, sources panel, DOM ids and no style attribute", async () => {
+  await check("shell: nav sections in their groups and order, deep link, health chips, sources panel, DOM ids and no style attribute", async () => {
     await page.goto(BASE + "/app#/alerts");
     await page.waitForSelector('[data-chip="ready"]', {timeout: 15000});
-    assert((await page.locator('#nav a[href^="#/"]').allTextContents()).map((t) => t.trim()[0]).join("") === "ABCDEFGHIJL", "nav letters");
+    const groups = await page.$$eval("#nav [role=group]", (gs) => gs.map((g) => `${document.getElementById(g.getAttribute("aria-labelledby")).textContent}: ${[...g.querySelectorAll("a")].map((a) => a.getAttribute("href").slice(2)).join(" ")}`));
+    assert(groups.join(" | ") === "Monitor: dashboard alerts | Investigate: transactions scam behaviour network investigations assistant | Report: reports | System: pilot ai-settings", "nav " + groups.join(" | "));
+    assert(await page.locator('#nav a[href^="#/"]').count() === 11 && (await page.locator('#nav a[href^="#/"]').allTextContents()).every((t) => t.trim().length > 3), "eleven named sections");
     assert(await page.locator('#nav a[href="#/alerts"][aria-current="page"]').count() === 1, "deep link opens its section");
     assert((await page.textContent("#title")).includes("Alert management"), "title");
     for (const c of ["ready", "store", "version", "commit", "models"]) assert(await page.locator(`#chips [data-chip="${c}"]`).count() === 1, `${c} chip`);
@@ -1469,7 +1471,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     } finally { errors.length = 0; await page.emulateMedia({media: "screen"}); await page.unroute(aiRoutes); await who("analyst"); }
   });
 
-  await check("header: the links, Ask Copilot, the search and the demo pill never overlap from 900 to 1920 px", async () => {
+  await check("header: the menu, search, Ask Copilot, the demo pill and the side's site links never overlap from 900 to 1920 px", async () => {
     const bad = [];
     await page.goto(BASE + "/app#/dashboard");
     await page.waitForSelector('[data-pill="demo"]');
@@ -1478,7 +1480,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       for (const w of [900, 1024, 1180, 1280, 1366, 1440, 1536, 1600, 1920]) {
         await page.setViewportSize({width: w, height: vh});
         const hit = await page.evaluate(() => {
-          const b = [...document.querySelectorAll(".top .brand, .top .links a, .top-end > *")].map((e) => [e.textContent.trim() || e.className, e.getBoundingClientRect()]);
+          const all = [...document.querySelectorAll(".top > *:not(.top-end), .top-end > *, #nav a, .side .links a")].map((e) => [e.textContent.trim() || e.className, e.getBoundingClientRect(), e]);
+          const b = all.filter(([, r]) => r.width > 0); // the side is behind the menu button on a narrow window
+          const side = document.querySelector(".side").getBoundingClientRect(), site = b.filter(([, , e]) => e.closest(".links"));
+          if (site.length !== (innerWidth > 1100 ? 4 : 0)) return [`${site.length} site links shown`];
+          if (site.some(([, r]) => r.left < side.left || r.right > side.right || r.bottom > side.bottom)) return ["a site link leaves the side"];
+          for (const id of ["who-key", "ask-copilot", "theme"]) { const r = document.getElementById(id).getBoundingClientRect(); if (!r.width || r.left < 0 || r.right > innerWidth) return [`#${id} is not visible`]; }
           const out = b.flatMap(([n, x], i) => b.slice(i + 1).filter(([, y]) => x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom).map(([m]) => `${n} on ${m}`));
           return document.documentElement.scrollWidth > document.documentElement.clientWidth ? [...out, "scrolls sideways"] : out;
         });
@@ -1702,13 +1709,17 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const n0 = errors.filter((e) => !/status of (401|403|400|503)/.test(e)).length;
     await report();
     await page.waitForFunction(() => document.querySelector("#rp-graph")?._cyreg?.cy?.nodes().length > 0, null, {timeout: 10000});
+    const t0 = await page.evaluate(() => { const r = document.documentElement, t = r.dataset.theme; r.dataset.theme = "dark"; return t; });
     await page.emulateMedia({media: "print"});
+    const ink = await page.evaluate(() => { const c = getComputedStyle(document.documentElement); return ["--surface", "--ink", "color-scheme"].map((k) => c.getPropertyValue(k).trim()).join(" "); });
+    assert(/^#fff(fff)? #111(111)? light$/.test(ink), "the dark theme prints in the light palette: " + ink);
     const hidden = await page.evaluate(() => [".side", ".top", ".rp-bar", ".rp .no-print"].map((s) => getComputedStyle(document.querySelector(s)).display));
     assert(hidden.every((d) => d === "none"), "visible in print: " + hidden);
     assert(await page.locator("#rp-verify").isVisible(), "verification printed");
     const pdf = await page.pdf({format: "A4", printBackground: true});
     assert(pdf.length > 20000, `pdf ${pdf.length} bytes`);
     await page.emulateMedia({media: "screen"});
+    await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, t0);
     const real = errors.filter((e) => !/status of (401|403|400|503)/.test(e));
     assert(real.length === n0, real.slice(n0).join(" | "));
   });
@@ -2221,7 +2232,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   if (SHOTS) {
     await page.selectOption("#who-key", "");
     for (const [w, h, tag] of SIZES) {
-      const c = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2});
+      const c = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2, reducedMotion: "reduce"});
       const p = await c.newPage();
       await p.goto(BASE + "/app#/dashboard");
       await p.waitForSelector(".kpi");
@@ -2241,7 +2252,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       await p.waitForSelector(".tabs");
       await p.screenshot({path: path.join(OUT, `w5-investigations-${tag}.png`), fullPage: true});
       await p.goto(BASE + "/app#/investigations/" + caseId);
-      await p.waitForFunction(() => document.querySelector("#ws-graph")?._cyreg?.cy?.nodes().length > 0);
+      await p.waitForSelector("#ws-accounts a");
       await p.locator("[data-ev-verify]").first().click();
       await p.waitForSelector(".ev-out .msg");
       await p.waitForTimeout(300);
@@ -2284,6 +2295,245 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     }
   }
 
+  // ---- the workspace shell and design system
+  await check("shell: the menu button opens the sections and closes on Escape, on the page behind it and on a choice", async () => {
+    await page.goto(BASE + "/app?menu=1#/alerts");
+    await page.waitForSelector("#al-table table");
+    const menu = page.locator("#menu"), open = () => menu.getAttribute("aria-expanded"), nav = page.locator("#nav");
+    if (vw > 1100) { assert(!(await menu.isVisible()) && await nav.isVisible(), "a wide window shows the sections without a menu button"); return; }
+    assert(await menu.isVisible() && await open() === "false" && !(await nav.isVisible()), "closed at first");
+    assert(await page.locator("#" + await menu.getAttribute("aria-controls")).count() === 1, "aria-controls names the side");
+    await menu.click();
+    assert(await open() === "true" && await nav.isVisible(), "opens");
+    assert(await page.evaluate(() => document.activeElement.getAttribute("aria-current") === "page"), "the focus moves to the current section");
+    await page.keyboard.press("Escape");
+    assert(await open() === "false" && !(await nav.isVisible()) && await page.evaluate(() => document.activeElement.id === "menu"), "Escape closes it and gives the focus back");
+    await menu.click();
+    await page.mouse.click(vw - 10, vh - 10);
+    assert(await open() === "false" && !(await nav.isVisible()), "a click beside it closes it");
+    await menu.click();
+    await page.click('#nav a[href="#/reports"]');
+    await page.waitForFunction(() => location.hash === "#/reports" && document.activeElement.id === "main");
+    const closed = async (how) => assert(await open() === "false" && !(await page.locator(".nav-scrim").count()) && !(await page.locator(".main[inert]").count()), how + " closes it and frees the page");
+    await closed("choosing a section");
+    assert(!(await nav.isVisible()), "the sections are hidden again");
+    await menu.click();
+    await page.click('#nav a[href="#/reports"]');
+    await page.waitForFunction(() => document.activeElement.id === "main");
+    await closed("choosing the same section");
+    await menu.click();
+    await page.goBack();
+    await page.waitForFunction(() => location.hash === "#/alerts" && document.activeElement.id === "main");
+    await closed("the Back button");
+    await menu.click();
+    await page.setViewportSize({width: 1200, height: vh});
+    await page.waitForFunction(() => !document.querySelector(".main[inert]"));
+    await closed("a wide window");
+    await page.setViewportSize({width: vw, height: vh});
+  });
+
+  await check("shell: a server that is not a demo shows in full whose key is set, or that it is not recognised", async () => {
+    const bad = [], me = {analyst: "analyst.asha", role: "analyst"};
+    await page.route("**/api/v2/demo/analysts", (r) => r.fulfill({json: []}));
+    try {
+      await page.goto(BASE + "/app?who=1#/reports");
+      for (const [answer, text] of [[{json: me}, "analyst.asha (analyst)"], [{status: 401, json: {detail: "unknown key"}}, "key not recognised"]]) {
+        await page.route("**/api/v2/whoami", (r) => r.fulfill(answer));
+        await page.waitForSelector("#who-key[type=password]");
+        await page.fill("#who-key", "a-bank-key");
+        await page.locator("#who button").first().click();
+        await page.waitForFunction((t) => document.querySelector("#who-me").textContent === t, text);
+        for (const w of new Set([vw, 390, 640, 768, 1024, 1180])) {
+          await page.setViewportSize({width: w, height: vh});
+          bad.push(...await page.evaluate(([t, w]) => {
+            const e = document.querySelector("#who-me"), out = [], b = [...document.querySelectorAll(".top > *:not(.top-end):not(.who), .top-end > *:not(.who), .who > *:not(label)")].map((x) => [x.id || x.className || x.textContent, x.getBoundingClientRect()]).filter(([, r]) => r.width);
+            if (e.scrollWidth > e.clientWidth || e.clientWidth < 80 || e.title !== t) out.push(`"${t}" is cut to ${e.clientWidth} of ${e.scrollWidth}`);
+            if (document.querySelector("#who-key").clientWidth < 60) out.push("key box too narrow");
+            for (const [n, r] of b) if (r.left < 0 || r.right > innerWidth) out.push(n + " leaves the page");
+            b.forEach(([n, x], i) => b.slice(i + 1).forEach(([m, y]) => { if (x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom) out.push(`${n} on ${m}`); }));
+            if (document.documentElement.scrollWidth > document.documentElement.clientWidth) out.push("scrolls sideways");
+            return out.map((x) => `${w}: ${x}`);
+          }, [text, w]));
+        }
+        await page.setViewportSize({width: vw, height: vh});
+        await page.unroute("**/api/v2/whoami");
+      }
+    } finally {
+      await page.unroute("**/api/v2/whoami"); await page.unroute("**/api/v2/demo/analysts");
+      await page.setViewportSize({width: vw, height: vh});
+      await page.evaluate(() => sessionStorage.clear());
+      await page.reload();
+      await page.waitForSelector('[data-pill="demo"]');
+    }
+    assert(bad.length === 0, bad.join(" | "));
+  });
+
+  await check("shell: Sources shows its count, opens and closes the panel, is remembered, and a citation opens it", async () => {
+    await page.goto(BASE + "/app?src=1#/pilot");
+    await page.waitForSelector("#ops-restore a[href^='#src-']");
+    const panel = page.locator(".sources-panel"), btn = page.locator("#sources-toggle");
+    assert(!(await panel.isVisible()) && await btn.getAttribute("aria-expanded") === "false", "closed below 1600 px");
+    assert(+(await btn.locator(".cnt").textContent()) === await panel.locator("li").count(), "the count is the number of entries");
+    const cite = page.locator("#ops-restore a[href^='#src-']").first(), target = await cite.getAttribute("href");
+    await cite.click();
+    assert(await panel.isVisible() && await page.locator(`.sources-panel li${target} code`).isVisible(), "a citation opens the panel at its entry");
+    await page.waitForFunction((t) => "#" + document.activeElement.id === t, target);
+    assert(await page.evaluate(() => location.hash) === "#/pilot", "the address keeps the page");
+    await page.reload();
+    await page.waitForSelector("#ops-restore");
+    assert(!(await panel.isVisible()), "a followed citation is not saved as a choice");
+    await btn.click();
+    assert(await panel.isVisible() && await btn.getAttribute("aria-expanded") === "true", "the button opens it");
+    await page.reload();
+    await page.waitForSelector("#ops-restore");
+    assert(await panel.isVisible(), "open is remembered");
+    await btn.click();
+    await page.reload();
+    await page.waitForSelector("#ops-restore");
+    assert(!(await panel.isVisible()), "closed is remembered");
+    await page.evaluate(() => localStorage.removeItem("rt-sources"));
+    await page.setViewportSize({width: 1700, height: vh});
+    await page.reload();
+    await page.waitForSelector("#ops-restore");
+    const col = await panel.boundingBox(), main = await page.locator("#main").boundingBox();
+    assert(col && col.x >= main.x + main.width, "a column beside the content from 1600 px");
+    await page.click("#ask-copilot");
+    await page.waitForSelector("#copilot");
+    const under = await panel.boundingBox();
+    assert(!under || under.y > main.y + 100, "no sources column beside the docked Copilot");
+    await page.click("#cp-close");
+    await page.setViewportSize({width: vw, height: vh});
+  });
+
+  await check("shell: the status lights show four states, each with its text", async () => {
+    const health = await (await page.request.get(BASE + "/api/health")).json();
+    const cases = [
+      [{ready: true, durable: true, store: {kind: "redis", reachable: true}, drift: "ok", signing: {key_id: "k1", ephemeral: false}}, {ready: "ok", store: "ok", drift: "ok", signing: "ok"}],
+      [{ready: true, durable: false, store: {kind: "memory", reachable: null}, drift: "alert", signing: {key_id: "k1", ephemeral: true}}, {ready: "ok", store: "warn", drift: "bad", signing: "warn"}],
+      [{ready: false, durable: true, store: {kind: "redis", reachable: false}, drift: null, signing: null}, {ready: "bad", store: "bad", drift: "off", signing: "off"}]];
+    try {
+      const looks = {};
+      for (const [change, want] of cases) {
+        await page.route("**/api/health", (r) => r.fulfill({json: {...health, ...change}}));
+        await page.goto(BASE + `/app?lights=${cases.findIndex((c) => c[0] === change)}#/ai-settings`);
+        await page.waitForSelector('#chips [data-chip="ready"]');
+        for (const [id, state] of Object.entries(want)) {
+          const chip = page.locator(`#chips [data-chip="${id}"]`);
+          assert(await chip.getAttribute("data-light") === state, `${id} is ${await chip.getAttribute("data-light")}, not ${state}`);
+          assert((await chip.textContent()).trim().length > 3, `${id} has text`);
+          if (id !== "signing") looks[state] = await chip.locator(".dot").evaluate((e) => { const c = getComputedStyle(e); return `${c.backgroundColor} ${c.borderStyle}`; });
+        }
+        await page.unroute("**/api/health");
+      }
+      assert(new Set(Object.values(looks)).size === 4 && /solid/.test(looks.off), "four different lights, a hollow ring for not configured: " + JSON.stringify(looks));
+    } finally { await page.unroute("**/api/health"); }
+  });
+
+  await check("alerts: the drawer keeps the four decisions and the two-person rule in view without scrolling", async () => {
+    await page.goto(BASE + "/app?foot=1#/alerts");
+    await page.waitForSelector("#al-table tbody [data-open]");
+    await page.locator("#al-table [data-open]").first().click();
+    await page.waitForSelector("#al-drawer [data-review]");
+    await page.waitForTimeout(250); // the drawer slides in
+    const seen = async () => page.evaluate(() => [...document.querySelectorAll("#al-drawer [data-review], #al-drawer .drawer-f, #al-drawer .drawer-h")].map((e) => { const r = e.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + 4); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && !!top && (e === top || e.contains(top)); }));
+    const before = await seen();
+    assert(before.length === 6 && before.every(Boolean), "decisions, footer and header in view: " + before);
+    assert(/A block needs two different analysts/.test(await page.textContent(".drawer-f")), "the two-person rule");
+    await page.locator(".drawer-b").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    assert((await seen()).every(Boolean), "still in view after scrolling the details");
+    await page.keyboard.press("Escape");
+  });
+
+  await check("states: a failed request says what is missing, shows no stale count, and Retry loads it", async () => {
+    await page.goto(BASE + "/app?err=1#/alerts");
+    await page.waitForSelector("#al-table tbody [data-open]");
+    assert(await page.locator("#al-pager").isVisible(), "the count shows beside loaded alerts");
+    try {
+      await page.route(/\/api\/v2\/alerts\?/, (r) => r.fulfill({status: 503, json: {detail: "store offline"}}));
+      await page.click("#al-refresh");
+      await page.waitForSelector("#main .banner.err [data-retry]");
+      const text = await page.textContent("#main .banner.err");
+      assert(/The alerts could not be loaded/.test(text) && /store offline/.test(text), text);
+      assert(!(await page.locator("#al-pager").isVisible()), "no count of alerts that are not shown");
+    } finally { await page.unroute(/\/api\/v2\/alerts\?/); }
+    await page.click("#main [data-retry]");
+    await page.waitForSelector("#al-table tbody [data-open]");
+    assert(await page.locator("#main .banner.err").count() === 0, "the error goes");
+  });
+
+  await check("states: Retry on one part of a case reloads that part and keeps the comment being typed", async () => {
+    const files = /\/api\/v2\/evidence\/uploads\?/, reports = /\/api\/v2\/ai\/reports\?/;
+    const [a] = await (await page.request.get(BASE + "/api/v2/demo/analysts")).json();
+    await page.goto(BASE + "/app?retry=1#/investigations/" + caseId);
+    await page.waitForSelector('[data-pill="demo"]');
+    await page.selectOption("#who-key", a.key);
+    try {
+      for (const re of [files, reports]) await page.route(re, (r) => r.fulfill({status: 500, json: {detail: "store offline"}}));
+      await page.reload();
+      await page.waitForSelector("#air [data-retry]");
+      await page.waitForSelector("#ef [data-retry]");
+      await page.fill('[data-act="comment"] textarea', "half a thought");
+    } finally { for (const re of [files, reports]) await page.unroute(re); }
+    for (const part of ["#air", "#ef"]) {
+      await page.click(part + " [data-retry]");
+      await page.waitForFunction((p) => !document.querySelector(p + " [data-retry]"), part);
+    }
+    assert(await page.inputValue('[data-act="comment"] textarea') === "half a thought", "the typed comment is still there");
+    await page.selectOption("#who-key", "");
+  });
+
+  await check("states: a page that cannot be drawn shows an error with Retry, and the rest of the workspace still works", async () => {
+    try {
+      await page.route("**/api/v2/dashboard*", (r) => r.fulfill({json: {}}));
+      await page.goto(BASE + "/app?boom=1#/dashboard");
+      await page.waitForSelector("#main .banner.err [data-retry]");
+      assert(/could not be drawn/.test(await page.textContent("#main .banner.err")), "plain words");
+      assert(await page.locator("#title").isVisible() && await page.locator("#who-key").isVisible(), "the shell stays");
+    } finally { await page.unroute("**/api/v2/dashboard*"); }
+    await openMenu();
+    await page.click('#nav a[href="#/reports"]');
+    await page.waitForSelector("#rp-str");
+    await openMenu();
+    await page.click('#nav a[href="#/dashboard"]');
+    await page.waitForSelector("#main .kpi");
+    errors.length = 0; // the thrown error is logged, as expected
+  });
+
+  await check("dashboard: Load account history asks first, and Cancel or Escape deletes nothing", async () => {
+    await page.goto(BASE + "/app#/dashboard");
+    await page.waitForSelector("#dm-reset");
+    const total = async () => (await (await page.request.get(BASE + "/api/v2/alerts?limit=1")).json()).total;
+    const n = await total(), calls = [];
+    const watch = (r) => { if (/\/demo\/reset/.test(r.url())) calls.push(r.url()); };
+    page.on("request", watch);
+    for (const close of [() => page.click("#confirm-no"), () => page.keyboard.press("Escape")]) {
+      await page.click("#dm-reset");
+      await page.waitForSelector("dialog[open]");
+      assert(/deletes every alert,\s+investigation/.test(await page.textContent("dialog[open]")), "says what is deleted");
+      await close();
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+    }
+    await page.waitForTimeout(200);
+    page.off("request", watch);
+    assert(n > 0 && calls.length === 0 && await total() === n, `alerts ${n} then ${await total()}, ${calls.length} resets`);
+  });
+
+  await check("theme: one saved choice for the workspace, the landing page and the report", async () => {
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    await page.goto(BASE + "/app?theme=1#/alerts");
+    await page.waitForSelector("#al-table table");
+    await page.click("#theme");
+    const chosen = await page.evaluate(() => localStorage.getItem("rt-theme"));
+    assert(["dark", "light"].includes(chosen) && await theme() === chosen, "saved " + chosen);
+    for (const p of ["/", "/report"]) { await page.goto(BASE + p); await page.waitForSelector("#main"); assert(await theme() === chosen, `${p} is ${await theme()}`); }
+    await page.goto(BASE + "/app?theme=2#/alerts");
+    await page.evaluate(() => { localStorage.removeItem("rt-theme"); localStorage.setItem("rt-ui-theme", "light"); });
+    await page.reload();
+    assert(await theme() === "light", "a choice saved by the old landing page still counts");
+    await page.evaluate(() => { localStorage.removeItem("rt-theme"); localStorage.removeItem("rt-ui-theme"); });
+  });
+
   // last, because loading the replay's account history resets the review desk (its alerts and their cases)
   let demoTxn;
   await check("transactions: a replayed payment shows its SHAP feature contributions", async () => {
@@ -2307,6 +2557,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector("#dm-reset");
     assert(await page.isDisabled("#dm-run"), "stream waits for the history");
     await page.click("#dm-reset");
+    await page.click("dialog[open] #confirm-yes");
     await page.waitForFunction(() => /History loaded/.test(document.querySelector("#dm-status")?.textContent || ""), null, {timeout: 120000});
     await page.click("#dm-run");
     await page.waitForFunction(() => document.querySelector("#dm-funnel li b")?.textContent !== "0", null, {timeout: 120000});
@@ -2324,12 +2575,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
 
   if (SHOTS && demoTxn) {
     for (const [w, h, tag] of SIZES) {
-      const c = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2});
+      const c = await browser.newContext({viewport: {width: w, height: h}, deviceScaleFactor: 2, reducedMotion: "reduce"});
       const p = await c.newPage();
       await p.goto(BASE + "/app#/transactions");
       await p.waitForSelector("#tx-table tbody tr a");
       await p.screenshot({path: path.join(OUT, `w5-transactions-${tag}.png`), fullPage: true});
-      await p.goto(BASE + "/app" + demoTxn);
+      await p.locator("#tx-table tbody tr a").first().click(); // the replay above started again, so demoTxn may be gone
       await p.waitForSelector(".risk-box");
       await p.screenshot({path: path.join(OUT, `w5-transaction-detail-${tag}.png`), fullPage: true});
       await c.close();

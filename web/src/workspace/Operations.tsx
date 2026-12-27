@@ -9,6 +9,7 @@ import {driftRows, exceptionState, latencyStats, modelHashes, restoreGap} from "
 import * as o from "../lib/opsFacts";
 import {money, txnHref} from "../lib/transactions";
 import {Src} from "../components/Src";
+import {ErrorState, Loading} from "../components/States";
 
 type Res = {ok: true; v: any} | {ok: false; e: string} | null;
 const settle = (p: Promise<any>): Promise<Res> => p.then((v) => ({ok: true, v}), (e) => ({ok: false, e: e instanceof ApiError ? e.explain : String(e?.message ?? e)}));
@@ -18,7 +19,7 @@ const pct = (v: unknown, d = 2) => (typeof v === "number" ? fmt.pct(v, d) : "n/a
 const PILL: Record<string, string> = {ok: "p-ok", warn: "p-warn", alert: "p-bad"};
 const Status = ({s}: {s?: string | null}) => <span className={`pill ${PILL[s ?? ""] ?? ""}`}>{s ?? "n/a"}</span>;
 const Yes = ({v, no = "no"}: {v: boolean; no?: string}) => <span className={`pill ${v ? "p-ok" : "p-bad"}`}>{v ? "yes" : no}</span>;
-const Err = ({r}: {r: Res}) => (r && !r.ok ? <div className="banner err" role="alert">{r.e}</div> : null);
+const Err = ({r}: {r: Res}) => (r && !r.ok ? <ErrorState what="This signal could not be loaded." text={r.e} /> : null);
 const Card = ({id, title, aside, children}: {id: string; title: string; aside?: ReactNode; children: ReactNode}) => (
   <article className="card" id={id}><div className="card-h"><h2>{title}</h2>{aside}</div>{children}</article>);
 const Row = ({label, children}: {label: string; children: ReactNode}) => <li>{label}<b>{children}</b></li>;
@@ -256,12 +257,11 @@ export default function Operations() {
     <>
       <div className="banner" role="note">Shadow pilot: RuseTect scores a copy of the payment stream and changes no payment. Accuracy on a bank's real payments is not yet measured;
         these signals say whether the pilot is running as planned, not whether it is right.</div>
-      {loading ? <p className="muted" role="status">Loading live signals…</p> : <Live {...res} />}
+      {loading ? <Loading label="Loading live signals…" rows={6} /> : <Live {...res} />}
       <h2 className="sect-h">Rehearsals and tests, from the committed results</h2>
       <div className="grid cols-2">
-        <Restore /><div className="stack"><Rollback /><Rehearsal /></div>
+        <div className="stack"><Restore /><LoadTest /><LivePath /></div><div className="stack"><Rollback /><Rehearsal /></div>
       </div>
-      <div className="grid cols-2"><LoadTest /><LivePath /></div>
       <Exceptions />
     </>
   );
