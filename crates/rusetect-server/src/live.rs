@@ -1444,7 +1444,11 @@ pub async fn v2_live(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Ha
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::process::{Child, Command, Stdio};
+    use std::process::Child;
+
+    mod common {
+        include!("../tests/common/mod.rs");
+    }
 
     pub(crate) struct Server(Child, pub(crate) String);
     impl Drop for Server {
@@ -1454,17 +1458,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn server() -> Option<Server> {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
-        let child = Command::new("redis-server").args(["--port", &port.to_string(), "--save", "", "--appendonly", "no"])
-            .stdout(Stdio::null()).spawn().map_err(|_| eprintln!("redis-server not installed: skipping")).ok()?;
-        let url = format!("redis://127.0.0.1:{port}/0");
-        for _ in 0..100 {
-            if redis::Client::open(url.as_str()).ok().and_then(|c| c.get_connection().ok()).is_some() {
-                return Some(Server(child, url));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        None
+        common::redis_server().map(|(child, url)| Server(child, url))
     }
 
     #[test]

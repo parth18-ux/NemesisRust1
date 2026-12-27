@@ -7,10 +7,12 @@ use http_body_util::BodyExt;
 use rusetect::security::RateLimiter;
 use rusetect_server::{live::Live, AppRef, AppState, Shared};
 use serde_json::{json, Value};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tower::ServiceExt;
+
+mod common;
 
 const SECRET: &str = "test-webhook-secret-0123456789";
 
@@ -84,14 +86,7 @@ impl Drop for Redis {
 
 impl Redis {
     fn start() -> Option<Redis> {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
-        let child = Command::new("redis-server").args(["--port", &port.to_string(), "--save", "", "--appendonly", "no"])
-            .stdout(Stdio::null()).spawn().map_err(|_| eprintln!("redis-server not installed: skipping")).ok()?;
-        let r = Redis(child, format!("redis://127.0.0.1:{port}/0"));
-        (0..100).any(|_| {
-            std::thread::sleep(Duration::from_millis(50));
-            redis::Client::open(r.1.as_str()).unwrap().get_connection().is_ok()
-        }).then_some(r)
+        common::redis_server().map(|(child, url)| Redis(child, url))
     }
 
     /// (key, seconds to live) of every key that matches.

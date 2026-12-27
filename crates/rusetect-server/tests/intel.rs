@@ -8,8 +8,10 @@ use hmac::{Hmac, Mac};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use tower::ServiceExt;
+
+mod common;
 
 const SECRET: &str = "test-webhook-secret-0123456789";
 const ASHA: &str = "demo-analyst-1";
@@ -626,20 +628,7 @@ impl Drop for Redis {
 }
 
 fn redis_server() -> Option<Redis> {
-    if !Command::new("sh").arg("-c").arg("command -v redis-server").output().ok()?.status.success() {
-        eprintln!("redis-server not installed: skipping");
-        return None;
-    }
-    let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
-    let child = Command::new("redis-server").args(["--port", &port.to_string(), "--save", "", "--appendonly", "no"]).stdout(Stdio::null()).spawn().ok()?;
-    let url = format!("redis://127.0.0.1:{port}/0");
-    for _ in 0..100 {
-        if redis::Client::open(url.as_str()).ok().and_then(|c| c.get_connection().ok()).is_some() {
-            return Some(Redis(child, url));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    None
+    common::redis_server().map(|(child, url)| Redis(child, url))
 }
 
 /// Redis mode: a second instance (a cold start) reads the first one's decisions, alerts and investigations.
