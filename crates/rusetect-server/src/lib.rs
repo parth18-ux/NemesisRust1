@@ -1323,8 +1323,7 @@ async fn v2_str(State(app): State<AppRef>, h: HeaderMap, Path(alert_id): Path<St
     require_reader(&h)?;
     blocking(move || {
         let pack = live::evidence(&app, &alert_id)?.ok_or_else(|| ApiError::new(404, "unknown alert"))?;
-        let s = app.state.lock().unwrap_or_else(|p| p.into_inner());
-        let camps = rusetect::campaigns::build_recent_values(s.desk.alerts.values());
+        let camps = campaigns(&app);
         let camp = camps.iter().find(|c| c["alerts"].as_array().map(|a| a.iter().any(|x| x == alert_id.as_str())).unwrap_or(false));
         ok(rusetect::str_report::draft(&pack, camp, rusetect::str_report::DEFAULT_ENTITY))
     }).await
@@ -1332,9 +1331,16 @@ async fn v2_str(State(app): State<AppRef>, h: HeaderMap, Path(alert_id): Path<St
 
 /// Alerts linked into scam campaigns by shared payee, payee identifiers in messages, or near identical scripts.
 async fn v2_campaigns(State(app): State<AppRef>) -> ApiResult {
-    with_state(app, |s| {
-        ok(Value::Array(rusetect::campaigns::build_recent_values(s.desk.alerts.values())))
-    }).await
+    blocking(move || ok(Value::Array(campaigns(&app)))).await
+}
+
+/// The campaigns of this instance's newest alerts, built without the state lock: comparing the messages takes long.
+/// One build at a time, so that requests at once do not multiply its memory. Never call it with the state locked.
+pub(crate) fn campaigns(app: &Shared) -> Vec<Value> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+    let alerts: Vec<Arc<Value>> = app.state.lock().unwrap_or_else(|p| p.into_inner()).desk.alerts.shared().cloned().collect();
+    rusetect::campaigns::build_recent_values(alerts.iter().map(|a| &**a))
 }
 
 /// A customer path may change an alert's status only from `allowed`; otherwise an analyst decision stands (409).

@@ -8,7 +8,7 @@ use crate::str_report::py_str;
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub const SIM: f64 = 0.5;
 
@@ -20,15 +20,8 @@ pub fn shingles(text: &str, k: usize) -> HashSet<String> {
     (0..=t.len() - k).map(|i| t[i..i + k].iter().collect()).collect()
 }
 
-pub fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    a.intersection(b).count() as f64 / a.union(b).count() as f64
-}
-
 /// Campaigns are built from at most this many of the newest alerts.
-// shortcut: build() is O(n^2) and runs under the state lock, so only the newest 2,000 alerts are linked; index by payee/entity/shingle when older links matter.
+// shortcut: build() is O(n^2), so only the newest 2,000 alerts are linked; index by payee/entity/shingle when older links matter.
 pub const MAX_ALERTS: usize = 2_000;
 
 /// Campaigns over the newest MAX_ALERTS alerts of the review desk (kept in arrival order).
@@ -46,7 +39,8 @@ pub fn build_recent_values<'a>(alerts: impl ExactSizeIterator<Item = &'a Value>)
 pub fn build(alerts: &[&Value]) -> Vec<Value> {
     let n = alerts.len();
     let mut parent: Vec<usize> = (0..n).collect();
-    let mut why: BTreeMap<(usize, usize), BTreeSet<&'static str>> = BTreeMap::new();
+    // by one alert of each linked pair (both are in one group): an entry per pair would be millions for one shared script
+    let mut why: BTreeMap<usize, BTreeSet<&'static str>> = BTreeMap::new();
     fn find(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
             parent[i] = parent[parent[i]];
@@ -59,7 +53,7 @@ pub fn build(alerts: &[&Value]) -> Vec<Value> {
         if a != b {
             parent[a] = b;
         }
-        why.entry((i.min(j), i.max(j))).or_default().insert(reason);
+        why.entry(i).or_default().insert(reason);
     };
     let payee: Vec<String> = alerts.iter().map(|a| format!("{}:{}", py_str(&a["payment"]["to_bank"]), py_str(&a["payment"]["to_account"]))).collect();
     let ctx: Vec<&Value> = alerts.iter().map(|a| a["assessed"].get("context").unwrap_or(&Value::Null)).collect();
@@ -76,12 +70,20 @@ pub fn build(alerts: &[&Value]) -> Vec<Value> {
             union(&mut parent, idx[0], j, "same payee account");
         }
     }
-    for i in 0..n {
-        for j in i + 1..n {
+    // shingle -> the alerts before j that hold it: counts what a pair shares without comparing every two texts
+    let mut holders: HashMap<&str, Vec<usize>> = HashMap::new();
+    for j in 0..n {
+        let mut common = vec![0usize; j];
+        for s in &sh[j] {
+            let h = holders.entry(s).or_default();
+            h.iter().for_each(|&i| common[i] += 1);
+            h.push(j);
+        }
+        for i in 0..j {
             if !ents[i].is_disjoint(&ents[j]) {
                 union(&mut parent, i, j, "same payee identifier in messages");
             }
-            if !sh[i].is_empty() && !sh[j].is_empty() && jaccard(&sh[i], &sh[j]) >= SIM {
+            if common[i] > 0 && common[i] as f64 / (sh[i].len() + sh[j].len() - common[i]) as f64 >= SIM {
                 union(&mut parent, i, j, "near identical script");
             }
         }
@@ -97,7 +99,7 @@ pub fn build(alerts: &[&Value]) -> Vec<Value> {
             continue;
         }
         let mut reasons: BTreeSet<&str> = BTreeSet::new();
-        for ((i, _), rs) in &why {
+        for (i, rs) in &why {
             if find(&mut parent, *i) == *root {
                 reasons.extend(rs.iter());
             }
@@ -123,6 +125,40 @@ pub fn build(alerts: &[&Value]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A group lists the reasons of all its links, also between alerts that share nothing directly, and of no other group.
+    #[test]
+    fn a_chain_of_links_lists_every_reason_of_its_own_group() {
+        let al = |id: &str, payee: &str, text: &str, ent: &str| json!({"alert_id": id, "payment": {"to_account": payee},
+            "assessed": {"context": {"redacted_text": text, "entity_hashes": [ent]}}});
+        let (s, t) = ("your account will be blocked today", "a parcel is waiting at customs");
+        // A-B share a payee, B-C an identifier, C-D a script; X-Y only a payee, V-W only a script
+        let a = [al("A", "P1", "", "h1"), al("X", "P9", "", "h8"), al("B", "P1", "", "h2"), al("V", "P5", t, "h5"), al("C", "P2", s, "h2"),
+                 al("D", "P3", s, "h3"), al("W", "P6", t, "h6"), al("Y", "P9", "", "h9")];
+        let got: Vec<_> = build(&a.iter().collect::<Vec<_>>()).iter().map(|c| (c["alerts"].clone(), c["linked_by"].clone())).collect();
+        assert_eq!(got, [(json!(["A", "B", "C", "D"]), json!(["near identical script", "same payee account", "same payee identifier in messages"])),
+                         (json!(["X", "Y"]), json!(["same payee account"])), (json!(["V", "W"]), json!(["near identical script"]))]);
+    }
+
+    /// Two texts are linked exactly when the Jaccard similarity of their shingles is at least SIM, both sides of it.
+    #[test]
+    fn scripts_link_at_the_jaccard_limit() {
+        let al = |id: &str, text: &str| json!({"alert_id": id, "payment": {"to_account": id}, "assessed": {"context": {"redacted_text": text}}});
+        let texts = ["", "abc", "abcdefghijkl", "abcdefgh", "abcdefg", "abcdefghijkl mnop", "zyxwvutsrq", "aaaaaaaaaa", "ABCDEFGH  ijkl"];
+        let (mut linked, mut at_limit) = (0, false);
+        for (i, a) in texts.iter().enumerate() {
+            for b in &texts[i..] {
+                let (x, y) = (shingles(a, 5), shingles(b, 5));
+                let union = x.union(&y).count();
+                let sim = if union == 0 { 0.0 } else { x.intersection(&y).count() as f64 / union as f64 };
+                assert_eq!(build(&[&al("A", a), &al("B", b)]).len(), (sim >= SIM) as usize, "{a:?} {b:?} {sim}");
+                linked += (sim >= SIM) as usize;
+                at_limit |= sim == SIM;
+            }
+        }
+        assert!(linked > texts.len() && at_limit, "the texts cover the limit: {linked}");
+    }
+
     #[test]
     fn campaigns_link_by_payee_identifier_and_script() {
         let al = |i: usize, payee: &str, text: &str, ents: Vec<&str>| json!({"alert_id": format!("A{i}"), "status": "open",
