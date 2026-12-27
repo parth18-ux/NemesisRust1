@@ -4,6 +4,19 @@ Two parts of the data had never been used to train anything: **IBM AMLworld LI-S
 laundering intensity population) and **Feedzai BAF Variants I to V** (5 million account applications with shifted
 bias). This page records how they were added to training, how the result was checked, and what changed.
 
+## Before any new training or test run
+
+Register the dataset in `research/out/payment_baseline.json` (`other_datasets`), then check the split files. The checker is for
+payment files only, in the converted layout (`ts`, `fb`, `fa`, `tb`, `ta`, `amt_...`):
+
+    python3 -I research/check_splits.py <dataset> --train train.csv.gz --validation val.csv.gz --test test.csv.gz
+
+It exits with 1 when a payment is in two parts, a part starts before the earlier one ends, or the test part was already read.
+Shared accounts are counted, and rejected only if the registry says `accounts_disjoint`. To repeat an old result on a used test
+part, add `--rerun "why"`. After a test part is read, add it to `accessed` by hand: the checker does not write the registry.
+It also refuses any file whose hash the registry lists for a dataset with a read test part. It cannot detect a relabelled slice of old
+data, or a file whose hash is not recorded.
+
 ## Payment models (L1 gatekeeper, L2 XGBoost + LightGBM)
 
 **Preprocessing.** `ml/build_live_features.py` streams every payment of each file, in time order, through

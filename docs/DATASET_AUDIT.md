@@ -4,6 +4,10 @@ Every dataset used in the project, whether its labels come from real events, and
 publicly available. Results are in `research/out/`; the comparison of real and synthetic training data is
 `research/real_vs_synthetic.py` (results in `research/out/real_vs_synthetic.json`).
 
+The registry of every dataset is [payment_baseline.json](../research/out/payment_baseline.json): source, licence, recorded
+hashes, split, when the label is known, and which parts were already read. `research/check_splits.py` uses it to reject a
+split that leaks or reuses a test part ([RETRAINING.md](RETRAINING.md)).
+
 ## The constraint
 
 Banks do not publish labelled transfer data: suspicious activity reports are confidential by law, and payment records
@@ -39,6 +43,10 @@ bank-transfer laundering, where none exists.
 | Berka (PKDD99) | Real Czech bank, transactions and loans | 1.06M transactions | 76 bad loans | Real bank behaviour (loan default, not fraud) |
 | UCI SMS spam, Hinglish scam messages | Text messages | thousands | real spam and scams | Message screen |
 
+"Card-not-present" for IEEE-CIS is a published description: the
+[Fraud Dataset Benchmark paper](https://arxiv.org/html/2208.14417v3) calls it a card-not-present transaction fraud dataset provided by Vesta
+Corporation (checked 27 December 2026). The Kaggle page itself was not readable, so the statement is not confirmed there.
+
 ## How real and synthetic are compared (controlled)
 
 Same engine features (29, no format or currency code), same learner and settings, each dataset split by time 60/20/20,
@@ -46,6 +54,30 @@ and three arms: trained on real only (IEEE-CIS), on synthetic only (Sparkov, Ban
 The arm is chosen on IEEE-CIS validation before the test part is read; the hybrid wins only if it costs at most 0.01
 validation PR-AUC on the real data and generalises better to the synthetic sets. Test metrics: PR-AUC, ROC-AUC, and
 precision, recall, F1 and false-positive rate at each set's validation F1 threshold, plus an unseen-payer test on IEEE-CIS.
+
+## Real card fraud and synthetic bank laundering: how the results fit together
+
+IEEE-CIS is the only real payment set that goes through the engine. The bank-transfer sets are simulated. The two answer
+different questions, so their numbers must not be averaged or compared as if they were one test.
+
+| Model, scored on the test part | HI-Small (synthetic bank laundering) PR-AUC / ROC-AUC | IEEE-CIS (real card fraud) PR-AUC / ROC-AUC | Source |
+|---|---|---|---|
+| Served cascade, trained on synthetic bank data | 0.7094 / 0.983 | 0.0285 / 0.4333 | `unified_train.json` |
+| Pooled model, all 13 datasets, 29 features | 0.7315 / 0.9906 | 0.0556 / 0.5981 | `unified_train.json` |
+| Pooled recipe with 13 more indicators, trained without the tested dataset | 0.7244 / 0.9905 | 0.0356 / 0.435 | `unified_train.json` |
+| Same 29 features, trained on IEEE-CIS only | not measured | 0.1003 / 0.7376 | `real_vs_synthetic.json` |
+| Same 29 features, trained on synthetic cards only | not measured | 0.0394 / 0.5141 | `real_vs_synthetic.json` |
+| IEEE-CIS's own transaction columns, not the engine features | not applicable | 0.4932 / 0.8914 | `other_ieee.json` |
+
+- The high bank-transfer scores show that the model learns the simulator's laundering. They do not show that it finds real fraud.
+  Leaving out HI-Small still leaves its five sibling AMLworld sets in training, so that row is not a new generator either.
+- On real card fraud the served cascade ranks worse than chance (ROC-AUC below 0.5). It must not be used for card payments.
+- Training on real cards helps, but the engine features stay far below the dataset's own columns. IEEE-CIS has no account ids:
+  the converter builds payer and payee proxies (`research/card_convert.py`), so the account history features are weak there.
+- The base rates differ: 4,064 of 118,108 test payments are fraud in IEEE-CIS, 1,797 of 1,015,669 are laundering in HI-Small.
+  PR-AUC depends on this rate, so compare models inside one column only.
+- Card fraud and laundering are different events. The weak card result does not prove that the model fails on real bank laundering,
+  and no public data can show that it works. Only a bank's own labelled data can.
 
 ## What this cannot fix
 
