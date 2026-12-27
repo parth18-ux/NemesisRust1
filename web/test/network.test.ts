@@ -1,6 +1,6 @@
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, reset} from "./setup";
-import {NO_FILTERS, elements, graphPath, hashOf, merge, pairLabels, pickStart, queryOf, related, relTypes, ringElements, ringNode, stats, visible, type Ring} from "../src/lib/network";
+import {NO_FILTERS, elements, flow, flowLine, graphPath, hashOf, merge, pairLabels, pickStart, queryOf, related, relTypes, ringElements, ringNode, stats, visible, type Ring} from "../src/lib/network";
 
 beforeEach(reset);
 
@@ -124,5 +124,25 @@ describe("pickStart", () => {
     reply(200, {transactions: []});
     expect(await pickStart()).toBeNull();
     expect(calls[0][0]).toBe("/api/v2/transactions?limit=200");
+  });
+});
+
+describe("the flow of money", () => {
+  it("says in one sentence what the account did, with a share only when it makes sense", () => {
+    expect(flowLine(L(), "account:02:MULE")).toBe("MULE took in 900 Rupee from 1 account and sent 89% of it on to 2 accounts");
+    expect(flowLine(L(), "account:03:COLL")).toBe("COLL took in 800 Rupee from 1 account and sent nothing on");
+    expect(flowLine(L(), "account:01:V1")).toBe("V1 sent 900 Rupee to 1 account and took nothing in");
+    const more = merge(L(), graph({edges: [pay("P8", "02:MULE", "03:COLL", 5000)]}));
+    expect(flowLine(more, "account:02:MULE")).toContain("and sent 5,805 Rupee on to 2 accounts"); // more out than in: no share
+  });
+  it("puts payers before the account and payees after it, across or down, and never two accounts on one spot", () => {
+    const payers = Array.from({length: 30}, (_, i) => "p" + i), ids = [...payers, "hub", "c", "far", "alone"];
+    const links = [...payers.map((p) => ({from: p, to: "hub"})), {from: "hub", to: "c"}, {from: "c", to: "far"}, {from: "hub", to: "hub"}];
+    for (const down of [false, true]) {
+      const at = flow(ids, links, "hub", down), along = (i: string) => (down ? at.get(i)!.y : at.get(i)!.x);
+      expect(payers.every((p) => along(p) < along("hub"))).toBe(true);
+      expect(along("hub") < along("c") && along("c") < along("far")).toBe(true);
+      expect(new Set([...at.values()].map((p) => `${Math.round(p.x)},${Math.round(p.y)}`)).size).toBe(ids.length);
+    }
   });
 });

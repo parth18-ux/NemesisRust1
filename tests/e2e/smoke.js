@@ -35,12 +35,14 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   await ctx.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   const page = await ctx.newPage();
   // the selects of a list are folded behind its Filters button: open it first, as a person does
-  const select = page.selectOption.bind(page);
-  page.selectOption = async (sel, ...a) => {
-    const fold = page.locator(".fbar", {has: page.locator(`.fbar-panel[hidden] ${sel}`)}).locator("[data-filters]");
-    if (/^#/.test(sel) && await fold.count()) await fold.click();
-    return select(sel, ...a);
-  };
+  for (const act of ["selectOption", "fill"]) {
+    const plain = page[act].bind(page);
+    page[act] = async (sel, ...a) => {
+      const id = /^#/.test(sel) && !/>>/.test(sel) && await page.evaluate((q) => document.querySelector(q)?.closest(".fbar-panel[hidden]")?.id, sel);
+      if (id) await page.click(`[data-filters][aria-controls="${id}"]`);
+      return plain(sel, ...a);
+    };
+  }
   const errors = [];
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(e.message));
@@ -923,6 +925,52 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForFunction((ids) => [...document.querySelectorAll("#tx-table [data-txn]")].map((a) => a.dataset.txn).join() === ids, j.transactions.map((t) => t.id).join());
     return j;
   };
+  await check("transactions: the table comes first, the filters stay folded, and each one in use is a chip that can be removed", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-table tbody tr a");
+    const at = (q) => page.locator(q).first().evaluate((e) => e.getBoundingClientRect().top);
+    assert(await page.locator("#tx-form .fbar-panel").isHidden() && await at("#tx-table") < await at("#tx-score-form"), "filters folded, table before the scoring form");
+    const total = await page.textContent("#tx-count b");
+    await page.selectOption("#tx-form [name=band]", "verify");
+    await page.click("#tx-form [type=submit]");
+    await page.waitForSelector("#tx-form .fchip");
+    assert(/Band: verify/.test(await page.textContent("#tx-form .fbar-on")) && await page.textContent("#tx-form [data-filters] .cnt") === "1", "the filter in use is named and counted");
+    await page.waitForFunction(() => /match/.test(document.querySelector("#tx-count").textContent));
+    await page.click("#tx-form .fchip");
+    await page.waitForFunction((n) => location.hash === "#/transactions" && document.querySelector("#tx-count b").textContent === n, total);
+  });
+
+  await check("transactions: a payment reads verdict, score on its thresholds, reasons, then a ring drawn from the stored payments", async () => {
+    const id = (await (await page.request.get(BASE + "/api/v2/transactions?account=MULE01&limit=1")).json()).transactions[0].id;
+    await page.goto(BASE + "/app#/transactions/" + id);
+    await page.waitForSelector("#main .money-map .ring .ring-l.on");
+    assert(await page.locator("#main").evaluate((m) => { const e = [".answer-v", ".scale", "#td-x", ".money-map"].map((q) => m.querySelector(q)); return e.every((x, i) => x && (!i || e[i - 1].compareDocumentPosition(x) & 4)); }), "the order of the page");
+    const lines = await page.locator(".money-map .ring .ring-l").count(), rows = await page.locator(".money-map table tbody tr").count();
+    assert(lines > 0 && lines === rows, `one line for each payment in the table: ${lines} and ${rows}`);
+    assert(!/Left in the account/.test(await page.textContent(".money-map")), "stored payments are not called a balance");
+    // a busy account: the list holds the newest payments only and a third account is in most of them
+    const other = (i, to) => ({id: "x" + i, timestamp: "2022-09-10 10:0" + i, from_bank: "0200", from_account: to ? "MULE01" : "COLL01", to_bank: "9", to_account: "SHOP", amount: 100, currency: "Rupee"});
+    await page.route("**/api/v2/transactions?account=*", (rt) => rt.fulfill({json: {total: 5000, transactions: [0, 1, 2, 3, 4, 5].map((i) => other(i, i % 2))}}));
+    await page.reload();
+    await page.waitForSelector(".money-map .ring");
+    const seen = await page.textContent(".money-map");
+    assert(/Stored payments around 0(200:MULE01|300:COLL01)/.test(seen) && /the newest 6 of 5,000 payments of 0200:MULE01/.test(seen), "a requested account is the centre and the cut is named: " + seen.slice(-300));
+    const t = (await (await page.request.get(BASE + "/api/v2/transactions/" + id)).json()).transaction;
+    assert((await page.textContent(".money-map table")).includes(t.amount.toLocaleString("en-US")), "the opened payment is in its own picture");
+    await page.unroute("**/api/v2/transactions?account=*");
+  });
+
+  await check("network: the page says what the money did in one sentence, and the banks are drawn only when asked for", async () => {
+    await page.goto(BASE + "/app#/network?account=MULE01");
+    await page.waitForFunction(() => document.querySelector("#nw-graph")?._cyreg?.cy?.nodes().length > 0 && /In the stored payments, MULE01/.test(document.querySelector("#nw-h").textContent));
+    const banks = () => page.evaluate(() => document.querySelector("#nw-graph")._cyreg.cy.nodes(".bank").length);
+    const box = page.locator("#nw-banks"), before = await box.isChecked();
+    if (!await box.isVisible()) await page.click("[data-filters]");
+    assert((await banks() > 0) === before, "the picture follows the box");
+    await box.click();
+    await page.waitForFunction((b) => (document.querySelector("#nw-graph")._cyreg.cy.nodes(".bank").length > 0) !== b, before);
+  });
+
   await check("transactions: column sort is the server's, sets aria-sort and keeps the focus; Back returns focus to the payment's row", async () => {
     await page.goto(BASE + "/app#/transactions");
     await page.waitForSelector("#tx-table tbody tr a");
@@ -1175,6 +1223,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(JSON.stringify(shown) === JSON.stringify(want), `audit history shows ${shown.length} of ${want.length} entries`);
   });
 
+  await check("investigations: the two steps of a closure are in the head of the case, and the timeline comes before the evidence", async () => {
+    await ws(caseId);
+    const steps = await page.locator(".answer .close-box .stages li").allTextContents();
+    assert(steps.length === 2 && /One person asks/.test(steps[0]) && /A different person decides/.test(steps[1]), "steps " + steps.join(" | "));
+    assert(await page.evaluate(() => !!(document.querySelector("#ws-t").compareDocumentPosition(document.querySelector("#ws-e")) & 4)), "the timeline comes first");
+    const days = await page.locator(".tl.spine .tl-day h3").allTextContents();
+    assert(days.length > 0 && days.every((d) => /^\d{4}-\d\d-\d\d$/.test(d)) && new Set(days).size === days.length, "each day once: " + days.join(", "));
+  });
+
   await check("investigations: an analyst adds a comment (escaped) and takes the case", async () => {
     const me = await who("analyst");
     await ws(caseId);
@@ -1233,6 +1290,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click('[data-do="reject_close"]');
     await page.waitForSelector('[data-act="request_close"]', {timeout: 10000});
     assert((await page.locator(".ws table").last().textContent()).includes("reject close"), "audit: reject close");
+    assert((await page.textContent(".close-box")).includes(`rejected by ${b.name}`), "the refused request stays on show: " + await page.textContent(".close-box"));
   });
 
   await check("assistant: Ask Copilot is offered because /api/v2/ai/status exists, and says AI is not configured on this server", async () => {

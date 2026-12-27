@@ -8,7 +8,7 @@ export type Active = {key: string; label: string; value: string; clear: () => vo
 export function FilterBar({search, active, clear, actions, children}: {search: ReactNode; active: Active[]; clear?: ReactNode; actions?: ReactNode; children: ReactNode}) {
   const [open, setOpen] = useState(false), id = useId();
   return (
-    <div className="fbar" role="search">
+    <div className="fbar" onInvalidCapture={() => setOpen(true)}>
       <div className="fbar-row">{search}
         <button className="btn" type="button" data-filters aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Icon name="filter" />Filters{active.length > 0 && <span className="cnt">{active.length}</span>}</button>
         {actions}</div>

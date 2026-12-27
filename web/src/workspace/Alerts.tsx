@@ -180,7 +180,7 @@ export default function Alerts() {
   return (
     <section className="desk-page" aria-labelledby="al-h">
       <h2 id="al-h" className="sr">Alerts</h2>
-      <FilterBar search={<label className="field grow"><span className="sr">Search</span><input id="al-q" type="search" placeholder="Search alert, account, transaction, typology, assignee" value={f.q} onChange={(e) => set("q")(e.target.value)} /></label>}
+      <div role="search"><FilterBar search={<label className="field grow"><span className="sr">Search</span><input id="al-q" type="search" placeholder="Search alert, account, transaction, typology, assignee" value={f.q} onChange={(e) => set("q")(e.target.value)} /></label>}
         active={(Object.keys(FILTER_NAMES) as Array<keyof Filters>).filter((k) => f[k]).map((k) => ({key: k, label: FILTER_NAMES[k]!, value: k === "demo" ? (f.demo === "true" ? "demo only" : "live only") : words(f[k]), clear: () => set(k)("")}))}
         clear={query && <button className="btn quiet" type="button" id="al-clear" onClick={() => setQueue({f: NO_FILTERS, sort: {key: "time", dir: -1}, page: 1})}>Clear all</button>}
         actions={<><button className="btn" type="button" id="al-refresh" onClick={reload}>Refresh</button>
@@ -192,7 +192,7 @@ export default function Alerts() {
         <label className="field">Assignee<select id="al-assignee" value={f.assignee} onChange={(e) => set("assignee")(e.target.value)}>
           <option value="">Any assignee</option><option value="unassigned">Unassigned</option>{[...new Set([...meta.assignees, ...(f.assignee && f.assignee !== "unassigned" ? [f.assignee] : [])])].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
         <Pick id="al-demo-f" label="Data" any="Demo and live" value={f.demo} vals={["true", "false"]} show={(v) => (v === "true" ? "Demo only" : "Live only")} onChange={set("demo")} />
-      </FilterBar>
+      </FilterBar></div>
       {noCases && <p className="small muted" id="al-casewhy">{noCases}</p>}
       {state === "ready" && meta.demoN > 0 && <div className="banner demo" role="note" id="al-demo"><b>Demonstration data</b><span><span id="al-demo-n">{meta.demoN === meta.total ? `All ${fmt(meta.total)} matching alerts are` : `${fmt(meta.demoN)} of ${fmt(meta.total)} matching alerts are`}</span> marked Demo: opened by
         demo replays and fictional fixtures, not from a bank's payments.</span></div>}

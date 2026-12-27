@@ -5,7 +5,7 @@ import {money, refusedNote, saveJson} from "../lib/alerts";
 import {NOTICE, actorOf, enc, entryText, voidReasons, voidLabel, words} from "../lib/cases";
 import {fixed} from "../lib/transactions";
 import {allVerified, chainVerdict, errOf, gather, notesOf, okOf, packVerdict, reason, relationships, reportData, roleText, seedsOf, stamp, type Gathered} from "../lib/reports";
-import {cyStyle, loadCytoscape} from "../lib/cytoscape";
+import {arrange, cyStyle, loadCytoscape} from "../lib/cytoscape";
 import {hashOf, snapshot} from "../lib/network";
 import {Body, Legend} from "./Assistant";
 import {Evidence} from "./Evidence";
@@ -22,8 +22,7 @@ function Snapshot({seeds}: {seeds: Array<{bank: string; account: string}>}) {
     Promise.all([loadCytoscape(), snapshot(seeds, money)]).then(([cytoscape, g]) => {
       if (!live) return;
       cy = cytoscape({container: el, style: cyStyle(), elements: g.els, minZoom: 0.2, maxZoom: 3, boxSelectionEnabled: false});
-      cy.layout({name: "cose", animate: false, padding: 24, nodeRepulsion: () => 3e6}).run();
-      if (cy.zoom() > 1.3) { cy.zoom(1.3); cy.center(); }
+      arrange(cy, undefined);
       cy.on("tap", "node.account", (e: any) => { location.hash = hashOf({account: e.target.id().split(":").slice(2).join(":"), bank: e.target.id().split(":")[1], depth: 1, from: "", to: ""}); });
       setMsg(`Network snapshot from GET /api/v2/graph: ${g.accounts} account(s), ${g.payments} payment(s), depth 1 around each account above.${g.failed ? ` ${g.failed} account(s) could not be loaded.` : ""}`);
     }).catch((e) => { if (live) setMsg(`Network snapshot unavailable: ${reason(e)}`); });

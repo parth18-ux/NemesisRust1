@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 import fixture from "../../fixtures/mule_replay.json";
-import {MAX_SIDE, dotAt, fixturePays, hubOf, ringOf, totalsAt, type Pay} from "../src/lib/ring";
+import {MAX_SIDE, dotAt, fixturePays, hubOf, ringOf, totalsAt, used, type Pay} from "../src/lib/ring";
 
 const pays = fixturePays(fixture as never);
 const paid = fixture.deposits_inr.reduce((a, b) => a + b, 0);
@@ -33,6 +33,14 @@ describe("money ring", () => {
     expect(r.nodes.length).toBe(MAX_SIDE);
     expect(r.hidden).toBe(5);
     expect(totalsAt(r, r.end).paid).toBe(many.reduce((a, p) => a + p.amount, 0)); // the totals keep every payment
+  });
+  it("centres on one of the named accounts, and makes room for a long name", () => {
+    const p = (from: string, to: string, at: number): Pay => ({from, to, amount: 0.1, at});
+    const pays = [p("a", "shop", 0), p("b", "shop", 1), p("a", "shop", 2), p("c", "shop", 3)];
+    expect(hubOf(pays)).toBe("shop");
+    expect(hubOf(pays, new Set(["a", "b"]))).toBe("a");
+    const r = ringOf([p("a", "b", 0)], {hub: "a"})!;
+    expect(used(r, () => "0123456:0123456789")[2]).toBeGreaterThan(used(r, () => "b")[2]);
   });
   it("draws nothing without a payment", () => expect(ringOf([])).toBeNull());
 });
