@@ -1,7 +1,7 @@
 {
   "rust_profile": "release",
   "allow_debug": false,
-  "server_revision": "08c73a85128e500e6c3342d307e04ebcee34338c",
+  "server_revision": "bc60c68a7a2182a464a70ea99d37704befc35bbb",
   "pass": true,
   "fixture_payments": 2000,
   "durable_records": {

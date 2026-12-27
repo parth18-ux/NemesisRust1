@@ -2,10 +2,10 @@
   "what": "ReviewDesk read-endpoint benchmark (docs/decision.md 8ar)",
   "generated_by": "crates/rusetect-server/examples/e2e_bench.rs (e2e_bench read)",
   "generated_at": "2026-11-25T03:23:11Z",
-  "harness_head": "0bce0a1",
+  "harness_head": "d6752fa",
   "revisions": {
-    "main": "2597c5b",
-    "baseline": "015bd0e"
+    "main": "cb44b30",
+    "baseline": "0697164"
   },
   "binaries_sha256": {
     "main": "2dd11c00c3f67ee6d5c383e9bdb188b183a5ec1dc4121369f75881744c4d6e29",

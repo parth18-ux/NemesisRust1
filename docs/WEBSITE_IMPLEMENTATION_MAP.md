@@ -9,7 +9,7 @@ In W8 the app (`assets/app.css`) was restyled to the original site's look descri
 warm white tokens, a light sidebar in the original chrome, the same three fonts; red, amber and green are used for risk
 states only, and the dark theme is the same palette on warm charcoal.
 
-Audit of `main` at `aa9121f` (16 Nov 2026), done before any website change. It covers brief sections 1 and 4: what
+Audit of `main` at `f200667` (16 Nov 2026), done before any website change. It covers brief sections 1 and 4: what
 exists, how it is wired, and what the planned website sections A to I can and cannot show today. Test evidence is in
 `docs/BASELINE_TEST_REPORT.md`; the plan is in `docs/IMPLEMENTATION_ROADMAP.md`.
 

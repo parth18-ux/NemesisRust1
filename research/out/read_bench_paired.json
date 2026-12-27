@@ -6,9 +6,9 @@
  "files": {
   "results/read_bench.json": {
    "candidate_role": "main",
-   "candidate_revision": "2597c5b",
+   "candidate_revision": "cb44b30",
    "reference_role": "baseline",
-   "reference_revision": "015bd0e",
+   "reference_revision": "0697164",
    "stages": {
     "200": {
      "GET /api/v2/alerts/summary": {
@@ -617,9 +617,9 @@
   },
   "results/read_bench_8as.json": {
    "candidate_role": "baseline",
-   "candidate_revision": "6490ff5 (candidate, 8as)",
+   "candidate_revision": "0989cd1 (candidate, 8as)",
    "reference_role": "main",
-   "reference_revision": "8797f37 (origin/main)",
+   "reference_revision": "f48c9af (origin/main)",
    "stages": {
     "200": {
      "GET /api/v2/alerts/summary": {
@@ -1228,9 +1228,9 @@
   },
   "results/read_bench_8as_indexed.json": {
    "candidate_role": "baseline",
-   "candidate_revision": "eea942cc5a453f939eccafd65fcbe275435539d4",
+   "candidate_revision": "b9d6d45f61519c4b6676352ba8a8948459c9c86e",
    "reference_role": "main",
-   "reference_revision": "8797f37711bd7d520f5ad580ce0257b83fa27717",
+   "reference_revision": "f48c9af172828b5737c6c53571af11320bbaf2fe",
    "stages": {
     "200": {
      "GET /api/v2/alerts/summary": {

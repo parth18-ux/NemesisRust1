@@ -1,7 +1,7 @@
 {
   "task": "ML-01 payment artifact baseline and historical source inventory",
   "status": "artifact baseline verified; historical dataset provenance in progress",
-  "reference_commit": "1c7351a4eafd97d17438fa7825170e035aa552fe",
+  "reference_commit": "f48c9af172828b5737c6c53571af11320bbaf2fe",
   "scope": "Checked-in payment scoring and drift artifacts, plus historical pooled-source metadata. The artifact fingerprints pin committed model bytes. Source metadata and row cutoffs come from the archived training report and loader. Each dataset's licence is the one its publisher (or, for ieee, a third party) states for the named source on the checked date. Exact historical input files remain unpinned.",
   "artifacts": {
     "service/models/cascade_config.json": {
