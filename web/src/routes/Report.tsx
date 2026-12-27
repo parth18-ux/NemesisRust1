@@ -1,8 +1,9 @@
 // Benchmark report (/report). Every figure is a fact from src/lib/reportFacts.ts, read from a committed result file at build time;
 // each section ends with the files it came from.
-import type {ReactNode} from "react";
+import {Fragment, type ReactNode} from "react";
 import * as r from "../lib/reportFacts";
 import {collect, fmt, type Fact} from "../lib/facts";
+import {useMedia} from "../components/Ring";
 import {Src} from "../components/Src";
 
 type Kind = "int" | "pct" | "pct2" | "d1" | "d2" | "d3" | "str";
@@ -13,10 +14,9 @@ const Table = ({head, children, label}: {head: string[]; children: ReactNode; la
   <div className="mt"><table aria-label={label}><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>
 );
 const Section = ({id, eyebrow, title, facts, children}: {id: string; eyebrow: string; title: string; facts: unknown; children: ReactNode}) => (
-  <section id={id}>
-    <div className="head"><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div>
-    {children}
-    <p className="note"><Src facts={collect(facts)} list={r.SOURCES} /></p>
+  <section id={id} className="rep-s">
+    <div className="head"><span className="eyebrow">{eyebrow}</span><h2>{title}</h2><p className="note"><Src facts={collect(facts)} list={r.SOURCES} /></p></div>
+    <div className="rep-b">{children}</div>
   </section>
 );
 /** A label and its value, one row of a card. */
@@ -51,31 +51,45 @@ function Evaluation({e, id}: {e: typeof r.evalHI; id: string}) {
   );
 }
 
+/** Every model on the same split as a bar, its length the PR-AUC of the test period: the report's one picture. The table below has the figures. */
+function ModelBars() {
+  const phone = useMedia("(max-width:700px)"), list = r.models, top = list[0].ap.v, row = 22, L = phone ? 170 : 200, W = phone ? 360 : 720, end = phone ? 44 : 64, H = list.length * row, est = list.filter((m) => m.evaluation.v !== "full test set");
+  return (
+    <figure className="hero-r rep-bars">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`PR-AUC of ${list.length} models on the test period, best first: ${list.map((m) => `${m.name} ${fmt.dec(m.ap.v)}`).join(", ")}`}>
+        {list.map((m, i) => <g key={m.name} className={i ? "" : "best"}><text x={L - 12} y={i * row + 15} textAnchor="end">{m.name}{est.includes(m) && " *"}</text>
+          <rect x={L} y={i * row + 4} width={Math.max(1, (m.ap.v / top) * (W - L - end))} height={row - 9} rx={2} /><text className="n" x={L + (m.ap.v / top) * (W - L - end) + 6} y={i * row + 15}>{fmt.dec(m.ap.v)}</text></g>)}
+      </svg>
+      <figcaption><b>PR-AUC, same split for every model.</b> It weighs how many flagged payments are laundering against how much laundering is found. Guessing at random would score about {fmt.dec(r.dataset.testPrevalence.v)}, the share of laundering in the test period.{est.map((m) => <Fragment key={m.name}> * {m.name}: {m.evaluation.v}.</Fragment>)}</figcaption>
+    </figure>);
+}
+
 export default function Report() {
   const d = r.dataset, h = r.hold, a = r.audit, p = r.pilotRun, rd = r.restoreDrill, rb = r.rollbackRun;
   const exceptions = r.models.filter((m) => m.evaluation.v !== "full test set");
   return (
     <>
       <div className="hero">
-        <span className="eyebrow">RuseTect · benchmark report · synthetic data</span>
+        <div><span className="eyebrow">Benchmark report · synthetic data</span>
         <h1>The benchmark, from the result files.</h1>
-        <p className="sub">Committed results of this repository's benchmark and rehearsal scripts. Nothing on this page is typed by hand: each table names the file and key it reads. The data are synthetic ({d.name.v}); none of this shows performance on real banking traffic.</p>
-        <nav className="ctas" aria-label="Sections">
+        <p className="sub">Results of this repository's benchmark and rehearsal scripts. Nothing on this page is typed by hand: each table names the file it reads. The data are synthetic ({d.name.v}); none of this shows performance on real banking traffic.</p>
+        <nav className="rep-toc" aria-label="Sections">
           {[["models", "Models"], ["evaluations", "Full evaluations"], ["holdout", "Holdout"], ["drift", "Drift"], ["load", "Load test"], ["bench", "End-to-end bench"], ["audit", "Live-path audit"], ["rehearsals", "Rehearsals"], ["more", "Other results"]]
-            .map(([id, label]) => <a key={id} className="btn" href={`#${id}`}>{label}</a>)}
-        </nav>
+            .map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+        </nav></div>
+        <ModelBars />
       </div>
 
       <Section id="models" eyebrow="Payment layer" title="Model comparison, one split" facts={[r.models, d]}>
         <p className="lede">{show(d.rows)} payments of {d.name.v}, split {d.split.v}. Every model trains on the same rows, picks its threshold on validation and is scored once on the test period: {show(d.testRows)} payments, {show(d.testPositives)} laundering (prevalence {fmt.pct(d.testPrevalence.v, 2)}). PR-AUC is the headline at that imbalance.</p>
-        <Table label="Model comparison on the test period" head={["Model", "Family", "PR-AUC", "ROC-AUC", "Precision", "Recall", "F1"]}>
-          {r.models.map((m) => <tr key={m.name}><td>{m.name}</td><td>{m.family.v}</td><N f={m.ap} k="d3" /><N f={m.roc} k="d3" /><N f={m.precision} k="d3" /><N f={m.recall} k="d3" /><N f={m.f1} k="d3" /></tr>)}
+        <Table label="Model comparison on the test period" head={["Model", "PR-AUC", "ROC-AUC", "Precision", "Recall", "F1", "Family"]}>
+          {r.models.map((m) => <tr key={m.name}><td>{m.name}</td><N f={m.ap} k="d3" /><N f={m.roc} k="d3" /><N f={m.precision} k="d3" /><N f={m.recall} k="d3" /><N f={m.f1} k="d3" /><td>{m.family.v}</td></tr>)}
         </Table>
         {exceptions.map((m) => <p className="note" key={m.name}>{m.name}: {m.evaluation.v}.</p>)}
       </Section>
 
       <Section id="evaluations" eyebrow="Full evaluations" title="Every payment, in time order, through the live path" facts={[r.evalHI, r.evalLI]}>
-        <p className="lede">Each payment goes through the live engine's past-only account state, the L1 gatekeeper and the L2 average, as the API scores it. The second file was never used for training.</p>
+        <p className="lede">Each payment goes through the live engine's past-only account state, the L1 gatekeeper and the L2 average, as the API scores it. The models train on the first part of each file, by time; the scores are for its last part, which they never saw.</p>
         <div className="stack">
           <Evaluation e={r.evalHI} id="eval-hi" />
           <Evaluation e={r.evalLI} id="eval-li" />
@@ -157,7 +171,7 @@ export default function Report() {
         <p className="note">Adoption rule: {r.retrained.rule.v} Adopted: <Ok ok={r.retrained.adopt.v} />.</p>
       </Section>
 
-      <section id="rehearsals">
+      <section id="rehearsals" className="rep-s wide">
         <div className="head"><span className="eyebrow">Rehearsals</span><h2>Pilot, restore and rollback</h2>
           <p>Results of the shadow-pilot rehearsal, the restore drill and the model rollback rehearsal.</p></div>
         <div className="feat">

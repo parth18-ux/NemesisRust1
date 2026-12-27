@@ -1,7 +1,7 @@
 // Network intelligence (section E): data mapping and filters, kept apart from the components so Vitest can check them.
 // Ported from service/static/assets/js/network.js. Every number shown comes from GET /api/v2/graph or /api/v2/cases;
 // highlights come from the backend's indicators (motif reason codes, ring cases) only, nothing here infers a structure.
-import {isFlagged} from "./alerts";
+import {isFlagged, money} from "./alerts";
 import {api} from "./api";
 
 export type GNode = Record<string, any>;
@@ -142,8 +142,8 @@ export function pairLabels(pays: GEdge[], fmt: (v: number) => string): Map<strin
 }
 
 /** Cytoscape elements for the payments in view: accounts, their banks, held-at links and one edge per payment. */
-export function elements(L: Loaded, v: ReturnType<typeof visible>, fmt: (v: number) => string) {
-  const banks = new Set(v.accts.map((n) => "bank:" + n.bank));
+export function elements(L: Loaded, v: ReturnType<typeof visible>, fmt: (v: number) => string, withBanks = true) {
+  const all = new Set(v.accts.map((n) => "bank:" + n.bank)), banks = withBanks ? all : [];
   const els: any[] = [];
   for (const n of v.accts) {
     const s = stats(L, n.id);
@@ -151,13 +151,59 @@ export function elements(L: Loaded, v: ReturnType<typeof visible>, fmt: (v: numb
       classes: ["account", n.seed && "seed", s.flagged && "flagged", n.indicators.length && "indicator"].filter(Boolean).join(" ")});
   }
   for (const b of banks) els.push({group: "nodes", data: {id: b, label: "bank " + b.slice(5)}, classes: "bank"});
-  for (const n of v.accts) els.push({group: "edges", data: {id: "held:" + n.id, source: n.id, target: "bank:" + n.bank}, classes: "held"});
+  if (withBanks) for (const n of v.accts) els.push({group: "edges", data: {id: "held:" + n.id, source: n.id, target: "bank:" + n.bank}, classes: "held"});
   const labels = pairLabels(v.pays, fmt);
   for (const e of v.pays) {
     els.push({group: "edges", data: {id: e.id, source: e.from, target: e.to, label: labels.get(e.id)},
       classes: ["pay", `b-${e.band}`, e.typologies?.length && "motif"].filter(Boolean).join(" ")});
   }
-  return {els, banks: banks.size};
+  return {els, banks: all.size};
+}
+
+/** What the account did with the money, in one sentence, from the loaded payments. The share is only given for one currency. */
+export function flowLine(L: Loaded, id: string): string {
+  const s = stats(L, id), name = L.nodes.get(id)?.account ?? acctOf(id), cps = [...s.cps.values()];
+  const from = cps.filter((c) => c.received).length, to = cps.filter((c) => c.sent).length;
+  const acc = (n: number) => `${n} account${n === 1 ? "" : "s"}`, sum = (x: Side) => Object.entries(x.amt).map(([c, v]) => money(v, c)).join(" and ");
+  if (!s.in.n && !s.out.n) return `${name} has no payment here`;
+  if (!s.out.n) return `${name} took in ${sum(s.in)} from ${acc(from)} and sent nothing on`;
+  if (!s.in.n) return `${name} sent ${sum(s.out)} to ${acc(to)} and took nothing in`;
+  const [a, ...more] = Object.keys(s.in.amt), one = !more.length && Object.keys(s.out.amt).join() === a && s.in.amt[a] > 0;
+  return `${name} took in ${sum(s.in)} from ${acc(from)} and sent ${one && s.out.amt[a] <= s.in.amt[a] ? `${Math.round((100 * s.out.amt[a]) / s.in.amt[a])}% of it` : sum(s.out)} on to ${acc(to)}`;
+}
+
+export type Pt = {x: number; y: number};
+/**
+ * Places accounts so that money runs one way: payers before the account they pay, payees after it, left to right (top to bottom when
+ * `down`). A column bends towards the centre like the money ring; a long one is split in two so its names stay readable.
+ */
+export function flow(ids: string[], links: Array<{from: string; to: string}>, seed: string | undefined, down = false): Map<string, Pt> {
+  const next = new Map<string, Map<string, number>>(ids.map((i) => [i, new Map()]));
+  for (const e of links) if (e.from !== e.to && next.has(e.from) && next.has(e.to)) { if (!next.get(e.from)!.has(e.to)) next.get(e.from)!.set(e.to, 1); if (!next.get(e.to)!.has(e.from)) next.get(e.to)!.set(e.from, -1); }
+  const level = new Map<string, number>(), degree = (i: string) => next.get(i)!.size;
+  const starts = [...(seed && next.has(seed) ? [seed] : []), ...[...ids].sort((a, b) => degree(b) - degree(a))];
+  for (const s of starts) {
+    if (level.has(s)) continue;
+    level.set(s, 0);
+    for (let q = [s]; q.length;) { const i = q.shift()!; for (const [o, d] of next.get(i)!) if (!level.has(o)) { level.set(o, level.get(i)! + d); q.push(o); } }
+  }
+  const cols = new Map<number, string[]>();
+  for (const i of ids) { const l = level.get(i)!; cols.set(l, [...(cols.get(l) ?? []), i]); }
+  const at = new Map<string, Pt>(), GAP = down ? 56 : 62, STEP = down ? 170 : 250, MAX = down ? 7 : 13;
+  const order = [...cols.keys()].sort((a, b) => a - b), main = new Map<number, number>();
+  const rows = (l: number) => Math.ceil(cols.get(l)!.length / MAX), extra = 84; // each further row of a column
+  let x = 0;
+  for (const l of order) { if (l !== order[0]) x += STEP; if (l < 0) { x += (rows(l) - 1) * extra; main.set(l, x); } else { main.set(l, x); x += (rows(l) - 1) * extra; } }
+  for (const l of order) {
+    const col = cols.get(l)!, k = rows(l), dir = l < 0 ? -1 : 1;
+    if (l === 0 && seed) { const i = col.indexOf(seed); if (i >= 0) { col.splice(i, 1); col.splice(col.length >> 1, 0, seed); } } // the seed in the middle
+    col.forEach((id, i) => {
+      const r = i % k, inRow = Math.ceil((col.length - r) / k), j = Math.floor(i / k), u = inRow > 1 ? (2 * j) / (inRow - 1) - 1 : 0;
+      const a = main.get(l)! + dir * r * extra - (l === 0 ? 0 : dir * u * u * Math.min(90, inRow * 9)), b = u * ((inRow - 1) / 2) * GAP * (k > 1 ? 1.25 : 1) + (r ? GAP * 0.6 : 0);
+      at.set(id, down ? {x: b, y: a} : {x: a, y: b});
+    });
+  }
+  return at;
 }
 
 // ---- mule rings: GET /api/v2/cases, one entry per ring case the engine's L4 linker built

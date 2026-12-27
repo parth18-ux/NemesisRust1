@@ -21,8 +21,12 @@ const results = [];
 async function check(name, fn) {
   if (process.env.ONLY && !name.includes(process.env.ONLY)) return; // ONLY=<text>: run just the checks whose name has it
   const t0 = Date.now();
-  try { await fn(); results.push(["PASS", name, `${Date.now() - t0} ms`]); } catch (e) { results.push(["FAIL", name, e.message.split("\n")[0]]); }
+  try { await fn(); results.push(["PASS", name, `${Date.now() - t0} ms`]); } catch (e) { results.push(["FAIL", name, `${e.message.split("\n")[0]} ${where(e)}`]); }
 }
+// where a check stopped: the line of this file, the page's address and the last requests that got no answer
+let at = () => "";
+const refused = [];
+const where = (e) => `[line ${/smoke\.js:(\d+)/.exec(e.stack)?.[1] ?? "?"}, ${at()}${refused.length ? `, no answer: ${refused.slice(-3).join(", ")}` : ""}]`;
 function assert(c, msg) { if (!c) throw new Error(msg); }
 
 (async () => {
@@ -34,6 +38,17 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   // CSP violations are recorded in the page (the browser also logs them to the console as errors)
   await ctx.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   const page = await ctx.newPage();
+  at = () => page.url();
+  page.on("requestfailed", (r) => refused.push(`${r.url()} ${r.failure()?.errorText}`));
+  // the selects of a list are folded behind its Filters button: open it first, as a person does
+  for (const act of ["selectOption", "fill"]) {
+    const plain = page[act].bind(page);
+    page[act] = async (sel, ...a) => {
+      const id = /^#/.test(sel) && !/>>/.test(sel) && await page.evaluate((q) => document.querySelector(q)?.closest(".fbar-panel[hidden]")?.id, sel);
+      if (id) await page.click(`[data-filters][aria-controls="${id}"]`);
+      return plain(sel, ...a);
+    };
+  }
   const errors = [];
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(e.message));
@@ -105,6 +120,11 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const target = (await src.getAttribute("href")).slice(1);
     assert(await page.locator(`.sources li#${target} code`).textContent() === "results/model_comparison_tabular.json", "sources panel entry");
     assert(await page.locator("#rehearsals .card").count() === 3, "three rehearsal cards");
+    const bars = await page.locator(".rep-bars g").evaluateAll((l) => l.map((g) => [g.querySelector("text").textContent, g.querySelector(".n").textContent, g.querySelector("rect").getBoundingClientRect().width]));
+    const rows = await page.locator("#models tbody tr").evaluateAll((l) => l.map((x) => [x.cells[0].textContent, x.cells[1].textContent]));
+    assert(bars.length === rows.length && bars.every((b, i) => b[0].replace(" *", "") === rows[i][0] && b[1] === rows[i][1] && (!i || b[2] <= bars[i - 1][2])), "the picture shows the table's figures: " + JSON.stringify(bars[0]));
+    const cut = await page.locator(".rep-bars svg").evaluate((s) => [...s.querySelectorAll("text")].filter((t) => { const b = t.getBBox(), v = s.viewBox.baseVal; return b.x < 0 || b.x + b.width > v.width; }).map((t) => t.textContent));
+    assert(!cut.length, "chart labels cut off: " + cut.join(", "));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
   });
@@ -119,8 +139,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(/Scoring cascade: Scored \d/.test(await page.getAttribute("#dash-cascade svg", "aria-label")), "cascade funnel with a text alternative");
     assert(await page.locator("#dash-queue").count() === 1 && await page.locator('#main a[href="#/alerts"]').count() >= 1, "alert queue links to section F");
     assert(await page.locator("#main [style]").count() === 0, "style attributes in the dashboard");
-    assert(await page.locator("text=Model and API health").count() === 1, "health card");
-    assert(await page.locator("text=Detection performance").count() === 1, "detection card");
+    assert(await page.locator("#main >> text=Model and API health").count() === 1, "health card");
+    assert(await page.locator("#main >> text=Detection performance").count() === 1, "detection card");
     assert(await page.locator(".kpi .v.na").count() >= 1, "confirmed fraud shown as not available");
     await page.waitForTimeout(300);
     assert(errors.length === 0, "console errors: " + errors.join(" | "));
@@ -241,6 +261,35 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator("#ops-health tbody tr").count() >= 1, "models_sha256 rows");
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(over <= 0, `page scrolls sideways by ${over}px`);
+  });
+
+  await check("operations: one status line first, then what needs a look, each leading to its details", async () => {
+    const h = await (await page.request.get(BASE + "/api/health")).json();
+    await page.goto(BASE + "/app?now=1#/pilot");
+    await page.waitForSelector("#ops-now .answer-v");
+    const line = () => page.textContent("#ops-now .answer-v"), at = () => page.locator("[data-trouble]").evaluateAll((l) => l.map((x) => x.dataset.trouble));
+    assert(h.ready && !h.durable && (await line()) === "Running, with things to check" && (await at()).includes("pl-latency"), "memory store named: " + await at());
+    await page.locator('[data-trouble="ops-health"] button').click();
+    assert(await page.evaluate(() => document.activeElement.id) === "ops-health", "Details moves to the part");
+    const good = {...h, ready: true, durable: true, drift: "ok", store: {kind: "redis", reachable: true}, signing: {...h.signing, ephemeral: false}, audit: {stored: true, unsaved: 0}};
+    let body = good;
+    const mock = (rt) => (body ? rt.fulfill({json: body}) : rt.fulfill({status: 500, json: {detail: "health down"}}));
+    const fed = async (rt) => { const res = await rt.fetch(), j = await res.json(); await rt.fulfill({response: res, json: rt.request().url().includes("drift") ? {...j, warming_up: false} : {...j, events: [{event_id: "e", latency_ms: 1, received_at: "2026-01-01T00:00:00Z"}]}}); };
+    await page.route("**/api/health", mock);
+    await page.route(/\/api\/v2\/(live|drift)$/, fed);
+    try {
+      const again = async (want) => { await page.click("[data-refresh] button"); await page.waitForFunction((w) => document.querySelector("#ops-now .answer-v")?.textContent === w, want); };
+      await again("Running as planned");
+      assert((await at()).length === 0, "nothing to check");
+      await page.unroute(/\/api\/v2\/(live|drift)$/, fed);
+      body = {...good, audit: {stored: true, unsaved: 2}}; await again("Running, with things to check");
+      await page.locator('[data-trouble="pl-audit"] button').click();
+      assert(await page.evaluate(() => document.activeElement.id) === "pl-audit", "Details moves to the audit log");
+      body = {...good, ready: false}; await again("Not ready");
+      body = null; await again("Status not available");
+      assert((await page.textContent("#ops-now")).includes("health could not be read"), "the failure is named");
+    } finally { await page.unroute("**/api/health", mock); await page.unroute(/\/api\/v2\/(live|drift)$/, fed); }
+    errors.splice(0, errors.length, ...errors.filter((e) => !/status of 500/.test(e))); // the answer made to fail above
   });
 
   await check("operations: the restore's audit counts are shown, with an alert when entries were lost", async () => {
@@ -776,9 +825,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const id = (await anyAlert("&status=open")).at(-1).alert_id;
     await page.goto(BASE + "/app?stale=1#/alerts/" + id);
     await page.waitForSelector(`#who-key option[value="${a.key}"]`, {state: "attached"});
-    await page.selectOption("#who-key", a.key);
     await page.waitForSelector(`#al-drawer h2:has-text("${id}")`);
-    await page.waitForFunction(() => /^as /.test(document.querySelector("#al-triage span.small")?.textContent ?? ""));
+    // the tab may already hold either key: change to the other analyst, then to this one
+    for (const k of [b, a]) {
+      await page.evaluate(() => { document.querySelector("#main").dataset.old = "1"; });
+      await page.selectOption("#who-key", k.key);
+      const on = await (await page.waitForFunction((as) => document.querySelector("#al-triage span.small")?.textContent.startsWith(as) && (document.querySelector("#main").dataset.old ? "old" : "new"), "as " + k.analyst)).jsonValue();
+      if (k === a) assert(on === "new", "the new analyst's name shows only on the section loaded for them");
+      await page.waitForSelector("#main:not([data-old]) #al-triage span.small");
+    }
     const other = await page.request.post(BASE + `/api/v2/alerts/${id}/review`, {headers: {"X-Analyst-Key": b.key, "X-Nonce": "smoke-stale-" + Date.now()}, data: {action: "hold"}});
     assert(other.ok(), "the other analyst's decision: " + other.status());
     const off = (r) => r.abort(), n0 = errors.length;
@@ -916,6 +971,52 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForFunction((ids) => [...document.querySelectorAll("#tx-table [data-txn]")].map((a) => a.dataset.txn).join() === ids, j.transactions.map((t) => t.id).join());
     return j;
   };
+  await check("transactions: the table comes first, the filters stay folded, and each one in use is a chip that can be removed", async () => {
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-table tbody tr a");
+    const at = (q) => page.locator(q).first().evaluate((e) => e.getBoundingClientRect().top);
+    assert(await page.locator("#tx-form .fbar-panel").isHidden() && await at("#tx-table") < await at("#tx-score-form"), "filters folded, table before the scoring form");
+    const total = await page.textContent("#tx-count b");
+    await page.selectOption("#tx-form [name=band]", "verify");
+    await page.click("#tx-form [type=submit]");
+    await page.waitForSelector("#tx-form .fchip");
+    assert(/Band: verify/.test(await page.textContent("#tx-form .fbar-on")) && await page.textContent("#tx-form [data-filters] .cnt") === "1", "the filter in use is named and counted");
+    await page.waitForFunction(() => /match/.test(document.querySelector("#tx-count").textContent));
+    await page.click("#tx-form .fchip");
+    await page.waitForFunction((n) => location.hash === "#/transactions" && document.querySelector("#tx-count b").textContent === n, total);
+  });
+
+  await check("transactions: a payment reads verdict, score on its thresholds, reasons, then a ring drawn from the stored payments", async () => {
+    const id = (await (await page.request.get(BASE + "/api/v2/transactions?account=MULE01&limit=1")).json()).transactions[0].id;
+    await page.goto(BASE + "/app#/transactions/" + id);
+    await page.waitForSelector("#main .money-map .ring .ring-l.on");
+    assert(await page.locator("#main").evaluate((m) => { const e = [".answer-v", ".scale", "#td-x", ".money-map"].map((q) => m.querySelector(q)); return e.every((x, i) => x && (!i || e[i - 1].compareDocumentPosition(x) & 4)); }), "the order of the page");
+    const lines = await page.locator(".money-map .ring .ring-l").count(), rows = await page.locator(".money-map table tbody tr").count();
+    assert(lines > 0 && lines === rows, `one line for each payment in the table: ${lines} and ${rows}`);
+    assert(!/Left in the account/.test(await page.textContent(".money-map")), "stored payments are not called a balance");
+    // a busy account: the list holds the newest payments only and a third account is in most of them
+    const other = (i, to) => ({id: "x" + i, timestamp: "2022-09-10 10:0" + i, from_bank: "0200", from_account: to ? "MULE01" : "COLL01", to_bank: "9", to_account: "SHOP", amount: 100, currency: "Rupee"});
+    await page.route("**/api/v2/transactions?account=*", (rt) => rt.fulfill({json: {total: 5000, transactions: [0, 1, 2, 3, 4, 5].map((i) => other(i, i % 2))}}));
+    await page.reload();
+    await page.waitForSelector(".money-map .ring");
+    const seen = await page.textContent(".money-map");
+    assert(/Stored payments around 0(200:MULE01|300:COLL01)/.test(seen) && /the newest 6 of 5,000 payments of 0200:MULE01/.test(seen), "a requested account is the centre and the cut is named: " + seen.slice(-300));
+    const t = (await (await page.request.get(BASE + "/api/v2/transactions/" + id)).json()).transaction;
+    assert((await page.textContent(".money-map table")).includes(t.amount.toLocaleString("en-US")), "the opened payment is in its own picture");
+    await page.unroute("**/api/v2/transactions?account=*");
+  });
+
+  await check("network: the page says what the money did in one sentence, and the banks are drawn only when asked for", async () => {
+    await page.goto(BASE + "/app#/network?account=MULE01");
+    await page.waitForFunction(() => document.querySelector("#nw-graph")?._cyreg?.cy?.nodes().length > 0 && /In the stored payments, MULE01/.test(document.querySelector("#nw-h").textContent));
+    const banks = () => page.evaluate(() => document.querySelector("#nw-graph")._cyreg.cy.nodes(".bank").length);
+    const box = page.locator("#nw-banks"), before = await box.isChecked();
+    if (!await box.isVisible()) await page.click("[data-filters]");
+    assert((await banks() > 0) === before, "the picture follows the box");
+    await box.click();
+    await page.waitForFunction((b) => (document.querySelector("#nw-graph")._cyreg.cy.nodes(".bank").length > 0) !== b, before);
+  });
+
   await check("transactions: column sort is the server's, sets aria-sort and keeps the focus; Back returns focus to the payment's row", async () => {
     await page.goto(BASE + "/app#/transactions");
     await page.waitForSelector("#tx-table tbody tr a");
@@ -1168,6 +1269,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(JSON.stringify(shown) === JSON.stringify(want), `audit history shows ${shown.length} of ${want.length} entries`);
   });
 
+  await check("investigations: the two steps of a closure are in the head of the case, and the timeline comes before the evidence", async () => {
+    await ws(caseId);
+    const steps = await page.locator(".answer .close-box .stages li").allTextContents();
+    assert(steps.length === 2 && /One person asks/.test(steps[0]) && /A different person decides/.test(steps[1]), "steps " + steps.join(" | "));
+    assert(await page.evaluate(() => !!(document.querySelector("#ws-t").compareDocumentPosition(document.querySelector("#ws-e")) & 4)), "the timeline comes first");
+    const days = await page.locator(".tl.spine .tl-day h3").allTextContents();
+    assert(days.length > 0 && days.every((d) => /^\d{4}-\d\d-\d\d$/.test(d)) && new Set(days).size === days.length, "each day once: " + days.join(", "));
+  });
+
   await check("investigations: an analyst adds a comment (escaped) and takes the case", async () => {
     const me = await who("analyst");
     await ws(caseId);
@@ -1226,6 +1336,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click('[data-do="reject_close"]');
     await page.waitForSelector('[data-act="request_close"]', {timeout: 10000});
     assert((await page.locator(".ws table").last().textContent()).includes("reject close"), "audit: reject close");
+    assert((await page.textContent(".close-box")).includes(`rejected by ${b.name}`), "the refused request stays on show: " + await page.textContent(".close-box"));
   });
 
   await check("assistant: Ask Copilot is offered because /api/v2/ai/status exists, and says AI is not configured on this server", async () => {
@@ -1456,6 +1567,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector("#ai-state");
     assert((await page.textContent("#ai-state")).includes("AI is not configured."), "not configured");
     assert((await page.textContent("#ai-state")).includes("environment variables"), "keys are env variables");
+    assert((await page.textContent("#ai-state .answer-v")) === "Not configured" && (await page.textContent("#ai-state")).includes("Needs AI, so off now"), "the state is the page's answer");
     assert(await page.locator('#main input[type=password], #main input[name*=key i]').count() === 0, "no key input");
     assert((await page.locator('tr[data-provider="anthropic"]').textContent()).includes("not configured"), "provider row");
     assert(await page.locator("#main table").count() >= 2 && (await page.locator("#ai-cap-h").count()) === 1, "capability matrix");
@@ -1931,6 +2043,19 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await genDraft();
     assert(await page.locator(".nr-out .nr-st").count() >= 10, "statements");
   });
+  await check("assistant: the page opens on the draft as a text with its records beside it, and without a case it says what to do", async () => {
+    await page.goto(BASE + `/app?as=1#/assistant/${caseId}`);
+    await page.waitForSelector(".nr-out .nr-st[data-st]"); // no button pressed
+    const at = await page.evaluate(() => [...document.querySelectorAll(".nr-out .nr-st[data-st]")].map((l) => { const t = l.querySelector(".nr-text").getBoundingClientRect(), m = l.querySelector(".nr-m").getBoundingClientRect();
+      return [document.querySelector(".nr-page").clientWidth >= 640 ? m.left >= t.right : m.top >= t.bottom - 1, l.querySelectorAll(".nr-m .src-link").length]; }));
+    assert(at.length >= 10 && at.every(([ok, n]) => ok && n > 0), JSON.stringify(at));
+    await page.route(/\/api\/v2\/investigations\?/, (rt) => rt.fulfill({status: 200, contentType: "application/json", body: '{"investigations":[],"total":0}'}));
+    try {
+      await page.goto(BASE + "/app?as=2#/assistant");
+      await page.waitForSelector(".as-none");
+      assert(await page.locator('.as-none a[href="#/alerts"]').count() === 1 && await page.locator("#as-pick, [data-nr-gen]").count() === 0, "empty page");
+    } finally { await page.unroute(/\/api\/v2\/investigations\?/); }
+  });
 
   const report = async () => { await page.goto(BASE + `/app?r=${Date.now()}#/reports/` + caseId); await page.waitForSelector("#rp-verify", {timeout: 20000}); };
   await check("investigations and reports: an entry an alert_action_void names is labelled voided", async () => {
@@ -1980,6 +2105,21 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     reportVerified = {chain: audit.chain_valid, packs: packs.length};
     assert(await page.locator(`.rp tr:has-text("${acceptedSeq}")`).count() >= 1, "accepted comment in the audit history");
     assert(await page.locator('.rp [data-ev-dl="str"]').count() === packs.length, "STR draft link per alert");
+  });
+
+  await check("reports: the signature state is the first thing read, on the list and on the document", async () => {
+    const top = await page.evaluate(() => { const y = (s) => document.querySelector(s).getBoundingClientRect().top; return [y("#rp-verdict"), y("#rp1")]; });
+    assert(top[0] < top[1], "the state stands above the sections " + top);
+    const v = await page.textContent("#rp-verdict"), ok = await page.locator('[data-pack][data-valid="true"]').count();
+    assert(v.startsWith(reportVerified.chain && ok === reportVerified.packs ? "Signatures verified" : "Not fully verified") && v.includes(`${ok} of ${reportVerified.packs} evidence pack`), v);
+    for (const [valid, words] of [[true, "The chain holds"], [null, "Check not finished"], [false, "The chain is broken"], ["wiped", "The chain is broken"]]) {
+      await page.route("**/api/v2/audit", async (rt) => { const res = await rt.fetch(), j = await res.json(); await rt.fulfill({response: res, json: valid === "wiped" ? {...j, chain_valid: false, total: 0, entries: []} : {...j, chain_valid: valid}}); });
+      try {
+        await page.goto(BASE + `/app?chain=${valid}#/reports`);
+        await page.waitForSelector("#rp-state .answer-v");
+        assert((await page.textContent("#rp-state .answer-v")) === words, `${valid}: ` + await page.textContent("#rp-state"));
+      } finally { await page.unroute("**/api/v2/audit"); }
+    }
   });
 
   await check("reports: a failed verify or audit call shows Not verified with the reason", async () => {
@@ -2105,6 +2245,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert((await page.locator("[data-kp]").count()) === r.key_phrases.length, "phrase chips");
     const t = await page.textContent(".sc-res");
     for (const x of [r.workflow.label, ...r.tactics.map((y) => y.label), ...r.hard_signals.map((y) => y.label), scamModel.meta.trained_on, "no version string", "0101:W7V01"]) assert(t.includes(x), "missing: " + x);
+  });
+  await check("scam: the message and its verdict are read together, and the scale marks the server's risk", async () => {
+    const r = await page.evaluate(() => { const b = (s) => { const x = document.querySelector(s).getBoundingClientRect(); return [x.left, x.top, x.right, x.bottom]; };
+      return {msg: b(".sc-desk > :first-child"), v: b(".sc-verdict"), wide: innerWidth > 900, risk: Number(document.querySelector("#sc-risk").textContent), scale: document.querySelector(".sc-verdict svg.scale")?.getAttribute("aria-label") || ""}; });
+    assert(r.wide ? r.v[0] >= r.msg[2] && r.v[1] < r.msg[3] : r.v[1] >= r.msg[3], "layout " + JSON.stringify(r));
+    assert(Number.isFinite(r.risk) && r.scale.includes(String(r.risk)), "scale: " + JSON.stringify(r));
   });
   await check("scam: the two demo payments after a scored message show the decision and decision_before_lure", async () => {
     for (const [btn, to] of [["#sc-pay-new", null], ["#sc-pay-upi", "upi"]]) {
@@ -2264,6 +2410,20 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const kinds = await page.locator("[data-typing]").evaluateAll((l) => l.map((x) => x.dataset.typing));
     assert(kinds[0] === "match" && kinds[1] === "anomaly", "synthetic owner/impostor: " + kinds);
   });
+  await check("behaviour: the typing rhythm is drawn from the samples against the enrolled range, live while typing", async () => {
+    const art = page.locator(".bh-art svg");
+    const said = await art.getAttribute("aria-label"), pairs = Number(said.match(/over (\d+) letter pairs/)[1]);
+    assert(said.includes("3 enrolled sample(s)") && pairs > 20 && await art.locator(".band").count() === pairs, said);
+    assert(await art.locator(".line").count() === 2 && await art.locator(".line.l-anomaly").count() === 1, "an owner line and an impostor line");
+    const [own, imp] = [...said.matchAll(/(\d+) of \d+ pairs inside/g)].map((m) => Number(m[1]));
+    assert(own > imp, `owner ${own} inside, impostor ${imp}`);
+    assert(await page.locator(".bh-art [style]").count() === 0, "style attributes");
+    await page.click("#bh-reset");
+    assert(await art.locator(".line, .band").count() === 0 && (await art.textContent()).includes("Your rhythm is drawn here"), "a new profile is empty");
+    await page.locator("#bh-type").pressSequentially("the quick", {delay: 40});
+    assert(await art.locator(".line").count() === 1 && await art.locator(".line circle").count() >= 4, "the line grows while typing");
+    await page.click("#bh-reset");
+  });
   await check("behaviour: PRAMAAN, identity and duress show the endpoints' outcomes", async () => {
     await page.click('[data-preset="swap"]');
     const [resp] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/authenticate")), page.click("#bh-pf button[type=submit]")]);
@@ -2411,7 +2571,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(bad.length === 0, bad.join(" || "));
   });
 
-  await check("audit: keyboard: skip link first, visible focus on every stop, drawer traps focus, dialog closes on Escape", async () => {
+  await check("audit: keyboard: skip link first, visible focus on every stop, the alert takes and returns focus, dialog closes on Escape", async () => {
     await page.goto(BASE + "/app?kb=1#/alerts");
     await page.waitForSelector("#al-table tbody [data-open]");
     await page.keyboard.press("Tab");
@@ -2433,8 +2593,16 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.keyboard.press("Enter");
     await page.waitForSelector("#al-drawer");
     assert(await page.evaluate(() => document.activeElement.id === "al-close"), "focus moves into the drawer");
-    for (let i = 0; i < 60; i++) await page.keyboard.press("Tab");
-    assert(await page.evaluate(() => !!document.activeElement.closest("#al-drawer")), "focus stays in the drawer");
+    if (await page.locator('#al-drawer[aria-modal="true"]').count()) { // over the list: Tab stays inside
+      for (let i = 0; i < 60; i++) await page.keyboard.press("Tab");
+      assert(await page.evaluate(() => !!document.activeElement.closest("#al-drawer")), "focus stays in the drawer");
+    } else { // beside the list: both can be reached, and nothing covers the list
+      assert(await page.locator("#scrim").isHidden(), "no scrim beside the list");
+      await page.keyboard.press("Shift+Tab");
+      assert(await page.evaluate(() => !!document.activeElement.closest(".desk-list")), "the list is one step back");
+      await page.keyboard.press("Tab");
+      assert(await page.evaluate(() => !!document.activeElement.closest("#al-drawer")), "and the alert one step on");
+    }
     await page.keyboard.press("Escape");
     assert(await page.locator("#al-drawer").count() === 0 && await page.evaluate(() => !!document.activeElement.closest("#al-table")), "Escape closes and returns focus");
     await page.check("[data-pick]");
@@ -2794,6 +2962,103 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.locator(".drawer-b").evaluate((e) => { e.scrollTop = e.scrollHeight; });
     assert((await seen()).every(Boolean), "still in view after scrolling the details");
     await page.keyboard.press("Escape");
+  });
+
+  await check("alerts: a triage desk: the list stays beside the alert on a desktop, the alert opens over it on a phone", async () => {
+    await page.goto(BASE + "/app?desk=1#/alerts");
+    await page.waitForSelector("#al-table tbody [data-open]");
+    assert(await page.locator("#al-band").isHidden(), "the filters are folded, so the list comes first");
+    const top = await page.evaluate(() => document.querySelector("#al-table tbody tr").getBoundingClientRect().top);
+    assert(top < vh * 0.6, `the first alert is on the first screen (${top})`);
+    await page.selectOption("#al-band", "verify");
+    await page.waitForSelector(".fchip");
+    assert(/1/.test(await page.textContent("[data-filters] .cnt")) && /Band: verify/.test(await page.textContent(".fchip")), "the filter in use is named");
+    await page.click(".fchip");
+    await page.waitForFunction(() => !document.querySelector(".fchip"));
+    await page.locator("#al-table [data-open]").first().click();
+    await page.waitForSelector("#al-drawer .al-lead");
+    assert(/\w{4,}.*\.$/.test((await page.textContent(".al-lead")).trim()), "the reason in plain words");
+    const wide = VIEWPORT === "desktop";
+    assert(await page.locator("#al-drawer.beside").count() === (wide ? 1 : 0), "beside the list only where there is room");
+    if (wide) {
+      const ids = await page.locator("#al-table [data-open]").allTextContents();
+      if (ids.length > 1) { // another alert, with the list still there; what was typed on the first one is kept
+        await page.selectOption("#who-key", {index: 1});
+        await page.goto(BASE + "/app?desk=2#/alerts/" + ids[0]);
+        await page.waitForSelector("#al-review [name=note]:enabled");
+        await page.fill("#al-review [name=note]", "half a note");
+        await page.locator("#al-table [data-open]", {hasText: ids[1]}).click(); await page.waitForSelector(`#al-drawer h2:has-text("${ids[1]}")`);
+        await page.locator("#al-table [data-open]", {hasText: ids[0]}).click(); await page.waitForSelector(`#al-drawer h2:has-text("${ids[0]}")`);
+        assert(await page.inputValue("#al-review [name=note]") === "half a note", "the note is kept");
+        await page.focus("#al-q"); await page.keyboard.press("Escape");
+        assert(await page.locator("#al-drawer").count() === 1, "Escape in the search is not meant for the alert");
+        await page.fill("#al-review [name=note]", ""); await page.focus("#al-close");
+      }
+    }
+    await page.keyboard.press("Escape");
+    assert(await page.locator("#al-drawer").count() === 0, "closed");
+  });
+
+  await check("dashboard: opens with what needs a person now, most urgent first, each with its reason and due time", async () => {
+    await page.goto(BASE + "/app?now=1#/dashboard");
+    await page.waitForSelector("#dash-now .urgent li");
+    const open = (await (await page.request.get(BASE + "/api/v2/dashboard")).json()).alerts.open.value;
+    assert((await page.textContent("#dash-now .answer-v b")).replace(/,/g, "") === String(open), "the open alerts of the server");
+    const li = page.locator("#dash-now .urgent li");
+    assert(await li.count() === Math.min(5, open), "up to five alerts");
+    for (const t of await li.allTextContents()) assert(/A\d{5}/.test(t) && /due/.test(t), t);
+    const size = await page.evaluate(() => { const px = (e) => parseFloat(getComputedStyle(e).fontSize); return {now: px(document.querySelector("#dash-now .answer-v b")), rest: Math.max(...[...document.querySelectorAll(".kpi .v,#main h2")].map(px))}; });
+    assert(size.now > size.rest * 1.5, "the answer is the largest thing on the page: " + JSON.stringify(size));
+    const id = (await li.first().locator("b").first().textContent()).trim();
+    await li.first().locator("a").click();
+    await page.waitForSelector(`#al-drawer h2:has-text("${id}")`);
+    await page.keyboard.press("Escape");
+  });
+
+  await check("menu: the rail folds and is remembered on a desktop; a phone has a bar for the main sections", async () => {
+    await page.goto(BASE + "/app?rail=1#/dashboard");
+    await page.waitForSelector("#dash-now");
+    assert(await page.locator("#nav a svg").count() === 11, "an icon for every section");
+    if (VIEWPORT === "desktop") {
+      const w = () => page.evaluate(() => document.querySelector(".side").getBoundingClientRect().width);
+      assert(await w() > 200, "wide first");
+      await page.click("#rail");
+      assert(await w() < 80, "a narrow rail");
+      await page.reload(); await page.waitForSelector("#dash-now");
+      assert(await w() < 80 && await page.locator('#nav a[href="#/alerts"]').evaluate((e) => /Alerts/.test(e.textContent)), "remembered, and the names stay for a screen reader");
+      await page.click("#rail");
+      assert(await w() > 200, "wide again");
+    }
+    const bar = page.locator(".tabbar");
+    assert(await bar.isVisible() === (VIEWPORT === "phone"), "the bar is for phones");
+    if (VIEWPORT === "phone") {
+      await bar.locator('a[href="#/alerts"]').click();
+      await page.waitForSelector("#al-table");
+      assert(await bar.locator('a[aria-current="page"]').getAttribute("href") === "#/alerts", "marks the section");
+    }
+  });
+
+  await check("landing: a link to a part of the page closes the phone menu and goes there", async () => {
+    await page.goto(BASE + "/");
+    await page.waitForSelector("#layers");
+    if (await page.locator("#menu").isVisible()) await page.click("#menu");
+    await page.click('.side .links a[href="/#layers"]');
+    await page.waitForFunction(() => { const y = document.querySelector("#layers")?.getBoundingClientRect().top; return y > -40 && y < innerHeight / 2; });
+    assert(await page.locator(".nav-scrim").count() === 0 && await page.locator(".work[inert]").count() === 0, "the menu is closed and the page can be used");
+  });
+
+  await check("landing: the money ring comes from the fictional fixture, can be played and read as a table", async () => {
+    await page.goto(BASE + "/?ring=1");
+    await page.waitForSelector(".ring-box svg.ring");
+    const fx = require(path.join(__dirname, "..", "..", "fixtures", "mule_replay.json"));
+    const paid = fx.deposits_inr.reduce((a, b) => a + b, 0).toLocaleString("en-IN");
+    await page.locator('.ring-ctl input[type=range]').evaluate((e) => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(e, e.max); e.dispatchEvent(new Event("input", {bubbles: true})); });
+    assert((await page.textContent(".ring-tot")).includes(paid), `paid in ${paid}: ${await page.textContent(".ring-tot")}`);
+    assert(/fictional/i.test(await page.textContent(".hero")), "labelled as fictional");
+    assert(await page.locator(".ring-box, .hero").locator("table tbody tr").count() === fx.deposits_inr.length * 2, "every payment in the table");
+    await page.click("[data-ring-play]");
+    assert(await page.getAttribute("[data-ring-play]", "aria-label") === "Pause", "plays");
+    await page.click("[data-ring-play]");
   });
 
   await check("states: a failed request says what is missing, shows no stale count, and Retry loads it", async () => {

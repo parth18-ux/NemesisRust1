@@ -1,18 +1,22 @@
-// Section F, Alert management. Live: GET /api/v2/alerts (searched, filtered, sorted and paged by the server, "Load more" takes
+// Section F, Alert management: a triage desk. The list is on the left; the chosen alert, its reason in plain words and the decision are on
+// the right. Where there is no room for both, the alert opens over the list. Live: GET /api/v2/alerts (searched, filtered, sorted and paged by the server, "Load more" takes
 // the next page by offset), the drawer's review, triage, evidence and timeline. The filters, the sort and the
 // number of loaded pages live in the address, so a filtered queue can be shared and Back returns to it.
 // Keeps the DOM ids the old module used (#al-table, #al-q, #al-drawer, ...) so the smoke tests and deep links read the same.
-import {useCallback, useEffect, useRef, useState, type FormEvent} from "react";
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent} from "react";
 import {api, ApiError} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {parseHash, useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
-import {BANDS, COLS, NO_FILTERS, PRIOS, STATES, STATUSES, appendRows, fetchAlert, listPath, nextSort, queueQuery, readQueue, replayMule, toRow, words, type Alert, type Filters, type Queue, type Row, type Sort} from "../lib/alerts";
+import {BANDS, COLS, NO_FILTERS, PRIOS, STATES, STATUSES, appendRows, fetchAlert, listPath, nextSort, money, queueQuery, readQueue, replayMule, toRow, urgentFirst, words, type Alert, type Filters, type Queue, type Row, type Sort} from "../lib/alerts";
 import {createBody, roleBlock, shortTime} from "../lib/cases";
 import {AlertDrawer, Band, NetLink, PrioPill, StatusCell} from "./AlertDrawer";
 import {CaseFields} from "./CasePills";
 import {ErrorState, Loading} from "../components/States";
+import {How} from "../components/Answer";
+import {FilterBar} from "../components/FilterBar";
+import {EmptyArt} from "../components/Ring";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const enc = encodeURIComponent;
@@ -22,6 +26,8 @@ function Pick({id, label, any, value, vals, show = (v) => v, onChange}: {id: str
   return <label className="field">{label}<select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
     <option value="">{any}</option>{value && !vals.includes(value) && <option value={value}>{value} (unknown)</option>}{vals.map((v) => <option key={v} value={v}>{show(v)}</option>)}</select></label>;
 }
+
+const FILTER_NAMES: Partial<Record<keyof Filters, string>> = {band: "Band", status: "Status", state: "Work", prio: "Priority", assignee: "Assignee", demo: "Data"};
 
 function CaseDialog({ids, taken, onClose, onDone}: {ids: string[]; taken: Row[]; onClose: () => void; onDone: () => void}) {
   const dlg = useRef<HTMLDialogElement>(null);
@@ -158,18 +164,27 @@ export default function Alerts() {
   const shown = rows.length;
   const deskEmpty = !f.status && meta.all === 0; // the server counts `all` after its status filter
   const allSel = shown > 0 && rows.every((r) => sel.has(r.id));
+  const first = urgentFirst(rows.map((r) => r.a))[0];
+  // room for the list and the alert side by side: measured, since the menu, the sources and the Copilot all take width
+  const desk = useRef<HTMLDivElement>(null);
+  const [split, setSplit] = useState(false);
+  useLayoutEffect(() => {
+    const e = desk.current!, fit = () => setSplit(e.clientWidth >= 820);
+    fit();
+    const o = new ResizeObserver(fit);
+    o.observe(e);
+    return () => o.disconnect();
+  }, []);
   const taken = (ids: string[]) => rows.filter((r) => r.case && ids.includes(r.id));
 
   return (
-    <section className="card" aria-labelledby="al-h">
-      <div className="card-h"><h2 id="al-h">Alerts</h2>
-        <button className="btn" type="button" id="al-refresh" onClick={reload}>Refresh</button>
-        <button className="btn primary" type="button" id="al-case" disabled={!sel.size || !!noCases} aria-describedby={noCases ? "al-casewhy" : undefined} onClick={() => setDialog([...sel])}>{sel.size ? `Create investigation (${sel.size})` : "Create investigation"}</button></div>
-      {noCases && <p className="small muted" id="al-casewhy">{noCases}</p>}
-      {state === "ready" && meta.demoN > 0 && <div className="banner demo" role="note" id="al-demo"><b>Demonstration data</b><span><span id="al-demo-n">{meta.demoN === meta.total ? `All ${fmt(meta.total)} matching alerts are` : `${fmt(meta.demoN)} of ${fmt(meta.total)} matching alerts are`}</span> marked Demo: opened by
-        demo replays and fictional fixtures through /api/v2/assess on this demo-mode instance, not from a bank's payments. Alerts from the signed webhook are never marked.</span></div>}
-      <div className="toolbar" role="search">
-        <label className="field grow">Search<input id="al-q" type="search" placeholder="Alert, account, transaction, typology, assignee" value={f.q} onChange={(e) => set("q")(e.target.value)} /></label>
+    <section className="desk-page" aria-labelledby="al-h">
+      <h2 id="al-h" className="sr">Alerts</h2>
+      <div role="search"><FilterBar search={<label className="field grow"><span className="sr">Search</span><input id="al-q" type="search" placeholder="Search alert, account, transaction, typology, assignee" value={f.q} onChange={(e) => set("q")(e.target.value)} /></label>}
+        active={(Object.keys(FILTER_NAMES) as Array<keyof Filters>).filter((k) => f[k]).map((k) => ({key: k, label: FILTER_NAMES[k]!, value: k === "demo" ? (f.demo === "true" ? "demo only" : "live only") : words(f[k]), clear: () => set(k)("")}))}
+        clear={query && <button className="btn quiet" type="button" id="al-clear" onClick={() => setQueue({f: NO_FILTERS, sort: {key: "time", dir: -1}, page: 1})}>Clear all</button>}
+        actions={<><button className="btn" type="button" id="al-refresh" onClick={reload}>Refresh</button>
+          <button className="btn primary" type="button" id="al-case" disabled={!sel.size || !!noCases} aria-describedby={noCases ? "al-casewhy" : undefined} onClick={() => setDialog([...sel])}>{sel.size ? `Create investigation (${sel.size})` : "Create investigation"}</button></>}>
         <Pick id="al-band" label="Risk band" any="Any band" value={f.band} vals={BANDS} onChange={set("band")} />
         <Pick id="al-status" label="Decision status" any="Any status" value={f.status} vals={STATUSES} show={words} onChange={set("status")} />
         <Pick id="al-state" label="Work state" any="Any state" value={f.state} vals={STATES} show={words} onChange={set("state")} />
@@ -177,36 +192,40 @@ export default function Alerts() {
         <label className="field">Assignee<select id="al-assignee" value={f.assignee} onChange={(e) => set("assignee")(e.target.value)}>
           <option value="">Any assignee</option><option value="unassigned">Unassigned</option>{[...new Set([...meta.assignees, ...(f.assignee && f.assignee !== "unassigned" ? [f.assignee] : [])])].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
         <Pick id="al-demo-f" label="Data" any="Demo and live" value={f.demo} vals={["true", "false"]} show={(v) => (v === "true" ? "Demo only" : "Live only")} onChange={set("demo")} />
-        {query && <button className="btn" type="button" id="al-clear" onClick={() => setQueue({f: NO_FILTERS, sort: {key: "time", dir: -1}, page: 1})}>Clear</button>}
-      </div>
-      {s.isDemo && state === "ready" && deskEmpty && <div id="al-seedbox" className="banner"><span>No alert yet. Replay the fictional mule fixture (12 victims pay one mule, who forwards to a collector)
-        through <span className="mono">/api/v2/assess</span> to open demonstration alerts.</span><button className="btn primary" type="button" id="al-seed" disabled={!!seeding} onClick={seed}>{seeding || "Load demonstration alerts"}</button></div>}
-      <div className="table-wrap al-table" id="al-table">
+      </FilterBar></div>
+      {noCases && <p className="small muted" id="al-casewhy">{noCases}</p>}
+      {state === "ready" && meta.demoN > 0 && <div className="banner demo" role="note" id="al-demo"><b>Demonstration data</b><span><span id="al-demo-n">{meta.demoN === meta.total ? `All ${fmt(meta.total)} matching alerts are` : `${fmt(meta.demoN)} of ${fmt(meta.total)} matching alerts are`}</span> marked Demo: opened by
+        demo replays and fictional fixtures, not from a bank's payments.</span></div>}
+      {s.isDemo && state === "ready" && deskEmpty && <div id="al-seedbox" className="banner"><span>No alert yet. Replay the fictional mule fixture to open demonstration alerts: 12 victims pay one mule, who forwards the money to a collector.</span>
+        <button className="btn primary" type="button" id="al-seed" disabled={!!seeding} onClick={seed}>{seeding || "Load demonstration alerts"}</button></div>}
+      <div className={`desk ${split ? "split" : ""}`} ref={desk}>
+      <div className="desk-list">
+      <div className="al-table" id="al-table">
         {typeof state === "object" ? <ErrorState what="The alerts could not be loaded." text={state.error} onRetry={reload} /> : state === "loading" ? <Loading rows={8} /> : (
-          <table>
+          <table role="table">
             <caption className="sr">Alerts, {meta.total} matching</caption>
-            <thead><tr><th scope="col"><input type="checkbox" id="al-all" aria-label="Select all loaded alerts" checked={allSel}
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col"><input type="checkbox" id="al-all" aria-label="Select all loaded alerts" checked={allSel}
               onChange={(e) => setSel((x) => { const n = new Set(x); rows.forEach((r) => (e.target.checked ? n.add(r.id) : n.delete(r.id))); return n; })} /></th>
-              {COLS.map(([k, label]) => <th key={k} scope="col" className={k === "score" ? "r" : undefined} aria-sort={sort.key === k ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
-                <button type="button" data-sort={k} onClick={() => setQueue((x) => ({...x, sort: nextSort(x.sort, k), page: 1}))}>{label}</button></th>)}<th scope="col">SLA due (UTC)</th></tr></thead>
-            <tbody>{shown ? rows.map((r) => (
-              <tr key={r.id} className={sel.has(r.id) ? "sel" : undefined} data-id={r.id}>
-                <td data-label="Select"><input type="checkbox" data-pick={r.id} aria-label={`Select ${r.id}`} checked={sel.has(r.id)}
+              {COLS.map(([k, label]) => <th key={k} role="columnheader" scope="col" aria-sort={sort.key === k ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
+                <button type="button" data-sort={k} title={`Sort by ${label.toLowerCase()}`} onClick={() => setQueue((x) => ({...x, sort: nextSort(x.sort, k), page: 1}))}>{label}</button></th>)}<th role="columnheader" scope="col" className="sr">SLA due (UTC)</th></tr></thead>
+            <tbody role="rowgroup">{shown ? rows.map((r) => (
+              <tr key={r.id} role="row" className={`${sel.has(r.id) ? "sel" : ""} ${openId === r.id ? "on" : ""}`} data-id={r.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("a,button,input")) open(r.id, e.currentTarget.querySelector<HTMLElement>("[data-open]")); }}>
+                <td role="cell" className="c-pick"><input type="checkbox" data-pick={r.id} aria-label={`Select ${r.id}`} checked={sel.has(r.id)}
                   onChange={(e) => setSel((x) => { const n = new Set(x); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; })} /></td>
-                <td className="fold" data-label="Alert"><button className="link-btn" type="button" data-open={r.id} onClick={(e) => open(r.id, e.currentTarget)}>{r.id}</button>
+                <td role="cell" className="c-id"><button className="link-btn" type="button" data-open={r.id} aria-current={openId === r.id || undefined} onClick={(e) => open(r.id, e.currentTarget)}>{r.id}</button>
                   {r.a.demo && <> <span className="pill p-demo plain" title="Demonstration data">Demo</span></>}
                   {r.case && <> <a className="pill plain small" title="In investigation" href={`#/investigations/${enc(r.case)}`}>{r.case}</a></>}</td>
-                <td className="r" data-label="Risk"><span className="num">{r.score ?? "n/a"}</span> <Band band={r.band} /></td>
-                <td data-label="Source">{r.source}</td>
-                <td data-label="Typology">{r.typology || <span className="muted">none</span>}</td>
-                <td className="mono fold" data-label="Entity">{r.entity} <NetLink bank={r.a.payment?.to_bank} account={r.a.payment?.to_account} short /></td>
-                <td data-label="Transaction"><a className="mono" href={`#/transactions/${enc(r.txn)}`}>{r.txn}</a></td>
-                <td className="mono" data-label="Time (UTC)">{r.time}</td>
-                <td data-label="Assignee">{r.assignee || <span className="muted">unassigned</span>}</td>
-                <td className="fold" data-label="Status"><StatusCell status={r.status} state={r.state} /></td>
-                <td data-label="Priority"><PrioPill p={r.prio} /></td>
-                <td className="fold" data-label="SLA due (UTC)">{r.slaDue ? <><span className="mono">{shortTime(r.slaDue).replace(" UTC", "")}</span>{r.overdue && <> <span className="pill p-bad">overdue</span></>}</> : <span className="muted">not set</span>}</td></tr>))
-              : <tr><td colSpan={COLS.length + 2} className="empty">{deskEmpty ? "The review desk holds no alert yet." : f.status && !STATUSES.includes(f.status) ? `"${f.status}" is not a decision status, so no alert matches. Choose one from the list.` : "No alert matches these filters."}</td></tr>}</tbody>
+                <td role="cell" className="c-risk"><span className="num" title="Risk, a display score derived from the decision, not a probability">{r.score ?? "n/a"}</span> <Band band={r.band} /></td>
+                <td role="cell" className="sr">{r.source}</td>
+                <td role="cell" className="c-type"><span className="sr">Typology </span>{r.typology || "no typology"}</td>
+                <td role="cell" className="c-ent"><b className="num">{money(r.a.payment?.amount_paid, r.a.payment?.payment_currency)}</b> <span className="mono">{r.payer} to {r.entity}</span> <NetLink bank={r.a.payment?.to_bank} account={r.a.payment?.to_account} short /></td>
+                <td role="cell" className="c-txn"><a className="small" href={`#/transactions/${enc(r.txn)}`} title={`Payment ${r.txn}`}>payment<span className="sr"> {r.txn}</span></a></td>
+                <td role="cell" className="c-time mono">{r.time}</td>
+                <td role="cell" className={r.assignee ? "c-who" : "sr"}>{r.assignee || "unassigned"}</td>
+                <td role="cell" className="c-stat"><StatusCell status={r.status} state={r.state} /></td>
+                <td role="cell" className={r.prio ? "c-prio" : "sr"}>{r.prio ? <PrioPill p={r.prio} /> : "no priority"}</td>
+                <td role="cell" className={r.slaDue ? "c-due" : "sr"}>{r.slaDue ? <>due <span className="mono">{shortTime(r.slaDue)}</span>{r.overdue && <> <span className="pill p-bad">overdue</span></>}</> : "not set"}</td></tr>))
+              : <tr role="row"><td role="cell" colSpan={COLS.length + 2} className="empty">{deskEmpty ? "The review desk holds no alert yet." : f.status && !STATUSES.includes(f.status) ? `"${f.status}" is not a decision status, so no alert matches. Choose one from the list.` : "No alert matches these filters."}</td></tr>}</tbody>
           </table>)}
       </div>
       <div className="pager" id="al-pager" hidden={state !== "ready"}>
@@ -214,12 +233,16 @@ export default function Alerts() {
         <span className="sp">{sel.size} selected</span>
         {next !== null && <button className="btn" type="button" id="al-more" disabled={loadingMore} onClick={loadMore}>{loadingMore ? "Loading…" : "Load more"}</button>}
       </div>
-      <p className="src">Source: GET /api/v2/alerts (the review desk; with Redis also live:alerts; searched, sorted and paged by the server).
-        Risk is the display score derived from the decision, not a probability. Triage changes the workflow fields only; an alert's decision status changes only
-        through review (POST /api/v2/alerts/{"{id}"}/review).</p>
-      {openId && opened && opened.alert_id === openId && (
-        <AlertDrawer key={openId} alert={opened} me={s.whoami} people={s.demoAnalysts.filter((x) => x.role === "analyst" || x.role === "supervisor")} returnTo={opener}
-          onChange={changed} onClose={close} onInvestigate={() => { const id = openId; close(); setSel(new Set([id])); setDialog([id]); }} />)}
+      <How label="About this list"><p>Risk is the display score derived from the decision, not a probability. Triage changes the workflow fields only; an alert's decision status changes only through review.</p></How>
+      <p className="src cap">Source: GET /api/v2/alerts (the review desk; with Redis also live:alerts; searched, sorted and paged by the server); decisions through POST /api/v2/alerts/{"{id}"}/review</p>
+      </div>
+      {openId && opened && opened.alert_id === openId ? (
+        <AlertDrawer key={openId} alert={opened} me={s.whoami} people={s.demoAnalysts.filter((x) => x.role === "analyst" || x.role === "supervisor")} returnTo={opener} beside={split}
+          onChange={changed} onClose={close} onInvestigate={() => { const id = openId; close(); setSel(new Set([id])); setDialog([id]); }} />)
+        : split && state === "ready" && shown > 0 && <div className="desk-none"><EmptyArt />
+          <p className="desk-h">Choose an alert to see why it was raised and decide.</p>
+          {first && <button className="btn" type="button" id="al-first" onClick={(e) => open(first.id, e.currentTarget)}>Start with {first.id}, the most urgent of those loaded</button>}</div>}
+      </div>
       {dialog && <CaseDialog ids={dialog.filter((id) => !taken(dialog).some((r) => r.id === id))} taken={taken(dialog)} onClose={() => setDialog(null)} onDone={() => { setSel(new Set()); reload(); }} />}
     </section>
   );

@@ -47,7 +47,7 @@ describe("no hand-typed metrics in the page source", () => {
     for (const dir of ["web/src/routes/", "web/src/components/"]) {
       for (const f of readdirSync(ROOT + dir)) {
         const text = readFileSync(ROOT + dir + f, "utf8").replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<pre>[\s\S]*?<\/pre>/g, "")
-          .replace(/d="[^"]*"/g, ""); // icon paths
+          .replace(/"M\d[\d\sMmLlHhVvAaCcSsQqZz.,-]*"/g, ""); // icon paths
         expect(text.match(/\b\d+\.\d+\b|\b\d+(\.\d+)?\s?%/g), dir + f).toBeNull();
       }
     }

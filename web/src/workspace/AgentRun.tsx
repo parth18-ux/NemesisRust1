@@ -150,7 +150,7 @@ export default function AgentRun() {
   const tokens = run ? run.usage.input_tokens + run.usage.output_tokens : 0;
   const idle = working || acting;
   return (
-    <section className="card ar" aria-labelledby="ar-h">
+    <section className="ar" aria-labelledby="ar-h">
       <div className="card-h"><h2 id="ar-h">Agent investigation</h2>
         <a className="btn" href={cid ? `#/assistant/${enc(cid)}` : "#/assistant"}>Case narrative</a></div>
       <p className="banner ar-note" id="ar-note" role="note">{READ_ONLY_NOTE}</p>
@@ -158,7 +158,7 @@ export default function AgentRun() {
       {err && <p className="msg err" id="ar-err" role="alert" data-kind={err.kind}>{err.text}</p>}
       {!run && (
         <form className="ar-form" onSubmit={start}>
-          <label className="field" htmlFor="ar-objective">Objective{cid && <> <span className="small muted">for case {cid}</span></>}</label>
+          <label className="field" htmlFor="ar-objective">What should the agent look into?{cid && <> <span className="small muted">for case {cid}</span></>}</label>
           <textarea id="ar-objective" rows={3} maxLength={OBJECTIVE_MAX} value={objective} onChange={(e) => setObjective(e.target.value)}
             placeholder="e.g. Decide whether this alert is authorised push-payment fraud and prepare a case with cited evidence." />
           <div className="row-btns"><button type="submit" className="btn primary" id="ar-start" disabled={!objective.trim() || acting}>Start the run</button>

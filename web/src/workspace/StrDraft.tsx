@@ -23,10 +23,11 @@ export default function StrDraft({id}: {id: string}) {
       <div className="rp-bar no-print"><a href="#/reports">&larr; Reports and evidence</a> <a href={`#/alerts/${enc(id)}`}>Alert {id}</a>
         <span className="sp" /><button className="btn" type="button" id="str-json" onClick={() => saveJson(`str-draft-${String(id).replace(/[^\w.-]/g, "_")}.json`, s)}>Download JSON</button>
         <button className="btn primary" type="button" onClick={() => window.print()}>Print or save as PDF</button></div>
-      <div className="banner nr-banner" role="note"><span className="pill p-warn plain">Draft</span> <b id="str-status">{s.status}</b>{" "}
-        <span className="small">Not filed. Nothing leaves RuseTect from this page.</span></div>
-      <header className="rp-head"><p className="rp-kicker">Suspicious transaction report · alert <span className="mono">{id}</span></p>
-        <h2 id="str-h">STR draft for {id}</h2><p>{s.summary}</p></header>
+      <header className="rp-head">
+        <div><p className="rp-kicker">Suspicious transaction report · alert <span className="mono">{id}</span></p>
+          <h2 id="str-h">STR draft for {id}</h2><p className="rp-lead">{s.summary}</p></div>
+        <div className="rp-seal warn" role="note"><p className="verdict">Not filed</p><p id="str-status">{s.status}</p>
+          <p className="small">Nothing leaves RuseTect from this page.</p></div></header>
       <div className="str-grid">
         <div className="str-main">
           <section className="rp-s" aria-labelledby="str-a"><h3 id="str-a">A. Reporting entity</h3><p>{show(sec.entity)}</p></section>
@@ -42,7 +43,7 @@ export default function StrDraft({id}: {id: string}) {
         </div>
         <aside className="str-side"><section className="rp-s" aria-labelledby="str-f"><h3 id="str-f">F. Attachments and provenance</h3>
           <dl className="kv">{Object.entries(sec.attachments).map(([k, v]) => <Fragment key={k}><dt>{words(k)}</dt><dd className="mono hash">{show(v)}</dd></Fragment>)}</dl>
-          <p className="src">GET /api/v2/alerts/{id}/str · {s.disclaimer}</p></section></aside>
+          <p className="small muted">{s.disclaimer}</p><p className="src cap">Source: GET /api/v2/alerts/{id}/str</p></section></aside>
       </div>
     </article>
   );

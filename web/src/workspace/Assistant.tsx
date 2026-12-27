@@ -3,14 +3,15 @@
 // Each statement shows its type and links to the record it was read from. The analyst edits a text and accepts it as a case
 // comment (POST .../actions, action "comment"), so the acceptance is in the ledger. "Ask Copilot" opens the copilot panel; it shows only when
 // GET /api/v2/ai/status exists and says "AI not configured" when the server says so.
-import {useEffect, useRef, useState, type FormEvent} from "react";
+import {useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode} from "react";
 import {api, ApiError} from "../lib/api";
 import {COMMENT_MAX, NOTICE, TEMPLATE_LABEL, TYPE_LABEL, acceptText, aiStatus, enc, focusSelector, ledgerKey, postAction, sourceLink, statementsOf, words, type AiStatus} from "../lib/cases";
 import {toast} from "../lib/toast";
 import {setOpen} from "../lib/copilot";
 import {useRoute} from "../lib/router";
 import AgentRun from "./AgentRun";
-import {Empty, ErrorState, Loading} from "../components/States";
+import {EmptyArt} from "../components/Ring";
+import {ErrorState, Loading} from "../components/States";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 
@@ -37,21 +38,22 @@ function Sources({caseId, sources}: {caseId: string; sources?: any[]}) {
   })}</span>;
 }
 
+/** One statement: the text reads as prose; what kind of statement it is, and the record it comes from, stand in the margin. */
+const Line = ({kind, badge, text, sources, caseId, id}: {kind: string; badge: ReactNode; text: string; sources?: any[]; caseId: string; id?: string}) => (
+  <li className={`nr-st nr-${kind}`} data-st={id}><p className="nr-text">{text}</p> <div className="nr-m">{badge} <Sources caseId={caseId} sources={sources} /></div></li>);
+
 export function Body({n}: {n: Record<string, any>}) {
-  return <>
+  return <div className="nr-page">
     {(n.sections || []).map((sec: any) => { const st = statementsOf(n, sec.id); return (
       <div className="nr-sec" key={sec.id}><h3>{sec.title}</h3>
-        {st.length ? <ul className="nr-list">{st.map((s: any) => (
-          <li key={s.id} className={`nr-st nr-${s.type}`} data-st={s.id}><TypeBadge t={s.type} /> <span className="nr-text">{s.text}</span> <Sources caseId={n.case_id} sources={s.sources} /></li>))}</ul>
+        {st.length ? <ul className="nr-list">{st.map((s: any) => <Line key={s.id} id={s.id} kind={s.type} badge={<TypeBadge t={s.type} />} text={s.text} sources={s.sources} caseId={n.case_id} />)}</ul>
           : <p className="small muted">{sec.id === "analyst_conclusions" ? "No analyst conclusion recorded yet." : "Nothing in the stored data for this section."}</p>}</div>); })}
-    <div className="nr-sec"><h3>Suggested additional checks</h3><p className="small muted">Chosen by which signals fired.</p>
-      <ul className="nr-list">{(n.suggested_checks || []).map((c: any, i: number) => (
-        <li key={i} className="nr-st"><span className="nb nb-check">Check</span> <span className="nr-text">{c.text}</span> <Sources caseId={n.case_id} sources={c.sources} /></li>))}</ul></div>
+    <div className="nr-sec"><h3>Suggested additional checks</h3>
+      <ul className="nr-list">{(n.suggested_checks || []).map((c: any, i: number) => <Line key={i} kind="check" badge={<span className="nb nb-check">Check</span>} text={c.text} sources={c.sources} caseId={n.case_id} />)}</ul></div>
     <div className="nr-sec"><h3>Open questions</h3>
-      {(n.open_questions || []).length ? <ul className="nr-list">{n.open_questions.map((q: any, i: number) => (
-        <li key={i} className="nr-st"><span className="nb nb-question">Question</span> <span className="nr-text">{q.text}</span> <Sources caseId={n.case_id} sources={q.sources} /></li>))}</ul>
+      {(n.open_questions || []).length ? <ul className="nr-list">{n.open_questions.map((q: any, i: number) => <Line key={i} kind="question" badge={<span className="nb nb-question">Question</span>} text={q.text} sources={q.sources} caseId={n.case_id} />)}</ul>
         : <p className="small muted">None.</p>}</div>
-  </>;
+  </div>;
 }
 
 /** The entry point to the copilot: hidden when the server has no /v2/ai/status, "AI not configured" when it says so. */
@@ -68,7 +70,8 @@ export function AskCopilot() {
   );
 }
 
-export function NarrativePanel({caseId, onAccepted}: {caseId: string; onAccepted?: (inv: any) => void}) {
+/** `auto`: the draft is asked for at once (the assistant page); on the case page it waits for the button. */
+export function NarrativePanel({caseId, onAccepted, auto}: {caseId: string; onAccepted?: (inv: any) => void; auto?: boolean}) {
   const [n, setN] = useState<Record<string, any> | null>(null);
   const [state, setState] = useState<"idle" | "busy" | {error: string}>("idle");
   const [text, setText] = useState("");
@@ -76,16 +79,18 @@ export function NarrativePanel({caseId, onAccepted}: {caseId: string; onAccepted
   const [saving, setSaving] = useState(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  useEffect(() => { setN(null); setState("idle"); setMsg(null); }, [caseId]);
+  const asked = useRef(0);
 
-  const generate = async () => {
+  const generate = useCallback(async () => {
+    const k = ++asked.current, last = () => live.current && k === asked.current; // an answer for another case, or an older one, changes nothing
     setState("busy"); setMsg(null);
     try {
       const d = await api(`/v2/investigations/${enc(caseId)}/narrative`);
-      if (!live.current) return;
+      if (!last()) return;
       setN(d); setText(acceptText(d)); setState("idle");
-    } catch (e) { if (live.current) setState({error: fail(e)}); }
-  };
+    } catch (e) { if (last()) setState({error: fail(e)}); }
+  }, [caseId]);
+  useEffect(() => { asked.current++; setN(null); setState("idle"); setMsg(null); if (auto) generate(); }, [auto, generate]);
   const accept = async (e: FormEvent) => {
     e.preventDefault();
     const t = text.trim();
@@ -107,13 +112,13 @@ export function NarrativePanel({caseId, onAccepted}: {caseId: string; onAccepted
         <span className="pill plain p-info" id="nr-template">{TEMPLATE_LABEL}</span>{" "}
         <span className="small">Built from fixed templates over the stored case data (no language model, no AI). It never blocks or changes a decision.</span></div>
       <div className="row-btns"><button className="btn primary" type="button" data-nr-gen disabled={state === "busy"} onClick={generate}>{n ? "Regenerate draft" : "Generate draft"}</button></div>
-      <div className="nr-out" aria-live="polite">
-        {state === "busy" && <p className="muted small" role="status">Generating the draft from stored data…</p>}
+      <div className="nr-out">
+        <p className={state === "busy" ? "muted small" : "sr"} role="status">{state === "busy" ? "Generating the draft from stored data…" : n && state === "idle" ? "Draft ready." : ""}</p>
         {typeof state === "object" && <p className="msg err" role="alert">{state.error}</p>}
         {n && <>
           <Legend />
           <Body n={n} />
-          <p className="src">GET /api/v2/investigations/{caseId}/narrative · {n.generated_by} ({TEMPLATE_LABEL}) · requires_human_review: {String(n.requires_human_review)} ·
+          <p className="src cap">Source: GET /api/v2/investigations/{caseId}/narrative · {n.generated_by} ({TEMPLATE_LABEL}) · requires_human_review: {String(n.requires_human_review)} ·
             digest <span className="mono">{String(n.digest).slice(0, 16)}…</span> · optional LLM rephrasing: {n.llm_rephrase?.enabled ? "enabled" : "not enabled"}.</p>
           <form className="nr-accept" onSubmit={accept}>
             <label className="field">Edit before accepting (saved as a case comment, at most {COMMENT_MAX} characters)
@@ -147,19 +152,26 @@ function Narrative() {
   if (list === null) return <Loading rows={4} />;
   if (!Array.isArray(list)) return <ErrorState what="The investigations could not be loaded." text={list.error} />;
   const id = route.params[0] || route.query.get("case") || list[0]?.case_id || "";
+  const agent = <a className="btn" id="as-agent" href={`#/assistant?view=agent${id ? `&case=${enc(id)}` : ""}`}>Agent investigation</a>;
+  if (!list.length) return (
+    <section className="quiet as-none" aria-labelledby="as-h"><EmptyArt /><h2 className="verdict" id="as-h">No case to write about yet</h2>
+      <p>Open an investigation from an alert. Its draft narrative then appears here, with every statement linked to its record.</p>
+      <div className="row-btns"><a className="btn primary" href="#/alerts">Open alert management</a>{agent}</div><AskCopilot /></section>);
+  const c = list.find((x) => x.case_id === id);
   return (
-    <section className="card" aria-labelledby="as-h">
-      <div className="card-h"><h2 id="as-h">Case narrative</h2>
-        {id && <><a className="btn" href={`#/investigations/${enc(id)}`}>Open the case workspace</a> <a className="btn" href={`#/reports/${enc(id)}`}>Report</a></>}
-        <a className="btn" id="as-agent" href={`#/assistant?view=agent${id ? `&case=${enc(id)}` : ""}`}>Agent investigation</a></div>
-      <p className="small">A draft narrative of one investigation, generated from fixed templates (template v1), not by an AI model. Every statement is typed (fact, model output, rule finding,
-        interpretation, analyst conclusion) and links to the stored record it was read from.</p>
-      <AskCopilot />
-      {list.length ? <label className="field">Investigation
-        <select id="as-pick" value={id} onChange={(e) => { location.hash = "#/assistant/" + enc(e.target.value); }}>
-          {list.map((c) => <option key={c.case_id} value={c.case_id}>{c.case_id} · {c.title} ({words(c.status)})</option>)}</select></label>
-        : <Empty action={<a className="btn" href="#/alerts">Open alert management</a>}>No investigation yet. Open one from an alert first.</Empty>}
-      {id && <NarrativePanel caseId={id} />}
-    </section>
+    <div className="as-desk">
+      <aside className="as-side" aria-label="Case and tools">
+        <label className="field">Investigation
+          <select id="as-pick" value={id} onChange={(e) => { location.hash = "#/assistant/" + enc(e.target.value); }}>
+            {!c && <option value={id}>{id}</option>}{list.map((x) => <option key={x.case_id} value={x.case_id}>{x.case_id} · {x.title} ({words(x.status)})</option>)}</select></label>
+        <div className="row-btns"><a className="btn" href={`#/investigations/${enc(id)}`}>Open the case workspace</a><a className="btn" href={`#/reports/${enc(id)}`}>Report</a>{agent}</div>
+        <AskCopilot />
+      </aside>
+      <section className="as-doc" aria-labelledby="as-h">
+        <p className="rp-kicker">Case narrative · <span className="mono">{id}</span></p>
+        <h2 id="as-h">{c?.title ?? id}</h2>
+        <NarrativePanel caseId={id} auto />
+      </section>
+    </div>
   );
 }

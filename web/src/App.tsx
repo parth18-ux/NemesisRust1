@@ -1,63 +1,61 @@
-// Shell: skip link, the left nav, the workspace with the instance health chips, the sources panel, and the toast live region.
+// The landing page (/) and the benchmark report (/report): the site's menu, the page and the sources panel, shut until a citation or the
+// Sources button opens it. The workspace (/app) has its own shell, with the same menu.
 import {useEffect, useRef, type ComponentType} from "react";
 import {useRoute} from "./lib/router";
-import {loadSession} from "./lib/session";
+import {loadSession, session} from "./lib/session";
 import {useStore} from "./lib/store";
 import {toastText} from "./lib/toast";
-import {theme, flipTheme} from "./lib/theme";
-import {Sources} from "./components/Sources";
+import {Brand, MenuButton, Side, SkipLink, TabBar, ThemeButton, useMenu} from "./components/Shell";
+import {SourcesPanel, SourcesToggle, useSources} from "./components/SourcesPanel";
 import {Chips} from "./components/Chips";
 import Landing from "./routes/Landing";
 import Report from "./routes/Report";
+import * as landingFacts from "./lib/facts";
 import * as reportFacts from "./lib/reportFacts";
 
-const ROUTES: Record<string, {name: string; Page: ComponentType}> = {"": {name: "Overview", Page: Landing}};
+type Page = {id: string; name: string; Page: ComponentType; sources: string[]; facts: unknown; live: string};
+const data = (mod: object) => Object.values(mod).filter((v) => typeof v !== "function");
+const OVERVIEW: Page = {id: "overview", name: "Overview", Page: Landing, sources: landingFacts.SOURCES, facts: data(landingFacts), live: "GET /api/v2/model-card, GET /api/health"};
 // Pages with their own path (the server serves this one app for each); the rest of the app routes by hash.
-const PATHS: Record<string, {name: string; Page: ComponentType}> = {"/report": {name: "Benchmark report", Page: Report}};
+const PATHS: Record<string, Page> = {"/report": {id: "report", name: "Benchmark report", Page: Report, sources: reportFacts.SOURCES, facts: data(reportFacts), live: "GET /api/health"}};
 export default function App() {
   const route = useRoute();
-  const t = useStore(theme);
-  const msg = useStore(toastText);
+  const msg = useStore(toastText), {isDemo} = useStore(session);
   const main = useRef<HTMLElement>(null);
+  const menu = useMenu(route, main);
+  const r = PATHS[location.pathname] ?? (route.id === "" ? OVERVIEW : null);
+  const src = useSources({sources: r?.sources}, r?.id ?? "", false);
   useEffect(() => { loadSession(); }, []);
-  const onPath = PATHS[location.pathname];
-  const r = onPath ?? ROUTES[route.id];
-  useEffect(() => { document.title = r && (onPath || route.id) ? `${r.name} · RuseTect` : "RuseTect"; }, [r, route.id, onPath]);
+  useEffect(() => { document.title = r === OVERVIEW ? "RuseTect" : `${r?.name ?? "Page not found"} · RuseTect`; }, [r]);
+  // a link to a part of the page (/#layers) is followed once the page is drawn
+  useEffect(() => { if (/^#[\w-]+$/.test(location.hash)) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, []);
 
   return (
     <>
-      <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); main.current?.focus(); main.current?.scrollIntoView(); }}>Skip to content</a>
+      <SkipLink main={main} />
       <header className="top">
-        <a className="brand" href="/">RuseTect</a>
-        <span className="crumbs">{r?.name ?? "Not found"}</span>
-        <button type="button" className="btn" id="theme" onClick={flipTheme}>
-          {t === "dark" ? "Light theme" : "Dark theme"}</button>
+        <MenuButton menu={menu} /><Brand />
+        <div className="top-end">
+          {isDemo && <span className="pill p-demo plain" data-chip="demo" title="Demonstration data: this server runs in demo mode">Demo data</span>}
+          {r && <SourcesToggle src={src} />}
+          <ThemeButton />
+        </div>
       </header>
-      <div className="shell">
-        <aside className="side">
-          <nav aria-label="Site">
-            <span className="group">Overview</span>
-            <a href="/#/" aria-current={!onPath && route.id === "" ? "page" : undefined}>Overview</a>
-            <span className="group">Work</span>
-            <a href="/app">Workspace</a>
-            <span className="group">Reference</span>
-            <a href="/report" aria-current={onPath ? "page" : undefined}>Benchmark report</a>
-            <a href="/docs">API docs</a>
-          </nav>
-          <p className="side-foot">Decision support for analysts. Nothing here blocks a payment on its own.</p>
-        </aside>
-        <div className="work">
+      <div className={`shell ${src.open ? "with-sources" : ""}`}>
+        <Side menu={menu} current={r?.id ?? ""} app="/app" />
+        <div className="work" inert={menu.open}>
           <main id="main" tabIndex={-1} ref={main}>
-            <div className="chips" role="group" aria-label="Instance status"><Chips /></div>
-            {r ? <r.Page /> : <section><h1>Page not found</h1><p><a href="#/">Back to the overview</a></p></section>}
+            {r ? <r.Page /> : <section><h1>Page not found</h1><p><a href="/">Back to the overview</a></p></section>}
           </main>
           <footer>
+            <div className="chips" role="group" aria-label="Instance status"><Chips /></div>
             <span>RuseTect · a research project by Parth Sharma</span>
             <span>Data: IBM AMLworld (synthetic), Feedzai BAF (synthetic). Scam messages are curated synthetic templates. Real deployment needs retraining and validation on a bank's own data.</span>
           </footer>
         </div>
-        {onPath ? <Sources mod={reportFacts} list={reportFacts.SOURCES} /> : <Sources />}
+        {r && <SourcesPanel src={src} files={r.sources} facts={r.facts} live={r.live} />}
       </div>
+      <TabBar current="" app="/app" />
       <div className="toast" role="status" aria-live="polite">{msg}</div>
     </>
   );

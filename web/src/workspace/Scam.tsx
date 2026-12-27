@@ -4,7 +4,7 @@
 // consortium ledger (GET /v2/consortium, POST /check and /publish). The model card figures are live from GET /api/v2/message-model,
 // which serves results/message_model_eval.json; the sanctions and payee thresholds are imported from results/ and captioned.
 // Keeps the DOM ids the old module used (#sc-form, #sc-input, #sc-go, #sc-htable, ...). Server text is rendered as text only.
-import {useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode} from "react";
+import {Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode} from "react";
 import {api, ApiError, pages} from "../lib/api";
 import {useRoute} from "../lib/router";
 import {toast} from "../lib/toast";
@@ -13,6 +13,8 @@ import {nowStamp} from "../lib/transactions";
 import {SCAM_SOURCES, payeeV2, sanctionsV2, thresholds} from "../lib/scamFacts";
 import {Src} from "../components/Src";
 import {ErrorState, Loading} from "../components/States";
+import {How} from "../components/Answer";
+import {Scale} from "../components/Scale";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const enc = encodeURIComponent;
@@ -56,48 +58,59 @@ function PayAfter({r, sent}: {r: any; sent: Sent}) {
           {o.before && <> (payment model alone: <span data-pay-before>{o.before}</span>)</>}
           {o.lure.map((l) => <div key={l} className="small">{l}</div>)}
           {o.prompt && <div className="small"><i>{o.prompt}</i></div>}</div>}
-      </> : <p className="small muted">Give a payer bank and account above and check the message again to try a payment from that payer.</p>}
+      </> : <p className="small muted">Give a payer bank and account in the form below and check the message again to try a payment from that payer.</p>}
     </div>);
 }
 
+const VERDICT: Record<string, string> = {high: "Reads like a scam", caution: "Treat with caution", safe: "Low scam risk"};
+const TONES = ["allow", "hold", "block"];
+
+/** The message in the middle with the model's phrases marked, and the verdict beside it. */
 function Result({r, sent, model}: {r: any; sent: Sent; model: Model}) {
+  const head = useRef<HTMLHeadingElement>(null);
+  useEffect(() => head.current?.focus(), [r]);
   const hl = highlight(sent.text, r.key_phrases);
   const ents = Object.entries<any>(r.entities || {}).filter(([, v]) => Array.isArray(v) && v.length);
   const watch = r.band !== "safe" && ["upi_ids", "phones", "accounts"].some((k) => (r.entities?.[k] || []).length);
-  const phrases: string[] = r.key_phrases || [];
+  const phrases: string[] = r.key_phrases || [], signals: any[] = r.hard_signals || [];
   return (
     <div className="sc-res" data-result={r.band}>
-      <div className="sc-head"><BandPill band={r.band} />
-        <span className="kpi-mini"><b className="mono" id="sc-risk">{fixed(r.risk, 4)}</b> risk</span>
-        <span className="kpi-mini"><b className="mono">{fixed(r.model_risk, 4)}</b> model probability</span>
-        <span className="small muted">message <span className="mono">{r.message_id ?? "n/a"}</span> · channel {r.channel}</span></div>
-      <p className="small"><b>Recommended action (backend):</b> {r.action}</p>
-      <div className="sect"><h3>Text with the model's key phrases</h3>
-        <p className="sc-text" id="sc-text">{hl.segs.map((s, i) => (s.mark ? <mark key={i} className="kp">{s.text}</mark> : s.text))}</p>
-        {phrases.length ? <>
-          <p className="small">Key phrases returned by the model (largest positive contributions):{" "}
-            {phrases.map((p) => <span key={p}><span className={`pill plain ${hl.found.has(p) ? "p-warn" : ""}`} data-kp={p}>{p}</span>{" "}</span>)}</p>
-          {phrases.some((p) => !hl.found.has(p)) && <p className="small muted">Unmarked phrases are the model's normalised n-grams (for example amounts become "₹ amount") and do not occur literally in the text.</p>}
-        </> : <p className="small muted">The model returned no key phrases (it returns them only for caution and high bands).</p>}</div>
-      <div className="sect"><h3>Evidence</h3><dl className="kv">
-        <dt>Workflow</dt><dd>{r.workflow ? <><b>{r.workflow.label}</b> ({r.workflow.matches} pattern matches): {r.workflow.description}</> : <span className="muted">none matched{r.band === "safe" ? " (not reported for the safe band)" : ""}</span>}
-          {(r.other_workflows || []).length > 0 && <><br /><span className="small">Also resembles: {r.other_workflows.map((w: any) => w.label).join(", ")}</span></>}</dd>
-        <dt>Tactics</dt><dd>{(r.tactics || []).length ? r.tactics.map((t: any) => <span key={t.label}><span className="pill p-info plain">{t.label}</span>{" "}</span>) : <span className="muted">none</span>}</dd>
-        <dt>Rule signals</dt><dd>{(r.hard_signals || []).length ? <ul className="sc-ul">{r.hard_signals.map((h: any) => <li key={h.label}>{h.label}</li>)}</ul> : <span className="muted">none</span>}
-          <span className="small muted">A rule signal lifts the risk to at least the caution threshold.</span></dd>
-        <dt>Entities</dt><dd>{ents.length ? ents.map(([k, v]) => <span key={k}><span className="small">{words(k)}: <span className="mono">{v.join(", ")}</span></span><br /></span>) : <span className="muted">none</span>}</dd>
-        <dt>Model</dt><dd>{model ? <>{model.meta?.model ?? "n/a"}; trained on {model.meta?.trained_on ?? "n/a"}. Thresholds: caution {model.thresholds?.caution}, high {model.thresholds?.high}.{" "}
-          <span className="small muted">The backend publishes no version string for this model.</span></> : <span className="muted">model description not available (GET /api/v2/messages was refused)</span>}</dd>
-      </dl></div>
-      <div className="sect"><h3>Lure fusion</h3>
-        <p className="small"><b>Customer warning:</b> {r.alert?.notify ? "pushed" : "not pushed"}: {r.alert?.reason ?? "n/a"}.</p>
-        {r.alert?.message && <p className="msg ok small">{r.alert.message}</p>}
-        {r.band === "safe" ? <p className="small muted">A safe message is not remembered for later payments.</p> : (
-          <ul className="sc-ul small">
-            {sent.account ? <li>Linked to payer <span className="mono">{sent.bank}:{sent.account}</span>: a later payment by this payer to a new payee, inside the lure memory's look-back window, is raised to at least a step-up and carries the reason "{LURE_FEATURES[0]}".</li>
-              : <li>No payer account given, so no payment of a customer is linked to this message.</li>}
-            {watch ? <li>Its UPI ids, phone numbers and account numbers joined the payee watchlist: a payment to one of them inside the look-back window is raised to at least an analyst hold and carries the reason "{LURE_FEATURES[1]}".</li>
-              : <li>No payee identifier in the text, so nothing joined the payee watchlist.</li>}</ul>)}
+      <div className="sc-desk">
+        <figure className="sc-msg">
+          <figcaption>Text with the model's key phrases <span className="small muted">message <span className="mono">{r.message_id ?? "n/a"}</span>, {r.channel}</span></figcaption>
+          <p className="sc-text" id="sc-text">{hl.segs.map((s, i) => (s.mark ? <mark key={i} className="kp">{s.text}</mark> : s.text))}</p>
+          {phrases.length ? <>
+            <p className="small">What weighed most:{" "}{phrases.map((p) => <span key={p}><span className={`pill plain ${hl.found.has(p) ? "p-warn" : ""}`} data-kp={p}>{p}</span>{" "}</span>)}</p>
+            <How label="About these phrases"><p>Key phrases are the largest positive contributions of the model.{phrases.some((p) => !hl.found.has(p)) && ' Unmarked phrases are its normalised n-grams (for example amounts become "₹ amount") and do not occur literally in the text.'}</p></How>
+          </> : <p className="small muted">The model returned no key phrases (it returns them only for caution and high bands).</p>}
+        </figure>
+        <div className="sc-verdict">
+          <h2 className="verdict" tabIndex={-1} ref={head}>{VERDICT[r.band] ?? "Verdict not available"}</h2>
+          <p><BandPill band={r.band} /> <span className="kpi-mini"><b className="mono" id="sc-risk">{fixed(r.risk, 4)}</b> risk</span> <span className="kpi-mini"><b className="mono">{fixed(r.model_risk, 4)}</b> model probability</span></p>
+          <Scale score={r.risk} marks={[["caution", model?.thresholds?.caution], ["high", model?.thresholds?.high]]} tones={TONES} />
+          {signals.length > 0 && <p className="small">Rule signals raise the band on their own, so it can stand above the place of the score on the scale.</p>}
+          <p><b>What the server advises:</b> {r.action}</p>
+          {signals.length > 0 && <><h3>Rule signals</h3><ul className="sc-ul">{signals.map((h: any) => <li key={h.label}>{h.label}</li>)}</ul></>}
+          {(r.tactics || []).length > 0 && <><h3>Tactics</h3><p>{r.tactics.map((t: any) => <span key={t.label}><span className="pill plain">{t.label}</span>{" "}</span>)}</p></>}
+          {r.workflow && <p><b>{r.workflow.label}</b> ({r.workflow.matches} pattern matches): {r.workflow.description}{(r.other_workflows || []).length > 0 && <span className="small muted"> Also resembles: {r.other_workflows.map((w: any) => w.label).join(", ")}.</span>}</p>}
+          {!r.workflow && <p className="small muted">No known scam workflow matched{r.band === "safe" ? " (not reported for the safe band)" : ""}.</p>}
+        </div>
+      </div>
+      <div className="grid cols-eq">
+        <div className="sect"><h3>What happens next</h3>
+          <p className="small"><b>Customer warning:</b> {r.alert?.notify ? "pushed" : "not pushed"}: {r.alert?.reason ?? "n/a"}.</p>
+          {r.alert?.message && <p className="msg ok small">{r.alert.message}</p>}
+          {r.band === "safe" ? <p className="small muted">A safe message is not remembered for later payments.</p> : (
+            <ul className="sc-ul small">
+              {sent.account ? <li>Linked to payer <span className="mono">{sent.bank}:{sent.account}</span>: a later payment by this payer to a new payee, inside the lure memory's look-back window, is raised to at least a step-up and carries the reason "{LURE_FEATURES[0]}".</li>
+                : <li>No payer account given, so no payment of a customer is linked to this message.</li>}
+              {watch ? <li>Its UPI ids, phone numbers and account numbers joined the payee watchlist: a payment to one of them inside the look-back window is raised to at least an analyst hold and carries the reason "{LURE_FEATURES[1]}".</li>
+                : <li>No payee identifier in the text, so nothing joined the payee watchlist.</li>}</ul>)}
+        </div>
+        <div className="sect"><h3>Found in the text</h3>
+          <dl className="kv">{ents.length ? ents.map(([k, v]) => <Fragment key={k}><dt>{words(k)}</dt><dd className="mono">{v.join(", ")}</dd></Fragment>) : <><dt>Entities</dt><dd className="muted">none</dd></>}</dl>
+          <How><p>A rule signal lifts the risk to at least the caution threshold.</p>
+            <p>{model ? <>Model: {model.meta?.model ?? "n/a"}; trained on {model.meta?.trained_on ?? "n/a"}. Thresholds: caution {model.thresholds?.caution}, high {model.thresholds?.high}. The backend publishes no version string for this model.</> : "The model description is not available (GET /api/v2/messages was refused)."}</p></How></div>
       </div>
       <PayAfter r={r} sent={sent} />
     </div>
@@ -115,30 +128,38 @@ function CheckMessage({model, onScored}: {model: Model; onScored: () => void}) {
     const s: Sent = {text: String(f.get("text") || ""), channel: String(f.get("channel")), bank: String(f.get("bank") || "").trim(), account: String(f.get("account") || "").trim()};
     const m = messageBody(s);
     if ("error" in m) { setProblem(m.error); return; }
-    setProblem(""); setSent(s);
-    a.run(async () => { const r = await api("/v2/message", {method: "POST", body: m.body}); onScored(); return r; });
+    setProblem("");
+    a.run(async () => { const r = await api("/v2/message", {method: "POST", body: m.body}); setSent(s); onScored(); return r; });
   };
+  const done = !!(a.out && sent);
   return (
-    <Card id="sc-check" title="Check a message">
-      <p className="small">Scored by the served scam-message model (POST /api/v2/message). Submit only text you are allowed to share: it is sent to this server only, and a redacted copy is kept in this server's message history.</p>
-      <form id="sc-form" className="form" onSubmit={submit} noValidate>
-        <label className="field full">Message or call transcript (1 to 5,000 characters)
-          <textarea name="text" id="sc-input" rows={5} maxLength={5000} value={text} onChange={(e) => setText(e.target.value)} /></label>
-        <label className="field">Channel<select name="channel">{CHANNELS.map((c) => <option key={c}>{c}</option>)}</select></label>
-        <span />
-        <label className="field">Payer bank (needed with an account)<input type="text" name="bank" maxLength={64} autoComplete="off" /></label>
-        <label className="field">Payer account (optional: links the message to this payer's later payments)<input type="text" name="account" maxLength={64} autoComplete="off" /></label>
-        <div className="row-btns full"><button className="btn primary" type="submit" id="sc-go" disabled={a.busy}>Check message</button>
-          <button className="btn" type="button" data-sample="scam" onClick={() => setText(SAMPLES.scam)}>Example: scam</button>
-          <button className="btn" type="button" data-sample="benign" onClick={() => setText(SAMPLES.benign)}>Example: benign</button></div>
-      </form>
-      <div id="sc-out" aria-live="polite">
+    <section className={`sc-check ${done ? "done" : ""}`} id="sc-check" aria-labelledby="sc-check-h">
+      <div id="sc-out">
+        {done && <Result r={a.out} sent={sent!} model={model} />}
         {a.busy && <p className="muted small" role="status">Scoring…</p>}
         {problem && <Err text={problem} />}
         {a.err && <Err text={`Not scored: ${a.err}`} />}
-        {a.out && sent && <Result r={a.out} sent={sent} model={model} />}
       </div>
-    </Card>
+      <div className="sc-desk">
+        <form id="sc-form" className="form" onSubmit={submit} noValidate>
+          <h2 id="sc-check-h" className="full">{done ? "Check another message" : "Is this message a scam?"}</h2>
+          <label className="field full"><span className="sr">Message or call transcript (1 to 5,000 characters)</span>
+            <textarea name="text" id="sc-input" rows={done ? 3 : 6} maxLength={5000} value={text} placeholder="Paste a message or a call transcript, at most 5,000 characters" onChange={(e) => setText(e.target.value)} /></label>
+          <div className="row-btns full"><button className="btn primary" type="submit" id="sc-go" disabled={a.busy}>Check message</button>
+            <button className="btn" type="button" data-sample="scam" onClick={() => setText(SAMPLES.scam)}>Example: scam</button>
+            <button className="btn" type="button" data-sample="benign" onClick={() => setText(SAMPLES.benign)}>Example: benign</button></div>
+          <label className="field">Channel<select name="channel">{CHANNELS.map((c) => <option key={c}>{c}</option>)}</select></label>
+          <span />
+          <label className="field">Payer bank (needed with an account)<input type="text" name="bank" maxLength={64} autoComplete="off" /></label>
+          <label className="field">Payer account (optional, links later payments)<input type="text" name="account" maxLength={64} autoComplete="off" /></label>
+        </form>
+        <div className="sc-verdict">
+          {!done && <><p className="verdict muted">The verdict appears here</p>
+            <Scale marks={[["caution", model?.thresholds?.caution ?? thresholds.caution.v], ["high", model?.thresholds?.high ?? thresholds.high.v]]} tones={TONES} /></>}
+          <p className="small muted">Submit only text you are allowed to share: it is sent to this server only, and a redacted copy is kept in this server's message history.</p>
+          <p className="src cap">Source: POST /api/v2/message (the served scam-message model)</p></div>
+      </div>
+    </section>
   );
 }
 
@@ -147,7 +168,7 @@ function ModelCard() {
   const load = useCallback(() => { setErr(""); api("/v2/message-model").then(setC, (e) => setErr(fail(e))); }, []);
   useEffect(load, [load]);
   return (
-    <Card id="sc-card" title="Model card">
+    <Card id="sc-card" title="How good the model is">
       {err ? <ErrorState what="The model card could not be loaded." text={err} onRetry={load} /> : !c ? <Loading /> : <>
         <p className="small">{c.task ?? ""}</p>
         <p className="banner demo small" role="note">{c.data?.note ?? "No data note in the evaluation file."}</p>
@@ -159,7 +180,8 @@ function ModelCard() {
           <tbody>{cardRows(c).map((r) => <tr key={r.set}><th scope="row">{r.set === "india" ? "Indian (synthetic)" : "UCI SMS (real)"}</th>
             <td className="r mono">{pct(r.cautionPrecision)}</td><td className="r mono">{pct(r.cautionRecall)}</td><td className="r mono">{pct(r.highPrecision)}</td><td className="r mono">{pct(r.highRecall)}</td></tr>)}</tbody></table></div>
         <Src facts={[thresholds.caution]} list={SCAM_SOURCES} />
-        <p className="src">GET /api/v2/message-model. {c.served_decision?.note ?? ""}</p></>}
+        {c.served_decision?.note && <p className="small muted">Note: {c.served_decision.note}</p>}
+        <p className="src cap">Source: GET /api/v2/message-model</p></>}
     </Card>
   );
 }
@@ -185,12 +207,12 @@ function History({rev, onModel}: {rev: number; onModel: (m: Model) => void}) {
         {h && <>
           <p className="small muted">{num(h.total)} matching of {num(h.stored)} stored (at most {h.capacity}); {h.scope}. Text is redacted: identifiers are replaced by [PHONE], [UPI], [ACCOUNT] and the like.</p>
           {(h.messages || []).length ? (
-            <div className="table-wrap"><table id="sc-htable"><caption className="sr-only">Scored messages, newest first</caption>
-              <thead><tr><th scope="col">Id</th><th scope="col">Scored at (UTC)</th><th scope="col">Band</th><th scope="col" className="r">Risk</th><th scope="col">Workflow</th><th scope="col">Redacted text</th><th scope="col">Warning</th></tr></thead>
-              <tbody>{h.messages.map((m: any) => <tr key={m.message_id}>
-                <td className="mono">{m.message_id}</td><td className="mono small">{m.at}</td><td><BandPill band={m.band} /></td><td className="r mono">{fixed(m.risk, 3)}</td>
-                <td>{m.workflow ?? <span className="muted">none</span>}</td><td className="sc-wrap">{m.text}</td><td>{m.notified ? "pushed" : <span className="muted">no</span>}</td></tr>)}</tbody></table></div>
-          ) : <p className="empty">No message matches. Check a message above to start the history.</p>}</>}
+            <div className="table-wrap m-rows sc-rows"><table id="sc-htable" role="table"><caption className="sr-only">Scored messages, newest first</caption>
+              <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Id</th><th role="columnheader" scope="col">Scored at (UTC)</th><th role="columnheader" scope="col">Band</th><th role="columnheader" scope="col" className="r">Risk</th><th role="columnheader" scope="col">Workflow</th><th role="columnheader" scope="col">Redacted text</th><th role="columnheader" scope="col">Warning</th></tr></thead>
+              <tbody role="rowgroup">{h.messages.map((m: any) => <tr role="row" key={m.message_id}>
+                <td role="cell" className="mono t-id">{m.message_id}</td><td role="cell" className="mono small t-time">{String(m.at ?? "").replace("T", " ").replace("Z", "")}</td><td role="cell" className="t-band"><BandPill band={m.band} /></td><td role="cell" className="r mono t-risk">{fixed(m.risk, 3)}</td>
+                <td role="cell" className="t-flow">{m.workflow ?? <span className="muted">none</span>}</td><td role="cell" className="sc-wrap t-text">{m.text}</td><td role="cell" className="t-warn">{m.notified ? "pushed" : <span className="muted">no</span>}</td></tr>)}</tbody></table></div>
+          ) : <p className="empty">{h.stored ? "No message matches." : "No message has been checked yet. The first one you check above starts this history."}</p>}</>}
       </div>
     </Card>
   );
@@ -239,7 +261,8 @@ function Links({rev}: {rev: number}) {
             · linked by {(c.linked_by || []).map(words).join(", ") || "n/a"} · {(c.victims || []).length} payers, {(c.payees || []).length} payees
             {c.sample_script && <><br /><span className="small muted">Script (redacted): {c.sample_script}</span></>}</li>)}</ul>
         ) : <p className="small muted">No campaign: the backend links alerts into a campaign only by a shared payee, a payee identifier in a message, or near-identical scripts.</p>)}
-        <p className="src">GET /api/v2/alerts (first page, then Load more), GET /api/v2/campaigns. {linked} campaign(s) with a stated link. A message in the history is not itself joined to an alert: the backend links messages to payments through the lure memory only.</p></div>
+        <How label="How messages and payments are linked"><p>{linked} campaign(s) with a stated link. A message in the history is not itself joined to an alert: the backend links messages to payments through the lure memory only.</p></How>
+        <p className="src cap">Source: GET /api/v2/alerts (first page, then Load more), GET /api/v2/campaigns</p></div>
     </Card>
   );
 }
@@ -250,9 +273,9 @@ function Messages() {
   const bump = useCallback(() => setRev((r) => r + 1), []);
   return (
     <>
-      <div className="grid cols-2"><CheckMessage model={model} onScored={bump} /><ModelCard /></div>
+      <CheckMessage model={model} onScored={bump} />
       <History rev={rev} onModel={setModel} />
-      <Links rev={rev} />
+      <div className="grid cols-eq"><Links rev={rev} /><ModelCard /></div>
     </>
   );
 }
@@ -276,13 +299,16 @@ function Sanctions() {
       <div aria-live="polite">
         {a.err && <Err text={a.err} />}
         {a.out && <div id="sn-out" data-hit={String(a.out.hit)}>
-          <p className="small"><span className={`pill ${a.out.hit ? "p-bad" : "p-ok"}`}>{a.out.hit ? "hit" : "no hit"}</span> threshold <span className="mono">{a.out.threshold}</span> (fitted on validation only)</p>
+          <p className="verdict">{a.out.hit ? "Possible match on the list" : "No match above the threshold"} <span className={`pill ${a.out.hit ? "p-bad" : "p-ok"}`}>{a.out.hit ? "hit" : "no hit"}</span></p>
+          <p className="small muted">Threshold <span className="mono">{a.out.threshold}</span> (fitted on validation only)</p>
           <div className="table-wrap"><table><caption className="sr-only">Five closest list entries</caption>
             <thead><tr><th scope="col">List entry</th><th scope="col">List id</th><th scope="col">Program</th><th scope="col" className="r">Score</th><th scope="col">Result</th></tr></thead>
             <tbody>{(a.out.matches || []).map((m: any) => <tr key={m.list_id}><td>{m.name}</td><td className="mono">{m.list_id}</td><td>{m.program}</td><td className="r mono">{fixed(m.score, 4)}</td>
               <td><span className={`pill plain ${m.score >= a.out.threshold ? "p-bad" : ""}`}>{m.score >= a.out.threshold ? "hit" : "below"}</span></td></tr>)}</tbody></table></div></div>}
       </div>
-      <p className="src">POST /api/v2/sanctions/screen against service/models/sanctions_sdn.csv (a synthetic list).</p>
+      <p className="small muted">The list on this server is synthetic.</p>
+      <MatcherEval />
+      <p className="src cap">Source: POST /api/v2/sanctions/screen against service/models/sanctions_sdn.csv (a synthetic list)</p>
     </Card>
   );
 }
@@ -310,34 +336,36 @@ function Payee() {
       <div aria-live="polite">
         {a.err && <Err text={a.err} />}
         {a.out && <div id="py-out" data-verdict={v}>
-          <p className="small"><span className={`pill ${v === "match" ? "p-ok" : v === "close_match" ? "p-warn" : "p-bad"}`}>{words(v)}</span> score <span className="mono">{fixed(a.out.score, 4)}</span></p>
+          <p className="verdict">{v === "match" ? "The names match" : v === "close_match" ? "The names are close" : "The names do not match"} <span className={`pill ${v === "match" ? "p-ok" : v === "close_match" ? "p-warn" : "p-bad"}`}>{words(v)}</span></p>
+          <p className="small muted">Score <span className="mono">{fixed(a.out.score, 4)}</span></p>
           <p className="small">{a.out.reason}</p>
           {a.out.suggested_name && <p className="small">Holder: <b>{a.out.suggested_name}</b></p>}</div>}
       </div>
-      <p className="src">POST /api/v2/payee/check. Verdicts: match, close match, no match.</p>
+      <PayeeEval />
+      <p className="src cap">Source: POST /api/v2/payee/check. Verdicts: match, close match, no match</p>
     </Card>
   );
 }
 
 const MatcherEval = () => (
-      <Card id="sn-eval" title="Matcher v2 evaluation">
+      <How label="How good the matcher is (v2 evaluation)"><div id="sn-eval" className="stack">
         <dl className="kv"><dt>Threshold</dt><dd className="mono">{sanctionsV2.threshold.v}</dd>
           <dt>Fresh test precision</dt><dd className="mono">{fixed(sanctionsV2.precision.v, 4)}</dd>
           <dt>Fresh test recall</dt><dd className="mono">{fixed(sanctionsV2.recall.v, 4)}</dd>
           <dt>Adopted</dt><dd><Yes v={sanctionsV2.adopted.v} /></dd></dl>
         <Checks rows={sanctionsV2.checks} />
         <Src facts={[sanctionsV2.threshold, sanctionsV2.precision, sanctionsV2.recall, sanctionsV2.adopted, ...sanctionsV2.checks]} list={SCAM_SOURCES} />
-      </Card>);
+      </div></How>);
 
 const PayeeEval = () => (
-      <Card id="py-eval" title="Payee check v2 evaluation">
+      <How label="How good the check is (v2 evaluation)"><div id="py-eval" className="stack">
         <dl className="kv"><dt>Thresholds</dt><dd className="mono">match {payeeV2.tHi.v}, close {payeeV2.tLo.v}</dd>
           <dt>Match precision, fresh test</dt><dd className="mono">{fixed(payeeV2.precision.v, 4)}</dd>
           <dt>Same person: match or close</dt><dd className="mono">{fixed(payeeV2.sameClose.v, 4)}</dd>
           <dt>Adopted</dt><dd><Yes v={payeeV2.adopted.v} /> <span className="small muted">{payeeV2.adopted.v ? "" : "v1 stays served"}</span></dd></dl>
         <Checks rows={payeeV2.checks} />
         <Src facts={[payeeV2.tHi, payeeV2.tLo, payeeV2.precision, payeeV2.sameClose, payeeV2.adopted, ...payeeV2.checks]} list={SCAM_SOURCES} />
-      </Card>);
+      </div></How>);
 
 function Consortium() {
   const [led, setLed] = useState<any>(null), [err, setErr] = useState("");
@@ -360,6 +388,7 @@ function Consortium() {
   return (
     <Card id="cs" title="Consortium">
       <p className="small">Banks share salted hashes of mule identifiers, never raw account numbers. For a mule account the identifier is <span className="mono">bank:account</span>.</p>
+      <div className="grid cols-eq"><div className="stack">
       <form className="form" onSubmit={submitCheck} aria-label="Check an identifier">
         <Registry /><label className="field">Identifier to check<input name="identifier" type="text" required maxLength={200} autoComplete="off" /></label>
         <div className="row-btns full"><button className="btn primary" type="submit" disabled={check.busy}>Check identifier</button></div>
@@ -378,7 +407,7 @@ function Consortium() {
           <label className="field">Reason (kept to 120 characters)<input name="reason" type="text" maxLength={120} placeholder="confirmed mule" /></label>
           <div className="row-btns full"><button className="btn" type="submit" disabled={pub.busy}>Publish</button></div>
         </form>
-        <div aria-live="polite">{pub.err && <Err text={pub.err} />}{pub.out && <p className="msg ok small" id="cs-pub">Published entry {pub.out.seq} for {pub.out.bank} (token {short(pub.out.token)}).</p>}</div></div>
+        <div aria-live="polite">{pub.err && <Err text={pub.err} />}{pub.out && <p className="msg ok small" id="cs-pub">Published entry {pub.out.seq} for {pub.out.bank} (token {short(pub.out.token)}).</p>}</div></div></div>
       <div className="sect"><h3>Signed ledger</h3>
         {err && <ErrorState what="The consortium ledger could not be loaded." text={err} onRetry={load} />}
         {led && <>
@@ -388,13 +417,13 @@ function Consortium() {
             <tbody>{shown.map((e) => <tr key={e.seq}><td className="r mono">{e.seq}</td><td>{e.bank}</td><td>{words(e.registry)}</td><td className="mono"><code title={e.token}>{short(e.token)}</code></td><td className="sc-wrap">{e.reason}</td><td className="mono"><code title={e.hash}>{short(e.hash)}</code></td></tr>)}</tbody></table></div>
             : <p className="empty">The ledger has no entry yet.</p>}
           {hidden > 0 && <p className="small muted">{hidden} older entr{hidden === 1 ? "y" : "ies"} not shown.</p>}</>}
-        <p className="src">GET /api/v2/consortium, POST /api/v2/consortium/check, POST /api/v2/consortium/publish.</p></div>
+        <p className="src cap">Source: GET /api/v2/consortium, POST /api/v2/consortium/check, POST /api/v2/consortium/publish</p></div></div>
     </Card>
   );
 }
 
 function Screening() {
-  return <div className="grid cols-3"><div className="stack"><Sanctions /><MatcherEval /></div><div className="stack"><Payee /><PayeeEval /></div><Consortium /></div>;
+  return <><div className="grid cols-eq"><Sanctions /><Payee /></div><Consortium /></>;
 }
 
 export default function Scam() {
