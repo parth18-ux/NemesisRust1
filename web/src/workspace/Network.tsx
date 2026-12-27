@@ -9,11 +9,13 @@ import {useStore} from "../lib/store";
 import {session} from "../lib/session";
 import {toast} from "../lib/toast";
 import {money, replayMule, saveJson, words} from "../lib/alerts";
-import {NO_FILTERS, acctOf, elements, fetchGraph, fetchRings, fromInput, hashOf, isPay, merge, pickStart, queryOf, related, relTypes, ringElements, stats, toInput, visible,
+import {NO_FILTERS, acctOf, elements, fetchGraph, fetchRings, flowLine, fromInput, hashOf, isPay, merge, pickStart, queryOf, related, relTypes, ringElements, stats, toInput, visible,
   type Filters, type GNode, type Loaded, type Query, type Ring, type Side} from "../lib/network";
-import {cyStyle, loadCytoscape} from "../lib/cytoscape";
+import {arrange, cyStyle, loadCytoscape} from "../lib/cytoscape";
 import {Band} from "./AlertDrawer";
 import {ErrorState, Loading} from "../components/States";
+import {How} from "../components/Answer";
+import {EmptyArt} from "../components/Ring";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const enc = encodeURIComponent;
@@ -108,6 +110,7 @@ function RingPanel({ring, node}: {ring: Ring | undefined; node: string | null}) 
 export default function Network() {
   const route = useRoute();
   const demo = useStore(session).isDemo;
+  const [down, setDown] = useState(false); // which way the picture was drawn
   const [q, setQ] = useState<Query | null>(null);
   const [start, setStart] = useState<{account: string; bank: string; why: string} | null>(null);
   const [L, setL] = useState<Loaded | null>(null);
@@ -116,6 +119,7 @@ export default function Network() {
   const [sel, setSel] = useState<Sel>(null);
   const [text, setText] = useState("");
   const [all, setAll] = useState(false);
+  const [banks, setBanks] = useState(false);
   const [mode, setMode] = useState<"network" | "rings">("network");
   const [rings, setRings] = useState<Ring[] | null>(null);
   const [ringErr, setRingErr] = useState("");
@@ -189,31 +193,27 @@ export default function Network() {
   const ring = rings?.find((r) => r.case_id === ringId);
   const graph = useMemo(() => {
     if (mode === "rings") return ring ? {...ringElements(ring, fmt), banks: 0} : {els: [], accounts: 0, banks: 0};
-    return L && view ? elements(L, view, fmt) : {els: [], banks: 0};
-  }, [mode, ring, L, view]);
+    return L && view ? elements(L, view, fmt, banks) : {els: [], banks: 0};
+  }, [mode, ring, L, view, banks]);
 
-  // draw: keep the positions of nodes already drawn, lay out one edge per account pair (parallel payments would pull their two accounts together)
+  const drawn = useRef<unknown>(null);
+  // draw: money runs one way, payers before the account and payees after it
   useEffect(() => {
     if (!cy) return;
-    const pos = new Map<string, any>(cy.nodes().map((n: any) => [n.id(), {...n.position()}]));
+    // a filter leaves every account where it was; new data is laid out again
+    const keep = drawn.current === (mode === "rings" ? ring : L) ? new Map<string, any>(cy.nodes().map((n: any) => [n.id(), {...n.position()}])) : undefined;
+    const had = cy.nodes().length > 0 && !keep;
+    drawn.current = mode === "rings" ? ring : L;
     cy.elements().remove();
     cy.add(graph.els);
-    cy.nodes().forEach((n: any) => { if (pos.has(n.id())) n.position(pos.get(n.id())); });
-    const seen = new Set<string>(), springs = cy.edges().filter((e: any) => {
-      const k = [e.source().id(), e.target().id()].sort().join(" ");
-      return !seen.has(k) && !!seen.add(k);
-    });
-    cy.nodes().union(springs).layout({name: "cose", animate: false, randomize: pos.size === 0, padding: 40, nodeRepulsion: () => 3e6}).run();
-    if (cy.zoom() > 1.4) { cy.zoom(1.4); cy.center(); }
     const s = selRef.current, seed = [...(L?.nodes.values() ?? [])].find((n) => n.seed)?.id;
     const pick = fresh.current && mode === "network" ? seed : s?.id;
     fresh.current = false;
+    setDown(arrange(cy, mode === "network" ? seed : undefined, {move: had && !!s, keep}));
     if (pick) {
       const el = cy.getElementById(pick);
       if (el.length) {
         cy.elements().unselect(); el.select();
-        // on a narrow screen the fitted graph is too small to read: zoom in on the seed
-        if (pick === seed && cy.width() < 600 && cy.zoom() < 1) { cy.zoom(1); cy.center(el); }
         if (!s) setSel({kind: "node", id: pick});
       }
     }
@@ -268,25 +268,25 @@ export default function Network() {
   const nAcct = L ? [...L.nodes.values()].filter((n) => n.type === "account").length : 0;
   const types = useMemo(() => (L ? relTypes(L.edges.values()) : []), [L]);
   const set = (p: Partial<Filters>) => setF((x) => ({...x, ...p}));
+  const seedId = [...(L?.nodes.values() ?? [])].find((n) => n.seed)?.id;
   const live = q?.account && L && view;
   const panelNode = sel?.kind === "node" ? sel.id : null;
 
   return (
     <>
-      {demo && <div className="banner demo" role="note"><b>Demonstration data</b><span>This instance runs in demo mode: its payments come from demo replays and fictional fixtures, not from a bank's payments.</span></div>}
-      <section className="card" aria-labelledby="nw-h">
-        <div className="card-h"><h2 id="nw-h">Account network</h2><span className="caption" role="note">A connection is not evidence of wrongdoing.</span></div>
+      {demo && <div className="banner demo" role="note"><b>Demonstration data</b><span>These payments come from demo replays and fictional fixtures, not from a bank.</span></div>}
+      <section className="card nw" aria-labelledby="nw-h">
+        <div className="nw-head"><h2 id="nw-h">{mode === "rings" ? "Mule rings the engine has linked" : seedId && L ? <>{meta.truncated ? "In the loaded part of the stored payments" : "In the stored payments"}{(q?.from || q?.to) && " of this time range"}, {flowLine(L, seedId)}.</> : "Account network"}</h2>
+          <p className="caption" role="note">A connection is not evidence of wrongdoing.</p></div>
         {!q?.account ? (typeof status === "object" ? <ErrorState what="The network could not be loaded." text={status.text} />
           : status === "loading" ? <Loading label="Looking for an account to start from…" rows={5} />
-          : <div className="empty"><p>No stored payment yet, so there is no network to draw.</p>
-            {demo && <><p className="small">Replay the fictional mule fixture (12 victims pay one mule, who forwards to a collector) through <span className="mono">/api/v2/assess</span>:</p>
+          : <div className="quiet"><EmptyArt /><p>No stored payment yet, so there is no network to draw.</p>
+            {demo && <><p className="small">Replay the fictional mule fixture (12 victims pay one mule, who forwards to a collector) to see one:</p>
               <p><button className="btn primary" type="button" id="nw-seed" onClick={seed}>{seeding || "Load demonstration network"}</button></p></>}</div>) : <>
-        <form className="toolbar" id="nw-form" role="search" onSubmit={search}>
-          <label className="field grow">Search account<input id="nw-search" type="search" list="nw-accts" placeholder="account or bank:account" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" /></label>
+        <form className="nw-find" id="nw-form" role="search" onSubmit={search}>
+          <label className="field grow"><span className="sr">Search account</span><input id="nw-search" type="search" list="nw-accts" placeholder="Find an account, or bank:account" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" /></label>
           <datalist id="nw-accts">{view?.accts.map((n) => <option key={n.id} value={n.account} />)}</datalist>
           <button className="btn primary" type="submit">Find</button>
-          <label className="field">From (UTC)<input id="nw-from" type="datetime-local" value={toInput(q.from)} onChange={(e) => setQ({...q, from: fromInput(e.target.value)})} /></label>
-          <label className="field">To (UTC)<input id="nw-to" type="datetime-local" value={toInput(q.to)} onChange={(e) => setQ({...q, to: fromInput(e.target.value)})} /></label>
           <div className="seg" role="group" aria-label="View">
             <button type="button" id="nw-m-net" aria-pressed={mode === "network"} onClick={() => setMode("network")}>Network</button>
             <button type="button" id="nw-m-ring" aria-pressed={mode === "rings"} onClick={() => setMode("rings")}>Mule rings</button></div>
@@ -298,16 +298,8 @@ export default function Network() {
             ? <div className="banner" role="alert">No stored payment names account <span className="mono">{q.account}</span>{q.bank ? ` at bank ${q.bank}` : ""}{q.from || q.to ? " in this time range" : ""}.</div>
             : <ErrorState what="The network could not be loaded." text={status.text} onRetry={cy ? () => setQ({...q}) : undefined /* no graph library: load the page again */} />)}
           {meta && status === "ok" && <>
-            {meta.truncated && <div className="banner" role="note">The graph reached a limit ({meta.limits?.accounts} accounts, {num(meta.limits?.payments ?? 0)} payments): narrow the time range or the depth to see everything.</div>}
-            <p className="small">Data: <span className="mono">{meta.data}</span>{meta.window?.note ? <> · <span className="muted">{meta.window.note}</span></> : null}</p>
-            {na.length > 0 && <p className="small na">Not available in this data: {na.map(([k, why], i) => <Dd key={k}>{i ? "; " : ""}<b>{words(k)}</b> <span className="muted">({why})</span></Dd>)}</p>}</>}
+            {meta.truncated && <div className="banner" role="note">The graph reached a limit ({meta.limits?.accounts} accounts, {num(meta.limits?.payments ?? 0)} payments): narrow the time range or the depth to see everything.</div>}</>}
         </div>
-        <div className="nw-bar"><span id="nw-counts" className="small" role="status" aria-live="polite">{mode === "rings"
-          ? (ring ? <><b>{ring.accounts}</b> accounts in ring <span className="mono">{ring.case_id}</span> · {rings?.length ?? 0} ring cases</> : "Mule rings")
-          : live && <><b>{num(view.accts.length)}</b> of {num(nAcct)} accounts · <b>{num(view.pays.length)}</b> of {num(total)} payments · {num((graph as any).banks)} banks</>}</span>
-          <span className="sp" /><button className="btn icon" type="button" id="nw-in" aria-label="Zoom in" onClick={() => zoom(1.25)}>+</button>
-          <button className="btn icon" type="button" id="nw-out" aria-label="Zoom out" onClick={() => zoom(1 / 1.25)}>&minus;</button>
-          <button className="btn" type="button" id="nw-fit" onClick={() => cy?.fit(undefined, 30)}>Fit</button></div>
         <div className="nw-main">
           <div className="nw-filters" id="nw-filters" role="group" aria-label="Filters">
             {mode === "network" ? <>
@@ -322,7 +314,10 @@ export default function Network() {
               <label className="field">Min amount<input id="nw-min" type="number" min="0" step="any" inputMode="decimal" value={f.min || ""} placeholder="0" onChange={(e) => set({min: Math.max(0, +e.target.value || 0)})} /></label>
               <label className="field">Direction<select id="nw-dir" value={f.dir} onChange={(e) => set({dir: e.target.value as Filters["dir"]})}>
                 <option value="all">All payments</option><option value="out">Money out of the seed</option><option value="in">Money into the seed</option></select></label>
-              <p className="small muted">Risk, type, amount and direction filter the loaded payments here. Hops and the time range are sent to the API and reload the graph.</p></>
+              <label className="field">From (UTC)<input id="nw-from" type="datetime-local" value={toInput(q.from)} onChange={(e) => setQ({...q, from: fromInput(e.target.value)})} /></label>
+              <label className="field">To (UTC)<input id="nw-to" type="datetime-local" value={toInput(q.to)} onChange={(e) => setQ({...q, to: fromInput(e.target.value)})} /></label>
+              <label className="check"><input type="checkbox" id="nw-banks" checked={banks} onChange={(e) => setBanks(e.target.checked)} /> Show the banks</label>
+              <How label="What each filter does"><p>Risk, type, amount and direction filter the loaded payments here. Hops and the time range are sent to the API and reload the graph.</p></How></>
             : <>
               <div className="nw-fh"><h3>Mule rings</h3></div>
               {ringErr ? <p className="small err" role="alert">{ringErr}</p> : !rings ? <Loading label="Loading ring cases…" />
@@ -330,15 +325,22 @@ export default function Network() {
                   <button className="link-btn" type="button" data-ring-id={r.case_id} aria-pressed={r.case_id === ringId} onClick={() => { setRingId(r.case_id); setSel(null); }}>{r.case_id}</button>
                   <span className="small muted"> {r.accounts} accounts · {money(r.total_amount)}</span></li>)}</ul>
                   : <p className="small muted">The engine has linked no ring case on this instance yet.</p>}
-              <p className="small muted">Rings come from GET /api/v2/cases (the engine's L4 ring linker), not from this page.</p></>}
+              <p className="small muted">Rings come from the engine's L4 ring linker, not from this page.</p></>}
           </div>
           <div className="nw-view">
+            <div className="nw-bar"><span id="nw-counts" className="small" role="status" aria-live="polite">{mode === "rings"
+              ? (ring ? <><b>{ring.accounts}</b> accounts in ring <span className="mono">{ring.case_id}</span> · {rings?.length ?? 0} ring cases</> : "Mule rings")
+              : live && <><b>{num(view.accts.length)}</b> of {num(nAcct)} accounts · <b>{num(view.pays.length)}</b> of {num(total)} payments · {num((graph as any).banks)} banks</>}</span>
+              <span className="sp" /><button className="btn icon" type="button" id="nw-in" aria-label="Zoom in" onClick={() => zoom(1.25)}>+</button>
+              <button className="btn icon" type="button" id="nw-out" aria-label="Zoom out" onClick={() => zoom(1 / 1.25)}>&minus;</button>
+              <button className="btn" type="button" id="nw-fit" onClick={() => cy?.fit(undefined, 30)}>Fit</button></div>
             <div id="nw-graph" ref={box} className="nw-graph" role="img" aria-label={`Account network graph. The tables below list the same ${mode === "rings" ? "ring links" : "accounts and payments"}.`} />
             <div className="legend nw-legend" aria-label="Legend">
-              <span><i className="lg-seed" />seed account</span><span><i className="lg-acct" />account</span><span><i className="lg-flag" />has flagged payments</span>
-              <span><i className="lg-ind" />backend motif or ring indicator</span><span><i className="lg-bank" />bank</span>
+              <span><b>Money runs {down ? "top to bottom" : "left to right"}.</b></span>
               <span><i className="sw-allow" />allow</span><span><i className="sw-verify" />verify</span><span><i className="sw-hold" />hold</span><span><i className="sw-block" />block</span><span><i className="sw-shadow_review" />not scored</span>
-              <span><i className="lg-held" />held at (dashed)</span><span className="muted">Arrows run payer to payee; a thick edge carries a motif reason code. Labels: amount and time.</span>
+              <span><i className="lg-flag" />has flagged payments</span><span><i className="lg-ind" />backend motif or ring indicator</span>
+              {banks && <><span><i className="lg-bank" />bank</span><span><i className="lg-held" />held at</span></>}
+              <span className="muted">Arrows run payer to payee; a thick line carries a motif reason code.</span>
             </div>
           </div>
           <aside id="nw-panel" className="nw-panel" aria-live="polite" aria-label="Selected entity">
@@ -378,11 +380,14 @@ export default function Network() {
                 <td><button className="link-btn" type="button" data-edge={e.id} onClick={() => setSel({kind: "edge", id: e.id, move: false})}>{e.id}</button></td></tr>)
                 : <tr><td colSpan={7} className="empty">No payment passes these filters.</td></tr>}</tbody></table></div></>}
         </details>
-        <section className="nw-limits small muted" aria-label="Limits of this view"><b>Limits.</b> Built from stored payments only, so devices, shared IPs, VPAs, customers and merchants do not appear (see "Not available" above).
-          Highlights are the backend's motif and ring indicators; nothing here infers a structure. At most {meta?.limits?.accounts ?? 100} accounts and {num(meta?.limits?.payments ?? 1000)} payments are drawn; a ring shows at most 40 links.
-          Risk, type, amount and direction filters act on what is loaded, so a hidden payment is still stored.</section>
+        <How label="What this view holds, and what it leaves out">
+          {meta?.data && <p>Data: {meta.data}{meta.window?.note ? `. ${meta.window.note}` : ""}</p>}
+          {na.length > 0 && <p className="na">Not available in this data: {na.map(([k, why], i) => <Dd key={k}>{i ? "; " : ""}<b>{words(k)}</b> <span className="muted">({why})</span></Dd>)}</p>}
+          <p>Built from stored payments only, so devices, shared IPs, VPAs, customers and merchants do not appear. Highlights are the backend's motif and ring indicators; nothing here infers a structure.
+            At most {meta?.limits?.accounts ?? 100} accounts and {num(meta?.limits?.payments ?? 1000)} payments are drawn; a ring shows at most 40 links. Risk, type, amount and direction filters act on what is loaded, so a hidden payment is still stored.</p>
+          <p>Graph drawn with <a href="https://js.cytoscape.org" rel="noopener">Cytoscape.js</a> (MIT, <a href="/assets/vendor/cytoscape.LICENSE.txt">licence</a>).</p></How>
         </>}
-        <p className="src">Source: GET /api/v2/graph and GET /api/v2/cases (stored payments only; one edge per payment, evidence ids on each). Graph drawn with <a href="https://js.cytoscape.org" rel="noopener">Cytoscape.js</a> (MIT, <a href="/assets/vendor/cytoscape.LICENSE.txt">licence</a>).</p>
+        <p className="src cap">Source: GET /api/v2/graph and GET /api/v2/cases (stored payments only; one edge per payment, evidence ids on each)</p>
       </section>
     </>
   );

@@ -8,12 +8,12 @@ export type Ring = {w: number; h: number; hub: {id: string; x: number; y: number
 
 export const MAX_SIDE = 18; // accounts drawn on one side; the rest are counted, not drawn
 
-/** The account most payments touch; between equals, the one that both receives and sends. */
-export function hubOf(pays: Pay[]): string | null {
+/** The account most payments touch; between equals, the one that both receives and sends. `among` limits the choice. */
+export function hubOf(pays: Pay[], among?: Set<string>): string | null {
   const c = new Map<string, [number, number]>();
   for (const p of pays) for (const [id, i] of [[p.from, 1], [p.to, 0]] as const) { const x = c.get(id) ?? [0, 0]; x[i]++; c.set(id, x); }
   let best: string | null = null, top = -1;
-  for (const [id, [i, o]] of c) { const s = i + o + (i && o ? 0.5 : 0); if (s > top) { top = s; best = id; } }
+  for (const [id, [i, o]] of c) { const s = i + o + (i && o ? 0.5 : 0); if (s > top && (!among || among.has(id))) { top = s; best = id; } }
   return best;
 }
 
@@ -63,6 +63,15 @@ export function ringOf(pays: Pay[], {narrow = false, hub = hubOf(pays)}: {narrow
   return {w: G.w, h: G.h, hub: {id: hub, x: G.x, y: G.y, r: G.r}, strands, nodes: [...sides.in, ...sides.out], start: t0 - lead, end: t0 + span + lead, lead, hidden, rest};
 }
 
+/** The box around what is drawn: a ring of two accounts is not a small thing in a tall empty box, and a long name is not cut off. */
+export function used(r: Ring, label: (n: Node) => string = () => ""): [number, number, number, number] {
+  const ch = r.w < 500 ? 7.3 : 10.3; // one monospace character at the size of .ring text
+  const ys = [r.hub.y - r.hub.r, r.hub.y + r.hub.r + 28, ...r.nodes.flatMap((n) => [n.y - n.r - 6, n.y + n.r + 6, n.ly - 14, n.ly + 8]), ...r.strands.map((s) => bez(s.pts, 0.5)[1])];
+  const xs = r.nodes.flatMap((n) => { const l = label(n).length * ch; return n.anchor === "end" ? [n.lx - l] : n.anchor === "start" ? [n.lx + l + 8] : [n.lx - l / 2, n.lx + l / 2]; });
+  const left = Math.min(0, ...xs.map((x) => x - 2)), top = Math.max(0, Math.min(...ys) - 6);
+  return [left, top, Math.max(r.w, ...xs.map((x) => x + 2)) - left, Math.min(r.h, Math.max(...ys) + 6) - top];
+}
+
 /** Where a payment's dot is at `t`: it reaches the centre at its own time, and leaves the centre at its own time. Null when at rest. */
 export function dotAt(s: Strand, t: number, lead: number): P | null {
   const u = s.into ? (t - s.at + lead) / lead : (t - s.at) / lead;
@@ -72,7 +81,7 @@ export function dotAt(s: Strand, t: number, lead: number): P | null {
 export function totalsAt(r: Ring, t: number) {
   let paid = 0, sent = 0, n = 0;
   for (const s of [...r.strands, ...r.rest]) if (s.at <= t) { if (s.into) { paid += s.amount; n++; } else sent += s.amount; }
-  return {paid, sent, left: paid - sent, n};
+  return {paid, sent, left: Math.round((paid - sent) * 100) / 100, n};
 }
 
 /** The engraved rosette at the centre: one petal per payer, three turns of the same curve. */
