@@ -39,6 +39,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   await ctx.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   const page = await ctx.newPage();
   at = () => page.url();
+  const outside = new Set(); // requests to another server, /docs (Swagger UI) aside
+  page.on("request", (r) => { const u = new URL(r.url()); if (/^https?:$/.test(u.protocol) && u.origin !== new URL(BASE).origin && !page.url().endsWith("/docs")) outside.add(u.origin); });
   page.on("requestfailed", (r) => refused.push(`${r.url()} ${r.failure()?.errorText}`));
   // the selects of a list are folded behind its Filters button: open it first, as a person does
   for (const act of ["selectOption", "fill"]) {
@@ -2544,6 +2546,19 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       assert(bad.length === 0, bad.join(" || "));
     });
   }
+
+  await check("fonts: all three families come from this server, and no page asked another server for anything", async () => {
+    for (const path of ["/", "/app#/alerts", "/report"]) {
+      await page.goto(BASE + path);
+      const missing = await page.evaluate(async () => {
+        await Promise.all(["Instrument Serif", "Geist", "Geist Mono"].map((f) => document.fonts.load(`400 16px "${f}"`, "Rs \u20b9 12")));
+        const loaded = [...document.fonts].filter((x) => x.status === "loaded").map((x) => x.family.replace(/["']/g, ""));
+        return ["Instrument Serif", "Geist", "Geist Mono"].filter((f) => !loaded.includes(f));
+      });
+      assert(!missing.length, `${path}: not loaded: ${missing.join(", ")}`);
+    }
+    assert(!outside.size, "asked " + [...outside].join(", "));
+  });
 
   await check("audit: the CSP header is set on the app and every page route still answers", async () => {
     const r = await page.request.get(BASE + "/app");

@@ -3,7 +3,9 @@
 use rusetect::payment::{read_demo_rows, Payment};
 use rusetect::{paths, Engine};
 use rusetect_server::scale::{producer::publish, redis_state::RedisState, worker::run};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
+
+mod common;
 
 struct Redis {
     child: Child,
@@ -17,22 +19,7 @@ impl Drop for Redis {
 }
 
 fn start() -> Option<Redis> {
-    let which = Command::new("sh").arg("-c").arg("command -v redis-server").output().ok()?;
-    if !which.status.success() {
-        eprintln!("redis-server not installed: skipping");
-        return None;
-    }
-    let port = std::net::TcpListener::bind("127.0.0.1:0").ok()?.local_addr().ok()?.port();
-    let child = Command::new("redis-server").args(["--port", &port.to_string(), "--save", "", "--appendonly", "no"])
-        .stdout(Stdio::null()).spawn().ok()?;
-    let url = format!("redis://127.0.0.1:{port}/0");
-    for _ in 0..100 {
-        if redis::Client::open(url.as_str()).ok().and_then(|c| c.get_connection().ok()).is_some() {
-            return Some(Redis { child, url });
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    None
+    common::redis_server().map(|(child, url)| Redis { child, url })
 }
 
 fn rows(n: usize) -> Vec<Payment> {

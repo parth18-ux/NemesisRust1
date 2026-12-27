@@ -633,6 +633,10 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "service/static/app.html", "service/static/assets/tokens.css", "service/static/assets/app.css", "service/static/assets/js/theme.js",
     "service/static/assets/js/docs.js",
     "service/static/assets/ui/index.html", "service/static/assets/ui/app.js", "service/static/assets/ui/app.css",
+    "service/static/assets/fonts/fonts.css", "service/static/assets/fonts/OFL.txt",
+    "service/static/assets/fonts/instrument-serif-latin.woff2", "service/static/assets/fonts/instrument-serif-latin-ext.woff2",
+    "service/static/assets/fonts/geist-latin.woff2", "service/static/assets/fonts/geist-latin-ext.woff2",
+    "service/static/assets/fonts/geist-mono-latin.woff2", "service/static/assets/fonts/geist-mono-latin-ext.woff2",
     "service/static/assets/vendor/cytoscape.esm.min.js", "service/static/assets/vendor/cytoscape.LICENSE.txt",
     "service/static/favicon.svg", "fixtures/mule_replay.json", "results/message_model_eval.json",
 ];
@@ -859,10 +863,10 @@ async fn page(State(app): State<AppRef>, name: &'static str) -> Response {
     }
 }
 
-/// Policy for the app shell (`/app`) and the React pages built from `web/` (`/`, `/report`). Their scripts and styles are files under `/assets`, so nothing inline is allowed;
-/// the three font families come from Google Fonts, as on the other pages.
-pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; \
-font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
+/// Policy for the app shell (`/app`) and the React pages built from `web/` (`/`, `/report`). Their scripts, styles and
+/// fonts are files under `/assets`, so nothing inline and no other server is allowed.
+pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
+font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
 frame-ancestors 'none'; form-action 'self'";
 
 /// Policy for `/docs` (Swagger UI): its two files come from jsDelivr, pinned to one version with subresource
@@ -876,7 +880,7 @@ pub fn app_assets() -> impl Iterator<Item = (&'static str, &'static str)> {
     // a built page (assets/ui/index.html) is served only by its route, with its policy, never as a raw asset
     ASSETS.iter().filter_map(|(p, _)| p.strip_prefix("service/static/assets/")).filter(|p| !p.ends_with(".html")).map(|p| {
         (p, if p.ends_with(".css") { "text/css; charset=utf-8" } else if p.ends_with(".js") { "text/javascript; charset=utf-8" }
-            else if p.ends_with(".txt") { "text/plain; charset=utf-8" } else { "application/octet-stream" })
+            else if p.ends_with(".txt") { "text/plain; charset=utf-8" } else if p.ends_with(".woff2") { "font/woff2" } else { "application/octet-stream" })
     })
 }
 
@@ -886,7 +890,8 @@ async fn asset(State(app): State<AppRef>, Path(path): Path<String>) -> Response 
         return ApiError::new(404, "Not Found").into_response();
     };
     match tokio::fs::read(app.root.join("service/static/assets").join(name)).await {
-        Ok(b) => ([("content-type", ctype), ("cache-control", "no-cache")], b).into_response(),
+        // a page needs its fonts on every load and they never change under one name (assets/fonts/fonts.css)
+        Ok(b) => ([("content-type", ctype), ("cache-control", if ctype == "font/woff2" { "public, max-age=31536000, immutable" } else { "no-cache" })], b).into_response(),
         Err(_) => ApiError::new(404, "Not Found").into_response(),
     }
 }

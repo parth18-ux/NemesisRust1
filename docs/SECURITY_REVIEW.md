@@ -223,7 +223,9 @@ The other automatic checks of the dependencies and the build (PR #91), all in th
   permissive licence (ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0) are named one by one in `deny.toml` with the reason; a
   new one, or an exception that is no longer needed, fails the build. The `ui` job checks the npm packages that ship to
   the browser in the same way, without exceptions. It does not cover the copy of Cytoscape.js 3.33.1 (MIT) in
-  `service/static/assets/vendor/cytoscape.esm.min.js`, which is not an npm package here.
+  `service/static/assets/vendor/cytoscape.esm.min.js`, which is not an npm package here, nor the fonts in
+  `service/static/assets/fonts/` (Instrument Serif, Geist, Geist Mono). The fonts are under the SIL Open Font License 1.1,
+  the owner's one exception to MIT, Apache and BSD; the licence text is `OFL.txt` beside them.
 * **SBOM.** Each run of the `rust` job keeps a CycloneDX list of all Rust crates of the server as the artifact `sbom` of
   the workflow run, for GitHub's default time (90 days).
 * **Property tests.** The parsers of untrusted input (request bodies, numbers and times, the webhook signature, the Range
@@ -269,7 +271,7 @@ is not built.
 
 | Page | Policy | Notes |
 |---|---|---|
-| `/app` | `APP_CSP` | Scripts and styles only from this origin, fonts from Google Fonts, `connect-src 'self'` |
+| `/app` | `APP_CSP` | Scripts, styles and fonts only from this origin, `connect-src 'self'` |
 | `/`, `/report` | `APP_CSP` | The same React bundle as `/app`; `/console` and `/investigate` only redirect |
 | `/docs` | `DOCS_CSP` | Swagger UI from `cdn.jsdelivr.net`, pinned to 5.32.0 with subresource integrity |
 
@@ -289,8 +291,7 @@ the origin that holds the analyst key, so any new release (or a compromised CDN)
 with `sha384` integrity on both files (hashes checked against the npm package), started from `/assets/js/docs.js`
 instead of an inline script, with the validator badge (an image from swagger.io) turned off. Test: `tests/assets.rs`.
 
-Residual: `style-src-attr 'unsafe-inline'` lets injected markup restyle a page (no script). Google Fonts is a
-third-party origin for styles and fonts, without integrity (its CSS varies by browser).
+Residual: `style-src-attr 'unsafe-inline'` lets injected markup restyle a page (no script).
 
 ## 10. XSS
 

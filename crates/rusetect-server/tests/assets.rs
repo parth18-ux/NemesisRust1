@@ -27,12 +27,19 @@ async fn app_shell_and_assets() {
     // the policy allows no inline code, so the shell must carry none
     assert!(!html.contains("<style") && !html.contains("style=\"") && !html.contains("onclick="));
     assert!(html.matches("<script").count() == html.matches("<script src=").count() + html.matches("<script type=\"module\" src=").count());
-    // the three font families are unchanged
-    for font in ["Instrument+Serif", "Geist:wght@400;500;600", "Geist+Mono"] {
-        assert!(html.contains(font), "{font}");
-    }
-
     let assets: Vec<_> = rusetect_server::app_assets().collect();
+    // the three font families come from this server: each file the font sheet names is embedded, as is the fonts' licence
+    let (_, _, fonts) = get(&app, "/assets/fonts/fonts.css").await;
+    for font in ["\"Instrument Serif\"", "\"Geist\"", "\"Geist Mono\""] {
+        assert!(fonts.contains(font), "{font}");
+    }
+    for file in fonts.split("url(\"").skip(1) {
+        let name = format!("fonts/{}", file.split('"').next().unwrap());
+        assert!(assets.iter().any(|(p, t)| *p == name && *t == "font/woff2"), "{name}");
+        assert!(get(&app, &format!("/assets/{name}")).await.1["cache-control"].to_str().unwrap().contains("immutable"), "{name}");
+    }
+    assert!(assets.iter().any(|(p, _)| *p == "fonts/OFL.txt"));
+    assert!(html.contains("/assets/fonts/fonts.css") && !html.contains("https://") && !rusetect_server::APP_CSP.contains("http"));
     assert!(assets.len() >= 7, "{assets:?}");
     for (path, ctype) in &assets {
         let (status, h, body) = get(&app, &format!("/assets/{path}")).await;
@@ -62,7 +69,8 @@ async fn app_shell_and_assets() {
         assert_eq!(status, StatusCode::OK, "{page}");
         assert_eq!(h["content-security-policy"], rusetect_server::APP_CSP, "{page}");
         assert!(html.contains("<title>RuseTect</title>") && !html.contains("<style") && !html.contains("style=\""), "{page}");
-        assert_eq!(html.matches("<script").count(), html.matches("<script type=\"module\" crossorigin src=\"/assets/ui/app.js\"").count(), "{page}");
+        let files = ["<script src=\"/assets/js/theme.js\"></script>", "<script type=\"module\" crossorigin src=\"/assets/ui/app.js\"></script>"];
+        assert!(html.matches("<script").count() == 2 && files.iter().all(|f| html.contains(f)), "{page}: the two script files and nothing inline");
         for link in html.split("=\"/assets/").skip(1) {
             let name = link.split('"').next().unwrap();
             assert!(assets.iter().any(|(p, _)| *p == name), "{page} links {name}, which is not embedded");
