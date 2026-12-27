@@ -78,6 +78,9 @@ export const pager = (offset: number, shown: number, total: number) => ({
   first: total ? offset + 1 : 0, last: offset + shown, page: Math.floor(offset / PAGE) + 1, pages: Math.max(1, Math.ceil(total / PAGE)), hasNext: offset + shown < total,
 });
 
+/** The row's own mark covers the replay; what a demo server was sent through /assess is demonstration data too, as on its alert. */
+export const isDemoTxn = (t: any, demoServer: boolean): boolean => !!t.demo || (demoServer && t.source === "assess");
+
 // ---- detail
 
 /** SHAP reason codes as bar rows: `max` is the largest contribution, so `<progress>` shows each one's share. */

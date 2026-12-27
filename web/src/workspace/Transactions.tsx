@@ -6,7 +6,7 @@ import {api, ApiError} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {useRoute} from "../lib/router";
-import {BANDS, CSV_MAX_BYTES, CURRENCIES, FORMATS, MESSAGE_MAX, MOTIFS, SESSION_FLAGS, SESSION_NUMBERS, SOURCES, SORT_COLS, assessSignals, batchPayments, cascadeStages, featureRows, filtersOf, fixed, listPath, money, nextSort, nowStamp, num, pager, readQuery,
+import {BANDS, CSV_MAX_BYTES, CURRENCIES, FORMATS, MESSAGE_MAX, MOTIFS, SESSION_FLAGS, SESSION_NUMBERS, SOURCES, SORT_COLS, assessSignals, batchPayments, cascadeStages, featureRows, filtersOf, fixed, isDemoTxn, listPath, money, nextSort, nowStamp, num, pager, readQuery,
   scoreBody, searchHash, toInput, txnHref, words, type Filters, type Sort} from "../lib/transactions";
 import {Band} from "./AlertDrawer";
 import {TransactionDetail} from "./TransactionDetail";
@@ -33,9 +33,9 @@ function Stats() {
   const dec = Object.entries(s.decisions ?? {});
   return (
     <div className="grid kpis" id="tx-stats">
-      <div className="card kpi"><h3>Payments seen</h3><div className="v">{num(s.payments_seen)}</div><div className="sub">scored by this engine</div></div>
+      <div className="card kpi"><h3>Payments seen</h3><div className="v">{num(s.payments_seen)}</div><div className="sub">scored, plus history loaded without scoring</div></div>
       <div className="card kpi"><h3>Accounts tracked</h3><div className="v">{num(s.accounts_tracked)}</div><div className="sub">in engine state</div></div>
-      <div className="card kpi"><h3>Decisions</h3><div className="v">{num(dec.reduce((a, [, n]) => a + (n as number), 0))}</div><div className="sub">{dec.map(([k, n]) => `${k} ${num(n)}`).join(" · ") || "none yet"}</div></div>
+      <div className="card kpi"><h3>Payments scored</h3><div className="v">{num(dec.reduce((a, [, n]) => a + (n as number), 0))}</div><div className="sub">{dec.map(([k, n]) => `${k} ${num(n)}`).join(" · ") || "none yet"}</div></div>
       <div className="card kpi"><h3>Open ring cases</h3><div className="v">{num(s.open_cases)}</div><div className="sub">linked by the engine</div><p className="src">source: GET /api/v2/stats</p></div>
     </div>
   );
@@ -46,6 +46,7 @@ function Results({f, sort, offset}: {f: Filters; sort: Sort; offset: number}) {
   const [err, setErr] = useState("");
   const [again, setAgain] = useState(0);
   const [busy, setBusy] = useState(true);
+  const {isDemo} = useStore(session);
   const path = listPath(f, sort, offset);
   useEffect(() => { // the rows stay until the next ones arrive, so a clicked column header keeps the focus; an answer to an older address is dropped
     let live = true;
@@ -55,6 +56,7 @@ function Results({f, sort, offset}: {f: Filters; sort: Sort; offset: number}) {
   }, [path, again]);
   if (err) return <ErrorState what="The payments could not be loaded." text={err} onRetry={() => setAgain(again + 1)} />;
   if (!r) return <Loading rows={8} />;
+  const past = r.offset > 0 && !r.transactions?.length;
   const rows: any[] = r.transactions ?? [], p = pager(r.offset, rows.length, r.total);
   const go = (o: number) => { location.hash = searchHash(f, sort, o); };
   return (
@@ -72,15 +74,15 @@ function Results({f, sort, offset}: {f: Filters; sort: Sort; offset: number}) {
               <td className="mono">{t.from_bank}:{t.from_account}</td><td className="mono">{t.to_bank}:{t.to_account}</td>
               <td className="r num">{money(t.amount, t.currency)}</td><td className="fold">{t.format}</td><td className="r num">{fixed(t.risk, 4)}</td><td><Band band={t.band} /></td>
               <td className="fold">{(t.typologies ?? []).map(words).join(", ") || <span className="muted">none</span>}</td>
-              <td className="fold">{t.demo ? <span className="pill p-demo plain" title="Demonstration data: the replayed demo stream">Demo</span> : words(t.source)}</td>
+              <td className="fold">{!t.demo && words(t.source)} {isDemoTxn(t, isDemo) && <span className="pill p-demo plain" title={`Demonstration data: ${t.demo ? "the replayed demo stream" : "assessed on a demo server"}`}>Demo</span>}</td>
               <td>{t.alert_id ? <a className="mono" href={`#/alerts/${enc(t.alert_id)}`}>{t.alert_id}</a> : <span className="muted">none</span>}</td></tr>))
-            : <tr><td colSpan={COLS.length} className="empty">{Object.keys(f).length ? "No stored payment matches these filters." : "No payment decision is stored yet."}</td></tr>}</tbody></table>
+            : <tr><td colSpan={COLS.length} className="empty">{past ? <>There is no such page: this search finds {num(r.total)} in all. <a id="tx-last" href={searchHash(f, sort, (p.pages - 1) * r.limit)}>Go to the last page</a></> : Object.keys(f).length ? "No stored payment matches these filters." : "No payment decision is stored yet."}</td></tr>}</tbody></table>
       </div>
-      <div className="pager" id="tx-pager">
+      <div className="pager" id="tx-pager" hidden={past}>
         <span>{r.total ? `${p.first} to ${p.last} of ${num(r.total)}` : "0 payments"}</span><span className="sp" />
-        <button className="btn" type="button" id="tx-prev" disabled={r.offset === 0} onClick={() => go(Math.max(0, r.offset - r.limit))}>Previous</button>
+        <button className="btn" type="button" id="tx-prev" disabled={busy || r.offset === 0} onClick={() => go(Math.max(0, r.offset - r.limit))}>Previous</button>
         <span>Page {p.page} of {p.pages}</span>
-        <button className="btn" type="button" id="tx-next" disabled={!p.hasNext} onClick={() => go(r.offset + r.limit)}>Next</button>
+        <button className="btn" type="button" id="tx-next" disabled={busy || !p.hasNext} onClick={() => go(r.offset + r.limit)}>Next</button>
       </div>
     </>
   );

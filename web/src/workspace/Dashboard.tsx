@@ -287,13 +287,13 @@ export function DashboardView({data, bucket, setBucket, isDemo, onData}: {data: 
         <Kpi label="Live events" m={p.live_events ?? {}} sub="received through the signed webhook" id="live" />
         <Kpi label="Demo payments replayed" m={p.demo_replayed ?? {}} sub="synthetic, never counted as live events" id="replayed" />
         <Kpi label="Flagged and stored" m={p.flagged} sub={`${num(p.stored.value)} stored decisions read`} values={seriesOf(series, flaggedIn)} id="flagged" />
-        <Kpi label="High risk (hold, block)" m={note("", byBand ? (byBand.hold || 0) + (byBand.block || 0) : null, "stored decisions in the hold and block bands (see window)")} values={seriesOf(series, highIn)} id="high" />
+        <Kpi label="High risk (hold, block)" m={note("the server gave no count by band", byBand ? (byBand.hold || 0) + (byBand.block || 0) : null, "stored decisions in the hold and block bands (see window)")} values={seriesOf(series, highIn)} id="high" />
         <Kpi label="Confirmed fraud" m={{value: d.detection.confirmed_fraud, source: d.detection.source, note: d.detection.confirmed_fraud_note}} id="confirmed" />
         <Kpi label="Open alerts" m={a.open} sub={`${num(a.unassigned.value)} unassigned · ${num(a.total.value)} total`} id="alerts" />
-        <Kpi label="Open investigations" m={note("", closed === null || typeof inv.total.value !== "number" ? null : inv.total.value - closed, "investigations not closed")} sub={`${num(inv.sla_breached.value)} past SLA`} id="inv-open" />
-        <Kpi label="Closed investigations" m={note("", closed, "investigations closed (maker-checker)")} id="inv-closed" />
+        <Kpi label="Open investigations" m={note("the server gave no count by status", closed === null || typeof inv.total.value !== "number" ? null : inv.total.value - closed, "investigations not closed")} sub={`${num(inv.sla_breached.value)} past SLA`} id="inv-open" />
+        <Kpi label="Closed investigations" m={note("the server gave no count by status", closed, "investigations closed (maker-checker)")} id="inv-closed" />
         <Kpi label="Flagged payees" m={e.flagged_payees} sub={`${num(e.ring_cases.value)} ring cases · ${num(e.campaigns.value)} campaigns`} id="payees" />
-        <Kpi label="Scam messages scored" m={data.lure.ok ? note("", data.lure.v?.messages ?? null, "GET /api/v2/alerts/summary (lure detector counters)") : {value: null, note: data.lure.e}}
+        <Kpi label="Scam messages scored" m={data.lure.ok ? note("the server gives no count until it has scored a message", data.lure.v?.messages ?? null, "GET /api/v2/alerts/summary (lure detector counters)") : {value: null, note: data.lure.e}}
           sub={`${num(lure.pushed)} pushed · ${num(lure.held)} held back · ${num(lure.escalated)} payments escalated`} id="scam" />
       </section>
       <div className="grid cols-2" id="row1">

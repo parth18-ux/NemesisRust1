@@ -3,7 +3,9 @@
 // value is the engine's stored result. What the store does not keep (stage scores, feature values, device data) is said so.
 import {Fragment, useEffect, useRef, useState} from "react";
 import {api, ApiError} from "../lib/api";
-import {CFG_FILE, L1_THRESHOLD, fixed, liveFacts, money, netHref, num, payerHref, reasonRows, split, timelineRows, txnHref, words} from "../lib/transactions";
+import {CFG_FILE, L1_THRESHOLD, fixed, isDemoTxn, liveFacts, money, netHref, num, payerHref, reasonRows, split, timelineRows, txnHref, words} from "../lib/transactions";
+import {session} from "../lib/session";
+import {useStore} from "../lib/store";
 import {Band, NetLink} from "./AlertDrawer";
 import {Evidence} from "./Evidence";
 import {ErrorState, Loading} from "../components/States";
@@ -16,6 +18,7 @@ const None = ({what = "none"}: {what?: string}) => <span className="muted">{what
 export function TransactionDetail({id}: {id: string}) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState<{text: string; missing: boolean} | null>(null);
+  const {isDemo} = useStore(session);
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     let live = true;
@@ -36,9 +39,9 @@ export function TransactionDetail({id}: {id: string}) {
   return (
     <div className="txd">
       <p className="small"><a href="#/transactions">&larr; All stored payments</a></p>
-      {t.demo && <div className="banner demo" role="note"><b>Demonstration data</b><span>This payment comes from the replay of recorded IBM AMLworld (synthetic) payments, not from a bank.</span></div>}
+      {isDemoTxn(t, isDemo) && <div className="banner demo" role="note"><b>Demonstration data</b><span>{t.demo ? "This payment comes from the replay of recorded IBM AMLworld (synthetic) payments, not from a bank." : "This payment was assessed on a demonstration server; it did not come from a bank."}</span></div>}
       <section className="card" aria-labelledby="td-h">
-        <div className="card-h"><h2 id="td-h" tabIndex={-1} ref={head}>Payment <span className="mono">{t.id}</span></h2><Band band={t.band} /> {t.demo && <Demo />}
+        <div className="card-h"><h2 id="td-h" tabIndex={-1} ref={head}>Payment <span className="mono">{t.id}</span></h2><Band band={t.band} /> {isDemoTxn(t, isDemo) && <Demo />}
           {al && <a className="btn" href={`#/alerts/${enc(al.alert_id)}`}>Open alert {al.alert_id}</a>}
           <a className="btn" href={netHref(t.to_bank, t.to_account)}>Show on graph</a></div>
         <div className="grid cols-2">

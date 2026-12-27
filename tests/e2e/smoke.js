@@ -618,6 +618,18 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       await page.waitForFunction(() => document.querySelectorAll("#al-table tbody tr[data-id]").length === 6);
       const all = await page.locator("#al-table tbody tr[data-id]").evaluateAll((t) => t.map((r) => r.dataset.id));
       assert(first.every((id, i) => all[i] === id) && new Set(all).size === 6, "rows kept, none repeated: " + all);
+      const n0 = errors.length, off = (r) => r.fulfill({status: 503, json: {detail: "store offline"}}), third = /\/api\/v2\/alerts\?.*offset=6/;
+      await page.route(third, off);
+      for (let i = 0; i < 2; i++) {
+        const [bad] = await Promise.all([page.waitForResponse((x) => third.test(x.url())), page.click("#al-more")]);
+        assert(bad.status() === 503, "each click asks for the failed page");
+        await page.waitForSelector("#al-more:not([disabled])");
+        assert(/page=2$/.test(await page.evaluate(() => location.hash)) && await page.locator("#al-table tbody tr[data-id]").count() === 6, "the page stays when nothing loaded: " + await page.evaluate(() => location.hash));
+      }
+      await page.unroute(third, off);
+      errors.length = n0;
+      await page.click("#al-more");
+      await page.waitForFunction(() => document.querySelectorAll("#al-table tbody tr[data-id]").length > 6 && /page=3$/.test(location.hash));
     } finally { await page.unroute(/\/api\/v2\/alerts\?/, small); }
   });
 
@@ -706,6 +718,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector("#al-table tbody [data-open]");
   });
 
+  await check("alerts: a status filter with no hit is not an empty desk, and an unknown status in the address is named", async () => {
+    await page.goto(BASE + "/app?st=1#/alerts?status=duress_hold");
+    await page.waitForSelector("#al-table >> text=No alert matches these filters.");
+    assert(await page.locator("#al-seedbox").count() === 0, "no offer to load alerts into a desk that has some");
+    await page.goto(BASE + "/app?st=2#/alerts?status=nonsense");
+    await page.waitForSelector('#al-table >> text="nonsense" is not a decision status');
+    assert(await page.inputValue("#al-status") === "nonsense", "the filter shows it");
+  });
+
   await check("alerts: the SLA due column marks an overdue alert", async () => {
     const past = async (route) => { const r = await route.fetch(), j = await r.json(); j.alerts[0].status = "open"; j.alerts[0].workflow = {sla_due: "2020-01-01T00:00:00Z"}; j.alerts[1].workflow = {}; await route.fulfill({response: r, json: j}); };
     await page.route(/\/api\/v2\/alerts\?/, past);
@@ -763,6 +784,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const off = (r) => r.abort(), n0 = errors.length;
     await page.route(/\/api\/v2\/alerts\?/, off);
     try {
+      await page.fill("#al-review [name=note]", "half a thought");
       await page.click('[data-review="release"]');
       await page.waitForSelector("#al-reload", {timeout: 10000});
       assert(await page.locator("[data-review][disabled]").count() === 4, "decisions off until the alert is read again");
@@ -774,6 +796,10 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.click("#al-reload");
     await page.waitForSelector("#al-rmsg >> text=status was open and is now held, version 0 is now 1");
     assert((await page.textContent("#al-rmsg")).includes(b.analyst) && await page.locator("[data-review]:not([disabled])").count() === 4, "decisions back on: " + await page.textContent("#al-rmsg"));
+    assert(await page.inputValue("#al-review [name=note]") === "half a thought", "the typed note survives the reload");
+    await page.click('[data-review="hold"]');
+    await page.waitForSelector("#al-rmsg >> text=Recorded: hold");
+    assert(await page.inputValue("#al-review [name=note]") === "", "a recorded decision clears the note");
     assert(errors.slice(n0).every((e) => /409|ERR_FAILED/.test(e)), errors.slice(n0).join(" | "));
     errors.length = n0;
     await page.keyboard.press("Escape");
@@ -951,6 +977,28 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       await page.waitForFunction(() => /band=allow/.test(location.hash));
       assert(!/offset/.test(await page.evaluate(() => location.hash)) && /sort=risk/.test(await page.evaluate(() => location.hash)), "a new filter starts at the first page and keeps the sort");
     } finally { await page.unroute(/\/api\/v2\/transactions\?/, small); }
+  });
+
+  await check("transactions: a page past the end says so and links to the last one; the pager waits for the answer; assessed rows are Demo here", async () => {
+    await page.goto(BASE + "/app?past=1#/transactions?offset=5000");
+    await page.waitForSelector("#tx-table >> text=There is no such page");
+    assert(!(await page.isVisible("#tx-pager")), "no nonsense counts");
+    await page.click("#tx-last");
+    await page.waitForSelector("#tx-table [data-txn]");
+    assert(await page.locator("#tx-next[disabled]").count() === 1, "the last page");
+    let release;
+    const held = new Promise((r) => { release = r; }), slow = async (route) => { await held; await route.continue(); };
+    await page.route(/\/api\/v2\/transactions\?/, slow);
+    try {
+      await page.click("#tx-table [data-sort=risk]");
+      await page.waitForSelector("#tx-table[aria-busy=true]");
+      assert(await page.locator("#tx-pager button:not([disabled])").count() === 0, "the pager is off while a page loads");
+      release();
+      await page.waitForSelector("#tx-table[aria-busy=false]");
+    } finally { release(); await page.unroute(/\/api\/v2\/transactions\?/, slow); }
+    await page.goto(BASE + "/app?past=2#/transactions?source=assess");
+    await page.waitForSelector("#tx-table [data-txn]");
+    await page.waitForFunction(() => [...document.querySelectorAll("#tx-table tbody tr")].every((r) => r.querySelector(".p-demo")));
   });
 
   await check("transactions: an answer to an earlier search that arrives late is dropped", async () => {

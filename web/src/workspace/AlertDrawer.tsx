@@ -28,6 +28,7 @@ export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onI
   const closeBtn = useRef<HTMLButtonElement>(null);
   const clicked = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(""); // kept when the alert is reloaded, cleared once a decision is recorded
   const [rmsg, setRmsg] = useState<Msg>(null);
   const [tmsg, setTmsg] = useState<{ok: boolean; text: string} | null>(null);
   const [timeline, setTimeline] = useState<any[] | {error: string} | null>(null);
@@ -70,15 +71,15 @@ export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onI
     else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0]?.focus(); }
   };
 
-  const onReview = async (action: string, btn: HTMLButtonElement, note: string) => {
+  const onReview = async (action: string, btn: HTMLButtonElement) => {
     clicked.current = btn;
     setBusy(true); setRmsg(null);
     try {
-      const d = await decide(a, action, note);
+      const d = await decide(a, action, note.trim());
       if (d.alert) onChange(d.alert);
       const m = decisionMessage(d, action);
       setRmsg(m);
-      if (d.kind === "ok") toast(`Alert ${a.alert_id}: ${words(d.alert.status)}`);
+      if (d.kind === "ok") { setNote(""); toast(`Alert ${a.alert_id}: ${words(d.alert.status)}`); }
     } catch (e) {
       if (e instanceof ApiError && e.kind === "stale") setStale(true);
       setRmsg({ok: false, text: fail(e), warning: null});
@@ -177,11 +178,11 @@ export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onI
       <section className="drawer-f" aria-label="Decision">
         <p className="small muted">Decides the payment. A block needs two different analysts (four-eyes); release and block are final.
           Block approvals: {gate.approvals.length ? gate.approvals.join(", ") : "none"}{a.status === "block_pending_second_approval" ? " (waiting for a second analyst)" : ""}.</p>
-        <form id="al-review" className="form" key={`r${version}`} noValidate onSubmit={(e) => e.preventDefault()}>
-          <textarea className="full" name="note" aria-label="Note on the decision (optional)" placeholder="Note (optional)" maxLength={500} rows={1} disabled={!!gate.why} />
+        <form id="al-review" className="form" noValidate onSubmit={(e) => e.preventDefault()}>
+          <textarea className="full" name="note" aria-label="Note on the decision (optional)" placeholder="Note (optional)" maxLength={500} rows={1} value={note} onChange={(e) => setNote(e.target.value)} disabled={!!gate.why} />
           <div className="full btn-row">{REVIEW.map(([k, label]) => (
             <button key={k} className={`btn ${k === "approve_block" ? "danger" : ""}`} type="button" data-review={k} disabled={busy || stale || !!gate.why || (k === "approve_block" && gate.mine)}
-              onClick={(e) => onReview(k, e.currentTarget, String(new FormData(e.currentTarget.form!).get("note") || "").trim())}>{label}</button>))}</div>
+              onClick={(e) => onReview(k, e.currentTarget)}>{label}</button>))}</div>
           {gate.why ? <p className="full small muted" id="al-rwhy">{gate.why}</p>
             : gate.mine ? <p className="full small muted" id="al-rwhy">You approved the block; a different analyst must give the second approval.</p> : null}
         </form>
