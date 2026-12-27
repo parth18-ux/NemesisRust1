@@ -62,7 +62,7 @@ function PayAfter({r, sent}: {r: any; sent: Sent}) {
     </div>);
 }
 
-const VERDICT: Record<string, string> = {high: "Reads like a scam", caution: "Treat with caution", safe: "No scam pattern found"};
+const VERDICT: Record<string, string> = {high: "Reads like a scam", caution: "Treat with caution", safe: "Low scam risk"};
 const TONES = ["allow", "hold", "block"];
 
 /** The message in the middle with the model's phrases marked, and the verdict beside it. */
@@ -88,6 +88,7 @@ function Result({r, sent, model}: {r: any; sent: Sent; model: Model}) {
           <h2 className="verdict" tabIndex={-1} ref={head}>{VERDICT[r.band] ?? "Verdict not available"}</h2>
           <p><BandPill band={r.band} /> <span className="kpi-mini"><b className="mono" id="sc-risk">{fixed(r.risk, 4)}</b> risk</span> <span className="kpi-mini"><b className="mono">{fixed(r.model_risk, 4)}</b> model probability</span></p>
           <Scale score={r.risk} marks={[["caution", model?.thresholds?.caution], ["high", model?.thresholds?.high]]} tones={TONES} />
+          {signals.length > 0 && <p className="small">Rule signals raise the band on their own, so it can stand above the place of the score on the scale.</p>}
           <p><b>What the server advises:</b> {r.action}</p>
           {signals.length > 0 && <><h3>Rule signals</h3><ul className="sc-ul">{signals.map((h: any) => <li key={h.label}>{h.label}</li>)}</ul></>}
           {(r.tactics || []).length > 0 && <><h3>Tactics</h3><p>{r.tactics.map((t: any) => <span key={t.label}><span className="pill plain">{t.label}</span>{" "}</span>)}</p></>}
@@ -133,7 +134,7 @@ function CheckMessage({model, onScored}: {model: Model; onScored: () => void}) {
   const done = !!(a.out && sent);
   return (
     <section className={`sc-check ${done ? "done" : ""}`} id="sc-check" aria-labelledby="sc-check-h">
-      <div id="sc-out" aria-live="polite">
+      <div id="sc-out">
         {done && <Result r={a.out} sent={sent!} model={model} />}
         {a.busy && <p className="muted small" role="status">Scoring…</p>}
         {problem && <Err text={problem} />}
@@ -210,7 +211,7 @@ function History({rev, onModel}: {rev: number; onModel: (m: Model) => void}) {
               <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Id</th><th role="columnheader" scope="col">Scored at (UTC)</th><th role="columnheader" scope="col">Band</th><th role="columnheader" scope="col" className="r">Risk</th><th role="columnheader" scope="col">Workflow</th><th role="columnheader" scope="col">Redacted text</th><th role="columnheader" scope="col">Warning</th></tr></thead>
               <tbody role="rowgroup">{h.messages.map((m: any) => <tr role="row" key={m.message_id}>
                 <td role="cell" className="mono t-id">{m.message_id}</td><td role="cell" className="mono small t-time">{String(m.at ?? "").replace("T", " ").replace("Z", "")}</td><td role="cell" className="t-band"><BandPill band={m.band} /></td><td role="cell" className="r mono t-risk">{fixed(m.risk, 3)}</td>
-                <td role="cell" className="t-flow">{m.workflow ?? <span className="muted">none</span>}</td><td role="cell" className="sc-wrap t-text">{m.text}</td><td role="cell" className="t-more">{m.notified ? "pushed" : <span className="muted">no</span>}</td></tr>)}</tbody></table></div>
+                <td role="cell" className="t-flow">{m.workflow ?? <span className="muted">none</span>}</td><td role="cell" className="sc-wrap t-text">{m.text}</td><td role="cell" className="t-warn">{m.notified ? "pushed" : <span className="muted">no</span>}</td></tr>)}</tbody></table></div>
           ) : <p className="empty">{h.stored ? "No message matches." : "No message has been checked yet. The first one you check above starts this history."}</p>}</>}
       </div>
     </Card>
@@ -298,7 +299,7 @@ function Sanctions() {
       <div aria-live="polite">
         {a.err && <Err text={a.err} />}
         {a.out && <div id="sn-out" data-hit={String(a.out.hit)}>
-          <p className="verdict">{a.out.hit ? "On the list" : "Not on the list"} <span className={`pill ${a.out.hit ? "p-bad" : "p-ok"}`}>{a.out.hit ? "hit" : "no hit"}</span></p>
+          <p className="verdict">{a.out.hit ? "Possible match on the list" : "No match above the threshold"} <span className={`pill ${a.out.hit ? "p-bad" : "p-ok"}`}>{a.out.hit ? "hit" : "no hit"}</span></p>
           <p className="small muted">Threshold <span className="mono">{a.out.threshold}</span> (fitted on validation only)</p>
           <div className="table-wrap"><table><caption className="sr-only">Five closest list entries</caption>
             <thead><tr><th scope="col">List entry</th><th scope="col">List id</th><th scope="col">Program</th><th scope="col" className="r">Score</th><th scope="col">Result</th></tr></thead>

@@ -114,6 +114,9 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const target = (await src.getAttribute("href")).slice(1);
     assert(await page.locator(`.sources li#${target} code`).textContent() === "results/model_comparison_tabular.json", "sources panel entry");
     assert(await page.locator("#rehearsals .card").count() === 3, "three rehearsal cards");
+    const bars = await page.locator(".rep-bars g").evaluateAll((l) => l.map((g) => [g.querySelector("text").textContent, g.querySelector(".n").textContent, g.querySelector("rect").getBoundingClientRect().width]));
+    const rows = await page.locator("#models tbody tr").evaluateAll((l) => l.map((x) => [x.cells[0].textContent, x.cells[2].textContent]));
+    assert(bars.length === rows.length && bars.every((b, i) => b[0] === rows[i][0] && b[1] === rows[i][1] && (!i || b[2] <= bars[i - 1][2])), "the picture shows the table's figures: " + JSON.stringify(bars[0]));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
   });
@@ -250,6 +253,29 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator("#ops-health tbody tr").count() >= 1, "models_sha256 rows");
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(over <= 0, `page scrolls sideways by ${over}px`);
+  });
+
+  await check("operations: one status line first, then what needs a look, each leading to its details", async () => {
+    const h = await (await page.request.get(BASE + "/api/health")).json();
+    await page.goto(BASE + "/app?now=1#/pilot");
+    await page.waitForSelector("#ops-now .answer-v");
+    const line = () => page.textContent("#ops-now .answer-v"), at = () => page.locator("[data-trouble]").evaluateAll((l) => l.map((x) => x.dataset.trouble));
+    assert(h.ready && !h.durable && (await line()) === "Running, with things to check" && (await at()).includes("pl-latency"), "memory store named: " + await at());
+    await page.locator('[data-trouble="ops-health"] button').click();
+    assert(await page.evaluate(() => document.activeElement.id) === "ops-health", "Details moves to the part");
+    const good = {...h, ready: true, durable: true, drift: "ok", store: {kind: "redis", reachable: true}, signing: {...h.signing, ephemeral: false}, audit: {stored: true, unsaved: 0}};
+    let body = good;
+    const mock = (rt) => (body ? rt.fulfill({json: body}) : rt.fulfill({status: 500, json: {detail: "health down"}}));
+    await page.route("**/api/health", mock);
+    try {
+      const again = async (want) => { await page.click("[data-refresh] button"); await page.waitForFunction((w) => document.querySelector("#ops-now .answer-v")?.textContent === w, want); };
+      await again("Running as planned");
+      assert((await at()).length === 0, "nothing to check");
+      body = {...good, ready: false}; await again("Not ready");
+      body = null; await again("Status not available");
+      assert((await page.textContent("#ops-now")).includes("health could not be read"), "the failure is named");
+    } finally { await page.unroute("**/api/health", mock); }
+    errors.splice(0, errors.length, ...errors.filter((e) => !/status of 500/.test(e))); // the answer made to fail above
   });
 
   await check("operations: the restore's audit counts are shown, with an alert when entries were lost", async () => {
@@ -1521,6 +1547,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector("#ai-state");
     assert((await page.textContent("#ai-state")).includes("AI is not configured."), "not configured");
     assert((await page.textContent("#ai-state")).includes("environment variables"), "keys are env variables");
+    assert((await page.textContent("#ai-state .answer-v")) === "Not configured" && (await page.textContent("#ai-state")).includes("Needs AI, so off now"), "the state is the page's answer");
     assert(await page.locator('#main input[type=password], #main input[name*=key i]').count() === 0, "no key input");
     assert((await page.locator('tr[data-provider="anthropic"]').textContent()).includes("not configured"), "provider row");
     assert(await page.locator("#main table").count() >= 2 && (await page.locator("#ai-cap-h").count()) === 1, "capability matrix");
@@ -2065,8 +2092,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(top[0] < top[1], "the state stands above the sections " + top);
     const v = await page.textContent("#rp-verdict"), ok = await page.locator('[data-pack][data-valid="true"]').count();
     assert(v.startsWith(reportVerified.chain && ok === reportVerified.packs ? "Signatures verified" : "Not fully verified") && v.includes(`${ok} of ${reportVerified.packs} evidence pack`), v);
-    for (const [valid, words] of [[true, "The chain holds"], [null, "Check not finished"], [false, "The chain is broken"]]) {
-      await page.route("**/api/v2/audit", async (rt) => { const res = await rt.fetch(), j = await res.json(); await rt.fulfill({response: res, json: {...j, chain_valid: valid}}); });
+    for (const [valid, words] of [[true, "The chain holds"], [null, "Check not finished"], [false, "The chain is broken"], ["wiped", "The chain is broken"]]) {
+      await page.route("**/api/v2/audit", async (rt) => { const res = await rt.fetch(), j = await res.json(); await rt.fulfill({response: res, json: valid === "wiped" ? {...j, chain_valid: false, total: 0, entries: []} : {...j, chain_valid: valid}}); });
       try {
         await page.goto(BASE + `/app?chain=${valid}#/reports`);
         await page.waitForSelector("#rp-state .answer-v");

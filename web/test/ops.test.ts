@@ -2,7 +2,7 @@
 import {describe, it, expect} from "vitest";
 import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
-import {auditState, driftRows, latencyStats, modelHashes, quantile, restoreGap, exceptionState} from "../src/lib/ops";
+import {auditState, driftRows, latencyStats, modelHashes, quantile, restoreGap, exceptionState, troubles} from "../src/lib/ops";
 import * as ops from "../src/lib/opsFacts";
 import type {Fact} from "../src/lib/facts";
 import {SECTIONS, sectionOf} from "../src/workspace/sections";
@@ -18,6 +18,18 @@ function* walk(x: unknown): Generator<Fact<unknown>> {
   else if (Array.isArray(x)) for (const y of x) yield* walk(y);
   else if (x && typeof x === "object") for (const y of Object.values(x)) yield* walk(y);
 }
+
+describe("what needs a look", () => {
+  const good = {ready: true, durable: true, drift: "ok", store: {kind: "redis", reachable: true}, signing: {alg: "Ed25519", key_id: "k", ephemeral: false}, audit: {stored: true, unsaved: 0}};
+  const none = {failed: [], unscored: 0, checks: []};
+  it("is empty only when every signal is good, and puts problems before warnings", () => {
+    expect(troubles({health: good, ...none})).toEqual([]);
+    const t = troubles({health: {...good, durable: false, drift: "alert", audit: {stored: true, unsaved: 2}}, failed: [{what: "f", why: "w", at: "pl-volume"}], unscored: 1, checks: [{ok: true, what: "x", why: "", at: "a"}, {ok: false, what: "restore", why: "", at: "ops-restore"}]});
+    expect(t.map((x) => [x.state, x.at])).toEqual([["bad", "pl-drift"], ["bad", "pl-audit"], ["bad", "ops-restore"], ["warn", "pl-latency"], ["warn", "pl-volume"], ["warn", "pl-unscored"]]);
+    expect(t.find((x) => x.at === "pl-unscored")!.what).toBe("1 payment without a decision");
+    expect(troubles({health: null, ...none})).toEqual([]);
+  });
+});
 
 describe("operations facts", () => {
   const list = [...walk([ops.restored, ops.rolledBack, ops.rehearsal, ops.loadTest, ops.livePath, ops.exceptions])];

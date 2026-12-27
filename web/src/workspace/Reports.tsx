@@ -83,17 +83,20 @@ function AuditCard({s}: {s: Load<any>}) {
   );
 }
 
+const CASES_SHOWN = 12;
 function CasesCard() {
+  const [every, setEvery] = useState(false);
   const s = useLoad(() => api("/v2/investigations?limit=500"));
   return (
     <section className="rp-part" aria-labelledby="rp-h"><h2 id="rp-h">Investigation reports</h2>
       <p className="small muted">One printable document for each case, with payments, evidence, notes and audit history. Its signatures are checked again each time it is opened.</p>
       <Wait s={s}>{(r) => { const all: any[] = r.investigations || []; return <>
-        {all.length ? <ul className="rp-docs">{all.map((c) => <li key={c.case_id}>
+        {all.length ? <ul className="rp-docs">{(every ? all : all.slice(0, CASES_SHOWN)).map((c) => <li key={c.case_id}>
           <p className="rp-kicker">{c.case_id}</p>
           <h3><a href={`#/reports/${enc(c.case_id)}`}>{c.title}</a></h3>
           <p className="rp-doc-n"><span className={`pill ${STATUS_CLS[c.status] ?? ""}`}>{words(c.status)}</span> <PrioPill p={c.priority} /> <span className="small muted">{(c.alert_ids || []).length} alert{(c.alert_ids || []).length === 1 ? "" : "s"} · updated {shortTime(c.updated_at)}</span></p></li>)}</ul>
           : <div className="quiet"><EmptyArt /><p>No investigation yet. Open one from an alert, and its report appears here.</p><a className="btn" href="#/alerts">Open alert management</a></div>}
+        {!every && all.length > CASES_SHOWN && <button className="btn" type="button" id="rp-every" onClick={() => setEvery(true)}>Show all {all.length} reports</button>}
         <p className="src cap">Source: GET /api/v2/investigations</p></>; }}</Wait>
     </section>
   );
@@ -106,9 +109,9 @@ function Overview() {
   return (
     <div className="rp-page">
       <section className="answer" id="rp-state" aria-labelledby="rp-state-h">
-        <div className="answer-main"><h2 className="answer-k" id="rp-state-h">State of the signed audit record</h2>
-          <Wait s={audit}>{(a) => <><p className="answer-v"><b className="words">{a.total ? CHAIN(a.chain_valid) : "Nothing recorded yet"}</b></p>
-            <p className="answer-n">{a.total} {a.total === 1 ? "entry" : "entries"} in the audit trail. {!a.total ? "The first alert or case action starts it." : a.chain_valid ? "The server checked every hash and every link between entries." : a.chain_valid === null ? "The server has not checked every entry yet. Load the page again." : "An entry was changed or removed. Do not rely on these reports until this is explained."}</p></>}</Wait></div>
+        <div className="answer-main"><h2 className="answer-k" id="rp-state-h">State of the audit record</h2>
+          <Wait s={audit}>{(a) => <><p className="answer-v"><b className="words">{a.total || a.chain_valid === false ? CHAIN(a.chain_valid) : "Nothing recorded yet"}</b></p>
+            <p className="answer-n">{a.total} {a.total === 1 ? "entry" : "entries"} in the audit trail. {!a.total && a.chain_valid !== false ? "The first alert or case action starts it." : a.chain_valid ? `The server checked every hash and every link between entries${a.chain_signed === true ? ", and the signed end of every chain" : ""}.` : a.chain_valid === null ? "The server has not checked every entry yet. Load the page again." : "An entry was changed or removed. Do not rely on these reports until this is explained."}</p></>}</Wait></div>
         <div className="answer-side"><VerifyCard alerts={alerts} /></div>
       </section>
       <CasesCard />

@@ -30,8 +30,8 @@ function TypingResult({r, what}: {r: b.TypingResult; what: string}) {
   const kind = b.typingKind(r);
   return (
     <div className="bh-res" data-typing={kind}>
-      <p className="verdict">{kind === "anomaly" ? "Not the same hand" : kind === "match" ? "The same hand" : "Not enough samples yet"}</p>
-      <p>{what}: {kind === "anomaly" ? <span className="pill p-bad">typing unlike the profile</span> : kind === "match" ? <span className="pill p-ok">typing like the profile</span> : <span className="pill">profile not ready</span>}</p>
+      <p className="verdict">{kind === "anomaly" ? "Typing unlike the profile" : kind === "match" ? "Typing like the profile" : "Not enough samples yet"}</p>
+      <p>{what}: {kind === "anomaly" ? <span className="pill p-bad">anomaly</span> : kind === "match" ? <span className="pill p-ok">no anomaly</span> : <span className="pill">profile not ready</span>}</p>
       <dl className="kv"><dt>Score</dt><dd className="mono">{b.score3(r.score)}</dd>
         <dt>Threshold</dt><dd className="mono">{b.na(r.threshold)}</dd></dl>
       <How label="Method and measures"><dl className="kv"><dt>Method</dt><dd>{r.method ?? "n/a"}</dd><dt>Median z</dt><dd className="mono">{b.na(r.median_z)}</dd>

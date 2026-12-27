@@ -130,3 +130,29 @@ pre{margin:20px 0 0;background:var(--bg);border:1px solid var(--rule);border-rad
 .stat{margin-top:auto;padding-top:10px;font:400 30px/1 var(--serif)}
 .stat small:not(.src){display:block;font:500 12px/1.4 var(--sans);color:var(--ink-3);margin-top:6px}
 @media (max-width:1000px){.feat{grid-template-columns:minmax(0,1fr)}}
+
+/* benchmark report: heading and sources on the left, figures on the right; the hero is the model comparison drawn from its result file */
+.hero:has(.rep-bars) h1{font-size:clamp(40px,4.6vw,72px);line-height:.98}
+.rep-bars svg{display:block;width:100%;height:auto}
+.rep-bars text{font:400 13px var(--sans);fill:var(--ink-2)}
+.rep-bars text.n{font:500 12px var(--mono);fill:var(--ink)}
+.rep-bars rect{fill:var(--sage)}
+.rep-bars .best rect{fill:var(--accent)}
+.rep-bars .best text{fill:var(--ink);font-weight:500}
+@media (max-width:700px){.rep-bars text{font-size:11.5px}.rep-bars text.n{font-size:11px}}
+.rep-toc{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:24px;font:var(--t-control)}
+.rep-s{border-top:1px solid var(--rule);margin-top:64px;padding-block:32px 0}
+.rep-s .head h2{font-size:clamp(28px,2.6vw,38px);line-height:1.08}
+.rep-s .head .note{margin-top:4px;font-size:12px}
+.rep-b{min-width:0}
+.rep-b>:first-child,.rep-b>.lede+*{margin-top:0}
+.rep-b>.lede{margin:0 0 20px;max-width:72ch}
+.rep-s .mt{border-width:1px 0;border-radius:0}
+.rep-s .mt th{background:none}
+.rep-s .stack{gap:40px;margin-top:0}
+.rep-s .stack>.card{padding:0;border:0;background:none}
+.rep-s .stack .card h3{font:400 24px/30px var(--serif)}
+.rep-s .rep-b .feat{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (min-width:1200px){.rep-s:not(.wide){display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px 48px;align-items:start}.rep-s:not(.wide)>.head{position:sticky;top:84px}}
+@media (max-width:1000px){.rep-s .rep-b .feat{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:700px){.rep-s{margin-top:40px;padding-top:24px}}

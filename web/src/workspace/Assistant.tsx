@@ -112,8 +112,8 @@ export function NarrativePanel({caseId, onAccepted, auto}: {caseId: string; onAc
         <span className="pill plain p-info" id="nr-template">{TEMPLATE_LABEL}</span>{" "}
         <span className="small">Built from fixed templates over the stored case data (no language model, no AI). It never blocks or changes a decision.</span></div>
       <div className="row-btns"><button className="btn primary" type="button" data-nr-gen disabled={state === "busy"} onClick={generate}>{n ? "Regenerate draft" : "Generate draft"}</button></div>
-      <div className="nr-out" aria-live="polite">
-        {state === "busy" && <p className="muted small" role="status">Generating the draft from stored data…</p>}
+      <div className="nr-out">
+        <p className={state === "busy" ? "muted small" : "sr"} role="status">{state === "busy" ? "Generating the draft from stored data…" : n ? "Draft ready." : ""}</p>
         {typeof state === "object" && <p className="msg err" role="alert">{state.error}</p>}
         {n && <>
           <Legend />
