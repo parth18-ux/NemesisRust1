@@ -412,7 +412,7 @@ pub async fn v2_investigation_narrative(State(app): State<AppRef>, h: HeaderMap,
                 Ok(Some(json!({"pack": pack, "record": record})))
             }).transpose()
         }).collect::<Result<_, ApiError>>()?;
-        let camps = rusetect::campaigns::build_recent_values(lock(&app.state).desk.alerts.values());
+        let camps = crate::campaigns(&app);
         ok(rusetect::narrative::build(&c, &alerts, &camps))
     }).await
 }

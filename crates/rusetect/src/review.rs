@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Index;
+use std::sync::Arc;
 
 pub const ACTIONS: [&str; 4] = ["approve_block", "hold", "release", "verify"]; // sorted, as Python prints them
 
@@ -32,7 +33,8 @@ pub const MAX_ALERTS: usize = 10_000;
 #[derive(Default)]
 pub struct ReviewAlerts {
     by_id: HashMap<String, u64>,
-    by_arrival: BTreeMap<u64, (String, Value)>,
+    /// shared, so a reader takes every alert out of the state lock without copying it
+    by_arrival: BTreeMap<u64, (String, Arc<Value>)>,
     final_alerts: BTreeSet<u64>,
     next_arrival: u64,
 }
@@ -43,15 +45,19 @@ impl ReviewAlerts {
     }
 
     pub fn get(&self, id: &str) -> Option<&Value> {
-        self.by_id.get(id).and_then(|arrival| self.by_arrival.get(arrival)).map(|(_, alert)| alert)
+        self.by_id.get(id).and_then(|arrival| self.by_arrival.get(arrival)).map(|(_, alert)| &**alert)
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&String, &Value)> + ExactSizeIterator {
-        self.by_arrival.values().map(|(id, alert)| (id, alert))
+        self.by_arrival.values().map(|(id, alert)| (id, &**alert))
     }
 
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator {
         self.iter().map(|(_, alert)| alert)
+    }
+
+    pub fn shared(&self) -> impl DoubleEndedIterator<Item = &Arc<Value>> + ExactSizeIterator {
+        self.by_arrival.values().map(|(_, alert)| alert)
     }
 
     /// Restore or refresh a stored alert. A refresh retains the alert's original position. Beyond MAX_ALERTS the
@@ -66,7 +72,7 @@ impl ReviewAlerts {
             arrival
         };
         self.index_final_status(arrival, alert["status"].as_str());
-        self.by_arrival.insert(arrival, (id, alert));
+        self.by_arrival.insert(arrival, (id, Arc::new(alert)));
         self.evict_over_capacity(arrival);
     }
 
@@ -78,7 +84,7 @@ impl ReviewAlerts {
 
     fn get_mut(&mut self, id: &str) -> Option<&mut Value> {
         let arrival = self.by_id.get(id)?;
-        self.by_arrival.get_mut(arrival).map(|(_, alert)| alert)
+        self.by_arrival.get_mut(arrival).map(|(_, alert)| Arc::make_mut(alert))
     }
 
     fn index_final_status(&mut self, arrival: u64, status: Option<&str>) {

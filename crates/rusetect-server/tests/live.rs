@@ -1208,11 +1208,18 @@ async fn indexed_alert_list_redis_bytes_do_not_grow_with_the_store() {
     assert!(first["alerts"][0]["assessed"]["final_decision"].is_string() && first["alerts"][0]["payment"]["amount_paid"].is_number(), "a page holds whole alerts");
     let (small, small_bytes) = redis_out_bytes(&a, &mut con, path).await;
     assert_eq!(small, first);
+    let pack = format!("/api/v2/alerts/{aid}/evidence");
+    let (few, few_bytes) = redis_out_bytes(&a, &mut con, &pack).await;
     store(&mut con, 200, 3_000, true);
     assert_eq!(get(&a, path).await["total"], live_n + 3_200, "alerts written since the last call are listed");
     let (large, large_bytes) = redis_out_bytes(&a, &mut con, path).await;
     assert_eq!((large["total"].as_u64(), large["all"].as_u64(), large["alerts"].as_array().unwrap().len()), (Some(live_n + 3_200), Some(live_n + 3_200), 20));
     assert!(large_bytes <= small_bytes + 64, "Redis bytes per page: {small_bytes} with 200 old alerts, {large_bytes} with 3,200");
+    // the linked alerts of an evidence pack come from the same index
+    let (many, many_bytes) = redis_out_bytes(&a, &mut con, &pack).await;
+    let linked = |p: &Value| p["linked_alerts"].as_array().unwrap().len();
+    assert_eq!(linked(&many), linked(&few) + 3_000, "every alert that shares an account");
+    assert!(many_bytes <= few_bytes + 64, "Redis bytes per pack: {few_bytes} with 200 old alerts, {many_bytes} with 3,200");
     // an action on instance b is listed by instance a
     let (s, acted) = status_of(&b, review(&aid, "demo-analyst-1", "hold", "nonce-ls-1")).await;
     assert_eq!(s, StatusCode::OK, "{acted}");
@@ -1787,7 +1794,12 @@ async fn a_lost_audit_reply_or_a_refused_write_neither_duplicates_nor_loses_entr
     for i in 0..6 {
         ln.set(if i % 2 == 0 { 3 } else { 0 });
         note(&sa, i, 1);
-        get(&a, "/api/health").await;
+        // a cut reply can mark the store down until the sweep (once a second) reaches it again
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while get(&a, "/api/health").await["audit"]["unsaved"] != 0 {
+            assert!(std::time::Instant::now() < deadline, "entry {i} was not stored within 10 s");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
     }
     ln.set(0);
     get(&a, "/api/health").await;

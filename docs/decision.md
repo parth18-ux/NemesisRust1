@@ -200,6 +200,7 @@ PRAMAAN parity and the attack-stream replay are unchanged.
 
 **8j. Review fixes: campaign cap, worker input check, future timestamps.** Campaign building is quadratic and runs under
 the state lock, so `/v2/str` and `/v2/campaigns` now link only the newest 2,000 alerts (`campaigns::MAX_ALERTS`).
+(Since 27 December 2026 the building runs without the state lock; the cap stays.)
 Redis workers now send payments with an unknown payment format or currency to the dead-letter stream, using the API's own
 lists, since the model reads those as missing and approves almost everything. The API refuses (422) a payment timestamped
 more than one day ahead of the wall clock, which would otherwise make every window evict relative to a far-future time.

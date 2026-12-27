@@ -1159,20 +1159,21 @@ pub fn all_alerts(app: &crate::Shared) -> Result<Vec<Value>, ApiError> {
 fn read_all_alerts(app: &crate::Shared, committed_live_only: bool) -> Result<Vec<Value>, ApiError> {
     let du = store_of(&mut lock(&app.state))?;
     let durable = du.is_some();
-    let mut stored: IndexMap<String, Value> = IndexMap::new();
+    let mut stored: IndexMap<String, Option<Value>> = IndexMap::new();
     if let Some(du) = du {
         let k = du.key("alerts");
         let m: Vec<(String, String)> = du.run(true, |st| redis::cmd("HGETALL").arg(&k).query(&mut st.con)).map_err(store_err)?;
-        stored = m.into_iter().filter_map(|(id, v)| serde_json::from_str(&v).ok().map(|a| (id, a))).collect();
+        stored = m.into_iter().filter_map(|(id, v)| serde_json::from_str(&v).ok().map(|a| (id, Some(a)))).collect();
         stored.sort_by(|a, _, b, _| b.cmp(a));
     }
     let s = lock(&app.state);
     let mut out: Vec<Value> = s.desk.alerts.iter().rev().filter_map(|(id, a)| {
-        stored.shift_remove(id).or_else(|| {
+        // taken, not removed: a removal moves every later entry, under the state lock
+        stored.get_mut(id).and_then(Option::take).or_else(|| {
             (!committed_live_only || !durable || a["event_id"].is_null()).then(|| a.clone())
         })
     }).collect();
-    out.extend(stored.into_values());
+    out.extend(stored.into_values().flatten());
     Ok(out)
 }
 
@@ -1187,7 +1188,7 @@ pub(crate) fn authoritative_alert_rows(app: &crate::Shared) -> Result<Vec<(Arc<V
 pub(crate) fn alert_rows(app: &crate::Shared) -> Result<Vec<(Arc<Value>, bool)>, ApiError> {
     let du = store_of(&mut lock(&app.state))?;
     let Some(du) = du else {
-        return Ok(lock(&app.state).desk.alerts.values().rev().map(|a| (Arc::new(a.clone()), false)).collect());
+        return Ok(lock(&app.state).desk.alerts.shared().rev().map(|a| (a.clone(), false)).collect());
     };
     if !du.indexed_alerts {
         return authoritative_alert_rows(app);
@@ -1525,6 +1526,25 @@ pub(crate) mod tests {
             ix.set(id.into(), None);
         }
         assert!(ix.by_account.is_empty() && ix.rows.is_empty(), "nothing is left behind");
+    }
+
+    /// Memory mode: the rows a page is cut from are the desk's own alerts, so a page copies the alerts it shows and no
+    /// others, however many are stored; a change made meanwhile does not reach a row already read.
+    #[test]
+    fn memory_rows_do_not_copy_the_desk() {
+        let app = crate::new_shared();
+        let mut s = lock(&app.state);
+        (s.live, s.desk) = (Live::default(), ReviewDesk::new());
+        for i in 0..300 {
+            s.desk.alerts.insert(format!("M{i}"), json!({"alert_id": format!("M{i}"), "status": "open"}));
+        }
+        drop(s);
+        let rows = alert_rows(&app).unwrap();
+        let mut s = lock(&app.state);
+        assert_eq!(rows.len(), 300);
+        assert!(rows.iter().zip(s.desk.alerts.shared().rev()).all(|(r, a)| Arc::ptr_eq(&r.0, a)), "an alert was copied");
+        s.desk.set_field("M299", "status", json!("released"));
+        assert_eq!((&rows[0].0["status"], &s.desk.alerts["M299"]["status"]), (&json!("open"), &json!("released")));
     }
 
     fn get(con: &mut redis::Connection, k: &str) -> Option<String> {
