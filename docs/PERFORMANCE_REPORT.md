@@ -18,8 +18,8 @@ capacity figure** and not a measurement of the Vercel deployment.
 | `f1_after` | `f9b36a2`: with the F5 fix (bounded heavy reads) and the pair-window change for retries | 2026-11-18T16:11:37Z |
 
 The commit ids in the file were recorded before this branch was rebased onto `main` (after pull request #39 merged,
-with no change to any file): `2b56a8e` is now `15ca39f` and `f9b36a2` is now `484eb37`. The protocol was committed as
-`364b4a5` (then `22b7fd8`) before any measurement.
+with no change to any file): `2b56a8e` is now `b2357f0` and `f9b36a2` is now `866fe7f`. The protocol was committed as
+`c2c2844` (then `22b7fd8`) before any measurement.
 
 Design (both runs): concurrency 1, 8, 32, 64, 128; 3 repetitions on
 fresh processes; webhook 20,000 events per level after 1,000

@@ -35,7 +35,7 @@ since the correction after the run, see below): the script first reads raw rows 
 clean stream up to mid, fits the models, maps, r1, B and thresholds, writes them (maps included) to
 research/out/evasion_fix_half1.json, then checks that file (load_checkpoint) and only then reads rows [mid, TEST0),
 builds the attack streams and scores anything of half 2; the half-2 stage uses the maps and B from the file.
-Correction after the one run (results unchanged, not re-run): the run at commit 0cd81c6 dumped and scored the whole
+Correction after the one run (results unchanged, not re-run): the run at commit b59ac66 dumped and scored the whole
 clean stream, half 2 included, before it wrote the checkpoint, and built the attack streams (raw rows only) before it.
 Only half-1 rows (a mask on the original row) entered r1, B, the maps and the thresholds; features, the pair
 noisy-OR and the models (trained on rows before VAL0) are causal, so no half-2 row could change a half-1 value.

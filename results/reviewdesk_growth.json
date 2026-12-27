@@ -1,7 +1,7 @@
 {
   "protocol_commit": "d1cd5c308d74fb1af915289eede2a4fac11cd138",
   "server_revisions": {
-    "baseline": "015bd0ee267174cb8a4d9274421b63290ed754b8",
+    "baseline": "0697164d8468e806c467412634f0ca29dbc1d194",
     "candidate": "c21104373d99ab40d76bde3def4d9875bb7a3b84"
   },
   "benchmark": "e2e_bench f1 growth",
@@ -279,7 +279,7 @@
         "redis_server": "Redis server v=7.2.11 sha=00000000:0 malloc=libc bits=64 build=7aff70a03388e2dc"
       },
       "variant": "baseline",
-      "server_revision": "015bd0ee267174cb8a4d9274421b63290ed754b8",
+      "server_revision": "0697164d8468e806c467412634f0ca29dbc1d194",
       "warmup": {
         "concurrency": 4,
         "requests": 1000,
@@ -1002,7 +1002,7 @@
         "redis_server": "Redis server v=7.2.11 sha=00000000:0 malloc=libc bits=64 build=7aff70a03388e2dc"
       },
       "variant": "baseline",
-      "server_revision": "015bd0ee267174cb8a4d9274421b63290ed754b8",
+      "server_revision": "0697164d8468e806c467412634f0ca29dbc1d194",
       "warmup": {
         "concurrency": 4,
         "requests": 1000,
@@ -1243,7 +1243,7 @@
         "redis_server": "Redis server v=7.2.11 sha=00000000:0 malloc=libc bits=64 build=7aff70a03388e2dc"
       },
       "variant": "baseline",
-      "server_revision": "015bd0ee267174cb8a4d9274421b63290ed754b8",
+      "server_revision": "0697164d8468e806c467412634f0ca29dbc1d194",
       "warmup": {
         "concurrency": 4,
         "requests": 1000,

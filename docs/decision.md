@@ -382,7 +382,7 @@ that tokens depend on the registry and the secret. Only tests were added; `verif
 (entropy of outgoing USD over distinct payees, share of small payments, distinct payees paid a small amount,
 pass-through ratio; "small" is below the training median, log_usd 6.8878) were added to a third L2 model and compared
 with the same model without them, at the served alert counts on the second half of HI-Small validation, under rule F1-F4
-pre-registered in `research/fanout_eval.py` (committed in a73cc8f before the run). F1 and F2 failed: block-band recall
+pre-registered in `research/fanout_eval.py` (committed in 9b460f8 before the run). F1 and F2 failed: block-band recall
 was 0.6489 (precision 0.5215) with the features, exactly the control's 0.6489 (0.5215), against 0.6374 (0.5123) for the
 current model, so the gain of 0.0115 is below the 0.02 margin and comes from the extra model, not from the features. F3
 and F4 passed (PR-AUC 0.6572 against 0.6496 for the current model and 0.6601 for the control; worst PR-AUC under the
@@ -417,7 +417,7 @@ Criteria, all four must pass or the feature is not shipped and the failure is re
   one of each occurs. (c) One hand-built scenario per motif (five) returns that motif, and the same payments shifted
   outside the window return none.
 - **M2 nothing on allow.** No approved payment carries a motif reason, in (a) and (b).
-- **M3 scores unchanged.** `examples/parity_dump 20000 100000` on this branch against `origin/main` (3971c4f): after
+- **M3 scores unchanged.** `examples/parity_dump 20000 100000` on this branch against `origin/main` (777162f): after
   deleting the motif reason object from the branch's lines, the two dumps are byte-identical (`cmp`).
 - **M4 small overhead.** The motif pass costs at most 50 microseconds on average per flagged payment on the
   `score_bench` slice (100,000 of history, 20,000 scored), measured by timing the pass alone, and it does not run for
@@ -659,7 +659,7 @@ in `docs/PILOT.md`. Preserve the frozen policy, export fingerprints and run conf
 Keep payment-level exports and private identifiers in the pilot environment. Log the outcome even if the served score
 loses and use a new holdout for any subsequent tuning.
 
-**8ak. ReviewDesk indexed eviction growth comparison (pre-registered).** Compare main `015bd0e` with the isolated
+**8ak. ReviewDesk indexed eviction growth comparison (pre-registered).** Compare main `0697164` with the isolated
 candidate `c211043` using the existing signed F1 webhook generator and timing in `e2e_bench f1 growth`. Keep the
 same release toolchain, Redis version and four logical CPUs for both. Run the same load-generator binary against
 each server, on loopback, with fresh Redis and server processes per repetition. Run three pairs, in baseline–candidate,
@@ -680,7 +680,7 @@ the candidate. Median throughput rose from 2,539.81 to 4,300.90 events/s (+69.34
 p99 latencies fell from 30.90 to 13.32 ms (−56.89%). Every stage that started above capacity improved throughput by
 65.59–69.34%. The three stages that finished below capacity ranged from −8.19% to +7.77% in throughput. Median p99
 fell at all seven stages. See `results/reviewdesk_growth.json` for each run, store size, and binary checksum.
-Revisions measured: baseline main `015bd0e` and candidate `c211043` (the eviction change alone on `015bd0e`), under
+Revisions measured: baseline main `0697164` and candidate `c211043` (the eviction change alone on `0697164`), under
 protocol commit `d1cd5c3`, as recorded in the results file. The candidate was not re-measured after it was carried onto
 the pilot-evaluator branch with the 8aj work, nor after the later fix that also caps restores of evicted alerts.
 
@@ -1118,10 +1118,10 @@ listed below and were fixed before the first trial. Harness: `e2e_bench read` (c
 Output: `results/read_bench.json` (per trial and summaries) and `results/read_bench_offers.csv.gz` (one row per
 offer).
 
-- Revisions: main `2597c5b` (current origin/main) and baseline `015bd0e` (the drafting baseline, before the
+- Revisions: main `cb44b30` (current origin/main) and baseline `0697164` (the drafting baseline, before the
   ReviewDesk eviction index). Both are built with the same locked release toolchain and served from the same
   repository models, which are identical in both. The pair is 41 commits apart, so it is a whole-branch
-  comparison: deltas are not attributed to eviction. The eviction-only pair (`015bd0e` and `c211043`, 8ak) is not
+  comparison: deltas are not attributed to eviction. The eviction-only pair (`0697164` and `c211043`, 8ak) is not
   run here. If the baseline cannot be built, main is run alone with the same schedule.
 - Fixture: one Linux host (the 4-CPU container), loopback. Each trial starts a fresh server and a fresh redis-server
   (AOF on, appendfsync everysec, data directory deleted after the trial). The server runs with configured synthetic
@@ -1164,7 +1164,7 @@ offer).
   this topology and workload only.
 
 **8ar-result. ReviewDesk read endpoints: latency tracks the durable store, and 50,000 alerts saturates both
-revisions.** One run of the amended 8ar schedule, harness at `0bce0a1`. Every number is in `results/read_bench.json`
+revisions.** One run of the amended 8ar schedule, harness at `d6752fa`. Every number is in `results/read_bench.json`
 (one row per offer in `results/read_bench_offers.csv.gz`, binary checksums in the JSON). An earlier run of the same
 schedule was cut off by a container restart before it wrote any output; it was discarded and the whole schedule rerun.
 - 200, 2,000 and 10,000 durable alerts: all 24 trials valid, none rerun. On main, the median trial p50 of
@@ -1195,7 +1195,7 @@ and the other readers of every alert are unchanged. Test: `indexed_alert_list_re
 on main.
 - Protocol: 8ar as amended, unchanged (stages, order, warm-up, window, rates, limits, checks, validity rule and rerun,
   report). Same harness (`e2e_bench read`); its only change is RUSETECT_BENCH_OUT, which names the output files.
-- Revisions: harness role `main` is origin/main `8797f37`; harness role `baseline` is the candidate (branch
+- Revisions: harness role `main` is origin/main `f48c9af`; harness role `baseline` is the candidate (branch
   `ccr-a05856fa-mavodd`, the commit recorded in the output). Both are built with the same toolchain in this tree.
 - Output: `results/read_bench_8as.json` and `results/read_bench_8as_offers.csv.gz`.
 - Primary reading: on the candidate, the median trial p50 of `GET /api/v2/alerts?limit=20` at 10,000 and 50,000 durable
@@ -1203,7 +1203,7 @@ on main.
   and main against candidate per stage (whole-branch difference, one commit). Result for this topology and workload only.
 
 **8as-result. The indexed paged list avoids a full Redis read on a warm index, and the candidate completed valid trials at 50,000 alerts.**
-One run of the 8as schedule with the original indexed build and harness at `6490ff5`. The current build requires
+One run of the 8as schedule with the original indexed build and harness at `0989cd1`. The current build requires
 `RUSETECT_ALERT_INDEX=1` for this path. Every number is in `results/read_bench_8as.json` (one row per offer in
 `results/read_bench_8as_offers.csv.gz`); harness role `baseline` is the candidate.
 - Candidate, median trial p50 of `GET /api/v2/alerts?limit=20` at 200, 2,000, 10,000 and 50,000 durable alerts: 3.2,
@@ -1217,19 +1217,19 @@ One run of the 8as schedule with the original indexed build and harness at `6490
   each call filters and sorts every row in process (about 115 ms at 50,000 here). Evidence latency (62.6 ms at 50,000)
   is not changed by this fix and also grows with the store. The pair differs by one commit. Result for this topology
   and workload only.
-- Rerun on the current head, `eea942c` with `RUSETECT_ALERT_INDEX=1` on the candidate slot only (main `8797f37`
+- Rerun on the current head, `b9d6d45` with `RUSETECT_ALERT_INDEX=1` on the candidate slot only (main `f48c9af`
   unindexed), using the 8as-rollout recipe below and the same frozen schedule. Every number is in
   `results/read_bench_8as_indexed.json` (one row per offer in `results/read_bench_8as_indexed_offers.csv.gz`); the
-  numbers above remain those of the original `6490ff5` build. The JSON records `harness_head` as `eea942c-dirty`: the
+  numbers above remain those of the original `0989cd1` build. The JSON records `harness_head` as `b9d6d45-dirty`: the
   only uncommitted change was the 8as-rollout sentence in this file. The host reported a 2.30 GHz CPU against
-  2.10 GHz for the `6490ff5` run.
+  2.10 GHz for the `0989cd1` run.
   - Indexed head, median trial p50 of `GET /api/v2/alerts?limit=20` at 200, 2,000, 10,000 and 50,000 durable alerts:
     3.02, 6.4, 28.86 and 116.8 ms (p99 5.78, 12.06, 46.94 and 181.33 ms). Main: 9.72, 39.01, 404.19 and 6,998.16 ms.
   - Validity: the candidate had 4 of 4 valid trials at every stage, none rerun; main had 4 of 4 at 200 to 10,000 and
     none at 50,000 (all eight attempts left offers open after the drain limit).
   - 50,000, indexed head: webhook p50 1.85 ms, p99 71.96 ms; server peak RSS 1,532.96 to 1,739.18 MB against 6,669.55
     to 8,145.52 MB on main; summary p50 0.37 ms, live 1.44 ms, evidence 61.86 ms.
-  - Against `6490ff5`: list p50 is within about 2 ms at every stage (lower at 200 and 2,000, higher at 10,000 and
+  - Against `0989cd1`: list p50 is within about 2 ms at every stage (lower at 200 and 2,000, higher at 10,000 and
     50,000), and list p99 is higher at 2,000, 10,000 and 50,000 (12.06, 46.94 and 181.33 ms against 10.23, 39.99 and
     160.49 ms). The indexed head is no faster than the original build and its tail is somewhat slower; with one run
     per build on a different host clock, no difference is claimed either way. The harness does not compute the
@@ -1257,7 +1257,7 @@ revisions and binary checksums in the JSON. The trial order, staging, timing, li
 ```bash
 candidate_tree=$(pwd)
 candidate_sha=$(git rev-parse HEAD)
-baseline_sha=$(git rev-parse 8797f37)
+baseline_sha=$(git rev-parse f48c9af)
 bench_build=$(mktemp -d)
 git worktree add --detach "$bench_build/baseline" "$baseline_sha"
 CARGO_TARGET_DIR="$bench_build/baseline-target" cargo build --locked --release \
@@ -1274,7 +1274,7 @@ env -u RUSETECT_BENCH_STAGES \
 ```
 
 **8at. PR #41 (standalone v1) accounted for (G-17, 2026-12-05).** PR #41 stays open on HOLD (Parth's call) and
-none of its code is imported. Compared with main at `4185a17` (merge base `015bd0e`):
+none of its code is imported. Compared with main at `42f8084` (merge base `0697164`):
 - Only on #41: `research/reproduce_amlsim.py` with `results/standalone_amlsim.json`, an exact reproduction of the archived
   AMLSim holdout from its pinned generator whose recorded verdict is "does not transfer"; it re-scores an archived
   holdout and is not a new evaluation. `results/standalone_verification.json` (the standalone candidate's check list).
@@ -1328,7 +1328,7 @@ files are still unpinned.
 ML-03: the calibration of the served policy is measured on HI-Small validation (CDLA-Sharing-1.0) at the revision and
 hash pinned in `research/calibration_eval.py`; the spent test part is cut off before any row is parsed or scored. The design
 (the served maps in-sample, a crossfit on the two halves of validation, metrics by rail, day bootstrap) is that script's
-docstring, committed (`be04126`) before it first read real data; no mechanical fix was needed, and the only later edit is to wording.
+docstring, committed (`1a7fce8`) before it first read real data; no mechanical fix was needed, and the only later edit is to wording.
 
 **8aw-result. Calibration of the served policy on HI-Small validation (ML-03, 2026-12-24).** Evaluation only: nothing served
 changes. Every number is in `research/out/calibration_eval.json`. The in-sample block alerts and recall equal those of

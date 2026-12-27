@@ -1,6 +1,6 @@
 # Baseline test report (Stage W0)
 
-Recorded on 16 Nov 2026 against `main` at `aa9121f`, before any website change. Every number below was read from the
+Recorded on 16 Nov 2026 against `main` at `f200667`, before any website change. Every number below was read from the
 command's own output in this session; nothing is carried over from earlier reports.
 
 Machine: 4 logical CPUs, Linux 6.18.44, `cargo 1.97.0`, `rustc 1.97.0`, Python 3.13.18, `redis-server` installed

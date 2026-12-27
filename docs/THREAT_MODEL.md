@@ -4,14 +4,14 @@ Backlog item S-06 of `docs/PRE_DOMAIN_ROADMAP.md`. This version replaces the ear
 adds the route inventory, the configuration and data-store inventory, a numbered threat register with owners and test
 evidence, and a reconciliation of `docs/SECURITY_REVIEW.md` findings F1 to F11 against the code.
 
-- **Basis.** Code on branch `ccr-a05856fa-mavodd` at `eea942c` (PR #52 head, since merged to main as `4b73bc3`), read on
+- **Basis.** Code on branch `ccr-a05856fa-mavodd` at `b9d6d45` (PR #52 head, since merged to main as `c392b07`), read on
   29 November 2026, with the changes of PR #54 (T-02 demo ingress guard, build commit in `/api/health`, Redis URL
-  check; merged to main as `2ca94e6` on 1 December 2026) noted where they apply. Line numbers refer to main at `2ca94e6` and were checked
-  unchanged at `99cc2d7` (PR #53 and PR #56 merged on 2 December 2026; neither changes server source).
+  check; merged to main as `78eb1d0` on 1 December 2026) noted where they apply. Line numbers refer to main at `78eb1d0` and were checked
+  unchanged at `ba7f194` (PR #53 and PR #56 merged on 2 December 2026; neither changes server source).
   The P-01 paging PR (5 December 2026) shifts lines in `lib.rs` and `review.rs`; the rows it touches (T-14, T-16, the
   `/api/v2/alerts` and `/api/v2/audit` routes) name functions instead.
   No test was run for this document; "test evidence" names a test that exists in the tree and is run by CI
-  (`.github/workflows/ci.yml`), whose checks were green at `eea942c`.
+  (`.github/workflows/ci.yml`), whose checks were green at `b9d6d45`.
 - **Limits.** This is an internal review by the team that wrote the code. There has been **no external penetration
   test or independent security review** (S-08). Production could not be probed; statements about the deployed site
   come from the code and `docs/SECURITY_REVIEW.md` section 14.
@@ -83,7 +83,7 @@ Values are never recorded here. Read sites are in `crates/rusetect-server/src` u
 | `RUSETECT_HASH_SALT` | Secret | `crates/rusetect/src/context_rules.rs:37` | Salt for hashed identifiers. Required with analyst keys; demo: published demo salt |
 | `RUSETECT_WEBHOOK_SECRET` | Secret | `live.rs:1060` | Webhook HMAC key, 16+ characters. Missing or short: webhook answers `503` |
 | `RUSETECT_WEBHOOK_SECRET_PREVIOUS` | Secret | `live.rs:1065` | Accepted next to the current secret during rotation; ignored if short |
-| `REDIS_URL`, `KV_URL` | Secret (holds credentials) | `live.rs:452`; `bin/worker.rs:6`, `bin/replay.rs:34` | Durable store. Missing: in memory. Rejected URL: in memory with `store.note` at `eea942c`; PR #54 makes `check_config` refuse to start on a URL that does not parse or has an unsupported scheme (`bad_redis_url_refuses_start`, `tests/api.rs`). Worker and replay default to a local `redis://` URL |
+| `REDIS_URL`, `KV_URL` | Secret (holds credentials) | `live.rs:452`; `bin/worker.rs:6`, `bin/replay.rs:34` | Durable store. Missing: in memory. Rejected URL: in memory with `store.note` at `b9d6d45`; PR #54 makes `check_config` refuse to start on a URL that does not parse or has an unsupported scheme (`bad_redis_url_refuses_start`, `tests/api.rs`). Worker and replay default to a local `redis://` URL |
 | `UPSTASH_REDIS_REST_URL`, `KV_REST_API_URL` | Config | `live.rs:460` | Only produce a `store.note` telling the operator to connect the Redis URL |
 | `RUSETECT_REDIS_PREFIX` | Config | `live.rs:454` | Key namespace, default prefix in code. PR #56: one database or prefix per environment, never shared between a demo and real data (`docs/live.md`); passed through by `deploy/docker-compose.yml` |
 | `RUSETECT_ALERT_INDEX` | Config | `live.rs:455` | `1` enables the indexed paged alert list (PR #52); cutover in `docs/RUNBOOK.md` section 5 |
@@ -133,7 +133,7 @@ whole run (`with_state`); "heavy" means it runs under the `HEAVY_READS` concurre
 | GET | `/api` | public | open | none | reads health (lock) | `untested_routes_answer_over_http` |
 | GET | `/api/health` | public | open; shows demo auth, ephemeral key, store kind | none | reads (lock) | `health_and_pages`, `memory_fallback_reports_not_durable`, `redis_outage_fails_closed_and_recovers` |
 | POST | `/api/v2/payment` | channel+ | open | typed payment fields; new accounts capped | engine state (lock) | `single_payment`, `payment_format_and_currency_are_validated`, `future_timestamps_are_refused` |
-| POST | `/api/v2/events/payment` | public; HMAC is the credential | `403` `demo_mode_ingress_refused` before any other check (PR #54, `live.rs:1059`; at `eea942c`: open, but `503` until a webhook secret is set) | signature, timestamp within 300 s (`live.rs:56`), `event_id` 1 to 128 characters, `auth` object checked | engine, desk, ledger, feed, idempotency (memory or Redis) | `valid_signature_is_accepted_and_a_replay_returns_the_stored_result`, `bad_signature_and_stale_timestamp_are_refused`, `previous_secret_is_accepted_during_rotation`, `a_claimed_event_is_a_409_with_retry_after`, `concurrent_duplicates_commit_once` (`tests/live.rs`); demo refusal `demo_mode_refuses_real_ingress_and_keeps_demo_data` (`tests/demo_ingress.rs`, PR #54) |
+| POST | `/api/v2/events/payment` | public; HMAC is the credential | `403` `demo_mode_ingress_refused` before any other check (PR #54, `live.rs:1059`; at `b9d6d45`: open, but `503` until a webhook secret is set) | signature, timestamp within 300 s (`live.rs:56`), `event_id` 1 to 128 characters, `auth` object checked | engine, desk, ledger, feed, idempotency (memory or Redis) | `valid_signature_is_accepted_and_a_replay_returns_the_stored_result`, `bad_signature_and_stale_timestamp_are_refused`, `previous_secret_is_accepted_during_rotation`, `a_claimed_event_is_a_409_with_retry_after`, `concurrent_duplicates_commit_once` (`tests/live.rs`); demo refusal `demo_mode_refuses_real_ingress_and_keeps_demo_data` (`tests/demo_ingress.rs`, PR #54) |
 | GET | `/api/v2/live` | any, also in handler | open | newest 50 | reads feed (brief lock, Redis outside lock) | `valid_signature_is_accepted_and_a_replay_returns_the_stored_result`, `configured_keys_gate_reads_and_case_work_by_role` (`tests/intel_auth.rs`) |
 | GET | `/api/v2/drift` | any | open | none | reads drift (lock) | `drift_sees_demo_inputs_in_distribution_and_alerts_on_a_shifted_stream` |
 | POST | `/api/v2/assess` | channel+ | open | message 5,000 characters, consent flag | engine, desk, context layer (lock) | `assess_endpoint_veto_and_consent`, `oversized_strings_are_refused_before_they_reach_state`, `configured_keys_gate_reads_and_case_work_by_role` |
@@ -176,7 +176,7 @@ whole run (`with_state`); "heavy" means it runs under the `HEAVY_READS` concurre
 | POST | `/api/v2/sanctions/screen` | channel+ | open | typed fields | none (lock) | `sanctions_screen_finds_variants_and_validates` |
 | POST | `/api/v2/payee/check` | channel+ | open | typed fields | none (lock) | `payee_check_verdicts_and_validation` |
 | GET | `/api/v2/message-model` | any | open | none | reads model metadata | `untested_routes_answer_over_http`, `configured_keys_gate_reads_and_case_work_by_role` |
-| POST | `/api/v2/payments/batch` | channel+ | `403` `demo_mode_ingress_refused` (PR #54, `lib.rs:1512`; open at `eea942c`) | 20,000 items, checked before parsing (`lib.rs:1519`); account cap | engine state (lock, given back every few milliseconds, F9); one batch or replay at a time; counts by its size in the request limit; `503` when too many wait | `the_webhook_is_answered_while_a_batch_runs`, `bad_list_items_cannot_blow_up_the_error_answer`, `oversized_body_is_refused_before_the_handler`; demo refusal `demo_mode_refuses_real_ingress_and_keeps_demo_data` (PR #54) |
+| POST | `/api/v2/payments/batch` | channel+ | `403` `demo_mode_ingress_refused` (PR #54, `lib.rs:1512`; open at `b9d6d45`) | 20,000 items, checked before parsing (`lib.rs:1519`); account cap | engine state (lock, given back every few milliseconds, F9); one batch or replay at a time; counts by its size in the request limit; `503` when too many wait | `the_webhook_is_answered_while_a_batch_runs`, `bad_list_items_cannot_blow_up_the_error_answer`, `oversized_body_is_refused_before_the_handler`; demo refusal `demo_mode_refuses_real_ingress_and_keeps_demo_data` (PR #54) |
 | GET | `/api/v2/cases` | any, also in handler | open | `limit` 1 to 500 | reads engine cases (lock) | `untested_routes_answer_over_http`, `configured_keys_gate_reads_and_case_work_by_role` |
 | POST | `/api/v2/onboard` | channel+ | open | typed application fields | none (lock) | `onboarding_gate` |
 | GET | `/api/v2/model-card` | public | open | none | reads model metadata | `untested_routes_answer_over_http` |
@@ -255,7 +255,7 @@ No threat is rated Critical. High threats where the mitigation or the test is mi
 | ID | Missing | Next step |
 |---|---|---|
 | T-01 | No code mitigation (configuration only) | Parth actions O1 to O3 of `SECURITY_REVIEW.md` |
-| T-02 | Code guard and test merged with PR #54 (`2ca94e6`); deployment paths and per-environment Redis scoping with PR #56 (`99cc2d7`); the interactive-route and shared-Redis residuals have no code control | Never send real data to the demo; give every demo its own Redis database or key prefix (`docs/RUNBOOK.md`, PR #54) (S-05) |
+| T-02 | Code guard and test merged with PR #54 (`78eb1d0`); deployment paths and per-environment Redis scoping with PR #56 (`ba7f194`); the interactive-route and shared-Redis residuals have no code control | Never send real data to the demo; give every demo its own Redis database or key prefix (`docs/RUNBOOK.md`, PR #54) (S-05) |
 | T-04 | No expiry, revocation or SSO; tests cover lookup only | S-01, S-02 |
 | T-24 | No tenant control or test | Record the single-tenant deployment decision under S-03, or build tenant ids with negative tests |
 | T-33 | No independent test | S-08 |
@@ -273,7 +273,7 @@ consortium publish and demo reset/next (refused outside demo mode, a supervisor 
 
 ## 8. Reconciliation of `docs/SECURITY_REVIEW.md` F1 to F11
 
-| # | Severity in review | Review status | Code at `2ca94e6` | Tests present | Reconciled status |
+| # | Severity in review | Review status | Code at `78eb1d0` | Tests present | Reconciled status |
 |---|---|---|---|---|---|
 | F1 | Low | Fixed | `read_json` logs the path, returns the file name (`lib.rs:1352-1360`) | `read_json_failure_does_not_show_the_server_path` | Fixed and tested |
 | F2 | Medium | Fixed | CSP on the four older pages, now replaced by the `/app` bundle under `APP_CSP` (the legacy pages and `LEGACY_CSP` are removed) | `app_shell_and_assets`, smoke CSP checks | Fixed and tested |
@@ -283,7 +283,7 @@ consortium publish and demo reset/next (refused outside demo mode, a supervisor 
 | F6 | High | Fixed | `map_while` and 1M step limit (`pyre.rs:95-120`); fail-closed redaction | three tests named in section 13, all present | Fixed and tested |
 | F7 | High | Fixed | Batch length first (`lib.rs:1519`); bounded collection (`validate.rs`); `error_body` (`lib.rs:249-310`) | five tests named in section 13, all present | Fixed and tested |
 | F8 | High as deployed | Open, Parth O1 to O3 | Demo mode unchanged in code by design | none applicable | Open (configuration). Live state not re-probed |
-| F9 | Medium | Fixed (PR #90, after `2ca94e6`) | `v2_batch` and `demo_next` score through `in_turns` (`lib.rs`) | `the_webhook_is_answered_while_a_batch_runs`, `a_batch_answers_as_its_payments_do_one_by_one`, `a_demo_reset_waits_for_a_running_replay` (`tests/limits.rs`) | Fixed and tested |
+| F9 | Medium | Fixed (PR #90, after `78eb1d0`) | `v2_batch` and `demo_next` score through `in_turns` (`lib.rs`) | `the_webhook_is_answered_while_a_batch_runs`, `a_batch_answers_as_its_payments_do_one_by_one`, `a_demo_reset_waits_for_a_running_replay` (`tests/limits.rs`) | Fixed and tested |
 | F10 | Low | Accepted | PBKDF2 outside the lock (`lib.rs:1232`, `lib.rs:1244`) | no test of lock independence | Accepted; no change |
 | F11 | Low | Open, Parth O5 | `CORS_ORIGINS` default `*` (`lib.rs:412`) | none | Open (configuration) |
 
