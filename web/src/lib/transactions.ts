@@ -6,7 +6,7 @@ import cascade from "../../../service/models/cascade_config.json";
 import {voidReasons} from "./api";
 
 export const PAGE = 50;
-export const FILTERS = ["account", "bank", "band", "source", "typology", "min_amount", "max_amount", "from", "to"] as const;
+export const FILTERS = ["account", "bank", "band", "source", "typology", "format", "currency", "min_amount", "max_amount", "from", "to"] as const;
 export type Filters = Partial<Record<(typeof FILTERS)[number], string>>;
 export const BANDS = ["allow", "verify", "hold", "block", "shadow_review"];
 export const SOURCES = ["live", "assess", "demo_stream"];
@@ -37,20 +37,29 @@ export function split(k: string): [string, string] {
 export const toInput = (t?: string) => (t ? t.replace(" ", "T") : "");
 export const fromInput = (v: string) => (v ? v.replace("T", " ") : "");
 
-export function readQuery(q: URLSearchParams): {f: Filters; offset: number} {
+export type Sort = {key: string; dir: 1 | -1};
+/** The columns the server sorts by (its `sort` values). */
+export const SORT_COLS = ["time", "amount", "risk"];
+export const NEWEST: Sort = {key: "time", dir: -1};
+/** New, large or risky first on a first click; a second click flips. */
+export const nextSort = (cur: Sort, key: string): Sort => ({key, dir: cur.key === key ? (-cur.dir as 1 | -1) : -1});
+
+export function readQuery(q: URLSearchParams): {f: Filters; sort: Sort; offset: number} {
   const f: Filters = {};
   for (const k of FILTERS) if (q.get(k)) f[k] = q.get(k)!;
-  return {f, offset: Math.max(0, +(q.get("offset") ?? 0) || 0)};
+  const key = q.get("sort") ?? "";
+  return {f, sort: {key: SORT_COLS.includes(key) ? key : "time", dir: q.get("order") === "asc" ? 1 : -1}, offset: Math.max(0, +(q.get("offset") ?? 0) || 0)};
 }
 
-export function listPath(f: Filters, offset: number): string {
-  return "/v2/transactions?" + new URLSearchParams({...f, limit: String(PAGE), offset: String(offset)});
+export function listPath(f: Filters, s: Sort, offset: number): string {
+  return "/v2/transactions?" + new URLSearchParams({...f, sort: s.key, order: s.dir > 0 ? "asc" : "desc", limit: String(PAGE), offset: String(offset)});
 }
 
-/** The hash of a search; the filters and the page offset live in the URL, so a search can be bookmarked and Back works. */
-export function searchHash(f: Filters, offset = 0): string {
+/** The hash of a search; the filters, the sort and the page offset live in the URL, so a search can be shared and Back works. */
+export function searchHash(f: Filters, s: Sort = NEWEST, offset = 0): string {
   const q = new URLSearchParams();
   for (const k of FILTERS) if (f[k]) q.set(k, f[k]!);
+  if (s.key !== NEWEST.key || s.dir !== NEWEST.dir) { q.set("sort", s.key); q.set("order", s.dir > 0 ? "asc" : "desc"); }
   if (offset) q.set("offset", String(offset));
   return "#/transactions" + (q.size ? "?" + q : "");
 }
@@ -63,20 +72,6 @@ export function filtersOf(d: FormData): Filters {
     if (v) f[k] = k === "from" || k === "to" ? fromInput(v) : v;
   }
   return f;
-}
-
-export type Sort = {key: string; dir: 1 | -1};
-const BAND_RANK: Record<string, number> = {allow: 0, verify: 1, hold: 2, block: 3};
-const SORT_VAL: Record<string, (t: any) => string | number> = {
-  time: (t) => t.timestamp ?? "", id: (t) => t.id, amount: (t) => t.amount ?? 0, risk: (t) => t.risk ?? 0, band: (t) => BAND_RANK[t.band] ?? -1,
-};
-export const SORT_COLS = Object.keys(SORT_VAL);
-/** Time, amount, risk and band sort high or new first on a first click; the transaction id sorts a to z. A second click flips. */
-export const nextSort = (cur: Sort, key: string): Sort => ({key, dir: cur.key === key ? (-cur.dir as 1 | -1) : key === "id" ? 1 : -1});
-/** The loaded page, reordered. The server has no sort parameter here, so this never claims to order the whole result. */
-export function sortRows<T>(rows: T[], s: Sort): T[] {
-  const v = SORT_VAL[s.key];
-  return [...rows].sort((a, b) => (v(a) < v(b) ? -s.dir : v(a) > v(b) ? s.dir : 0));
 }
 
 export const pager = (offset: number, shown: number, total: number) => ({

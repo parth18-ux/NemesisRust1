@@ -97,10 +97,12 @@ Each metric is `{"value": ..., "source": "..."}`.
 
 Query (all optional): `account`, `bank` (either side of the payment; together they must match the same side), `band`,
 `source`, `typology` (a motif name: `cycle`, `scatter_gather`, `pass_through`, `fan_in`, `fan_out`), `min_amount`,
-`max_amount`, `from`, `to` (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`, UTC, by payment timestamp), `limit` (default 50, at
-most 200), `offset`. A bad value is `422`.
+`max_amount`, `format`, `currency` (the stored value, matched exactly), `from`, `to` (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`,
+UTC, by payment timestamp), `sort` (`time`, `amount` or `risk`; default `time`), `order` (`desc` or `asc`; default `desc`),
+`limit` (default 50, at most 200), `offset`. A bad value is `422`. `sort=amount` compares the stored numbers and does not
+convert currencies. A payment without the sorted value comes last in both orders; equal values keep the newest first.
 
-Returns `{total, offset, limit, data, transactions, window}`, newest payment first. A row: `id`, `source`, `demo`,
+Returns `{total, offset, limit, data, transactions, window}`, newest payment first by default. A row: `id`, `source`, `demo`,
 `timestamp`, `from_bank`, `from_account`, `to_bank`, `to_account`, `amount`, `currency`, `format`, `risk`, `band`,
 `decision`, `typologies`, `reasons`, `alert_id`, `alert_status`; live rows add `event_id`, `seq`, `received_at`,
 `payment_decision`, `context_band`, `pramaan`, `ledger`, `store`, `unscored`; demo rows add `case_id` and `synthetic_label`.

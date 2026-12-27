@@ -13,7 +13,7 @@ export const Band = ({band}: {band: string}) => (band ? <span className={`pill p
 const PRIO: Record<string, string> = {critical: "p-bad", high: "p-warn", medium: "p-info", low: ""};
 export const PrioPill = ({p}: {p: string}) => (p ? <span className={`pill ${PRIO[p] ?? ""}`}>{p}</span> : <span className="muted">none</span>);
 export const StatusCell = ({status, state}: {status: string; state: string}) => (
-  <><span className={`pill ${status === "blocked" ? "p-bad" : status === "released" ? "p-ok" : "p-info"}`}>{status}</span> <span className="small muted">{words(state)}</span></>);
+  <><span className={`pill ${status === "blocked" ? "p-bad" : status === "released" ? "p-ok" : "p-info"}`}>{words(status)}</span> <span className="small muted">{words(state)}</span></>);
 export const NetLink = ({bank, account, short}: {bank?: string; account?: string; short?: boolean}) => (account
   ? <a className="small" href={`#/network?${new URLSearchParams({account, bank: bank ?? ""})}`} title={`View ${bank ?? ""}:${account} in the network`}>{short ? "network" : "View in network"}</a> : null);
 const enc = encodeURIComponent;

@@ -42,7 +42,7 @@ export function TransactionDetail({id}: {id: string}) {
           {al && <a className="btn" href={`#/alerts/${enc(al.alert_id)}`}>Open alert {al.alert_id}</a>}
           <a className="btn" href={netHref(t.to_bank, t.to_account)}>Show on graph</a></div>
         <div className="grid cols-2">
-          <dl className="kv">
+          <dl className="kv wide">
             <dt>From</dt><dd><span className="mono">{t.from_bank}:{t.from_account}</span> <NetLink bank={t.from_bank} account={t.from_account} short /> · <a className="small" href={payerHref(t.from_bank, t.from_account)}>payments</a></dd>
             <dt>To</dt><dd><span className="mono">{t.to_bank}:{t.to_account}</span> <NetLink bank={t.to_bank} account={t.to_account} short /> · <a className="small" href={payerHref(t.to_bank, t.to_account)}>payments</a></dd>
             <dt>Amount</dt><dd className="num">{money(t.amount, t.currency)} · {t.format ?? ""}</dd>

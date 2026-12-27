@@ -188,19 +188,19 @@ export default function Alerts() {
               <tr key={r.id} className={sel.has(r.id) ? "sel" : undefined} data-id={r.id}>
                 <td data-label="Select"><input type="checkbox" data-pick={r.id} aria-label={`Select ${r.id}`} checked={sel.has(r.id)}
                   onChange={(e) => setSel((x) => { const n = new Set(x); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; })} /></td>
-                <td data-label="Alert"><button className="link-btn" type="button" data-open={r.id} onClick={(e) => open(r.id, e.currentTarget)}>{r.id}</button>
+                <td className="fold" data-label="Alert"><button className="link-btn" type="button" data-open={r.id} onClick={(e) => open(r.id, e.currentTarget)}>{r.id}</button>
                   {r.a.demo && <> <span className="pill p-demo plain" title="Demonstration data">Demo</span></>}
                   {r.case && <> <a className="pill plain small" title="In investigation" href={`#/investigations/${enc(r.case)}`}>{r.case}</a></>}</td>
                 <td className="r" data-label="Risk"><span className="num">{r.score ?? "n/a"}</span> <Band band={r.band} /></td>
                 <td data-label="Source">{r.source}</td>
                 <td data-label="Typology">{r.typology || <span className="muted">none</span>}</td>
-                <td className="mono" data-label="Entity">{r.entity} <NetLink bank={r.a.payment?.to_bank} account={r.a.payment?.to_account} short /></td>
+                <td className="mono fold" data-label="Entity">{r.entity} <NetLink bank={r.a.payment?.to_bank} account={r.a.payment?.to_account} short /></td>
                 <td data-label="Transaction"><a className="mono" href={`#/transactions/${enc(r.txn)}`}>{r.txn}</a></td>
                 <td className="mono" data-label="Time (UTC)">{r.time}</td>
                 <td data-label="Assignee">{r.assignee || <span className="muted">unassigned</span>}</td>
-                <td data-label="Status"><StatusCell status={r.status} state={r.state} /></td>
+                <td className="fold" data-label="Status"><StatusCell status={r.status} state={r.state} /></td>
                 <td data-label="Priority"><PrioPill p={r.prio} /></td>
-                <td data-label="SLA due (UTC)">{r.slaDue ? <><span className="mono">{shortTime(r.slaDue).replace(" UTC", "")}</span>{r.overdue && <> <span className="pill p-bad">overdue</span></>}</> : <span className="muted">not set</span>}</td></tr>))
+                <td className="fold" data-label="SLA due (UTC)">{r.slaDue ? <><span className="mono">{shortTime(r.slaDue).replace(" UTC", "")}</span>{r.overdue && <> <span className="pill p-bad">overdue</span></>}</> : <span className="muted">not set</span>}</td></tr>))
               : <tr><td colSpan={COLS.length + 2} className="empty">{meta.all ? "No alert matches these filters." : "The review desk holds no alert yet."}</td></tr>}</tbody>
           </table>)}
       </div>

@@ -184,7 +184,7 @@ function AlertQueue({alerts}: {alerts: Res}) {
             <tr key={r.id}><td><a className="mono" href={`#/alerts/${encodeURIComponent(r.id)}`}>{r.id}</a> {r.a.demo && <DemoPill />}</td><td className="mono">{r.time}</td>
               <td className="mono">{r.payer}</td><td className="mono">{r.entity}</td>
               <td className="num r">{money(r.a.payment?.amount_paid, r.a.payment?.payment_currency)}</td><td><Pill band={r.band} /></td>
-              <td>{r.typology || <span className="muted">none</span>}</td><td>{words(r.status)}</td></tr>))}</tbody>
+              <td>{r.typology || <span className="muted">none</span>}</td><td className="fold">{words(r.status)}</td></tr>))}</tbody>
         </table></div>
         <Cap>{`GET /api${RECENT_ALERTS} (the ${list.length} alerts with the newest payment time, of ${num(alerts.v.total)})`}</Cap></>}
     </article>);

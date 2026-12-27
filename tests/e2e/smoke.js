@@ -883,22 +883,93 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForFunction(() => location.hash.startsWith("#/network?account=COLL01") && document.querySelector("#nw-graph")?._cyreg?.cy?.nodes().length > 0);
   });
 
-  await check("transactions: column sort sets aria-sort and reorders the loaded page; Back returns focus to the payment's row", async () => {
+  // clicks a column header; resolves to the server's answer once its rows are in the table
+  const txSort = async (key, order) => {
+    const [r] = await Promise.all([page.waitForResponse((x) => new RegExp(`/api/v2/transactions\\?.*sort=${key}&order=${order}`).test(x.url())), page.click(`#tx-table [data-sort=${key}]`)]);
+    const j = await r.json();
+    await page.waitForFunction((ids) => [...document.querySelectorAll("#tx-table [data-txn]")].map((a) => a.dataset.txn).join() === ids, j.transactions.map((t) => t.id).join());
+    return j;
+  };
+  await check("transactions: column sort is the server's, sets aria-sort and keeps the focus; Back returns focus to the payment's row", async () => {
     await page.goto(BASE + "/app#/transactions");
     await page.waitForSelector("#tx-table tbody tr a");
     assert(await page.getAttribute('#tx-table th:has(button[data-sort=time])', "aria-sort") === "descending", "time sorted newest first by default");
-    await page.click("#tx-table [data-sort=amount]");
+    await txSort("amount", "desc");
     assert(await page.getAttribute('#tx-table th:has(button[data-sort=amount])', "aria-sort") === "descending", "amount descending");
     assert(await page.getAttribute('#tx-table th:has(button[data-sort=time])', "aria-sort") === "none", "time no longer sorted");
+    assert(await page.evaluate(() => document.activeElement?.dataset?.sort) === "amount", "the clicked header keeps the focus");
+    assert(/currencies are not converted/.test(await page.textContent("#tx-sort-note")), "says what sorting by amount means");
     const amts = (await page.locator("#tx-table tbody td:nth-child(5)").allTextContents()).map((x) => Number(x.replace(/[^\d.]/g, "")));
     assert(amts.length > 1 && amts.every((a, i) => i === 0 || amts[i - 1] >= a), "amounts descending: " + amts);
-    await page.click("#tx-table [data-sort=amount]");
+    const top = (await (await page.request.get(BASE + "/api/v2/transactions?limit=200")).json()).transactions.map((t) => t.amount);
+    assert(amts[0] === Math.max(...top), "the largest stored amount is first, not only the largest of a page");
+    await txSort("amount", "asc");
     assert(await page.getAttribute('#tx-table th:has(button[data-sort=amount])', "aria-sort") === "ascending", "second click flips");
     const id = await page.locator("#tx-table tbody td:nth-child(2) a").nth(1).getAttribute("data-txn");
     await page.click(`#tx-table a[data-txn="${id}"]`);
     await page.waitForSelector("#td-h:focus");
     await page.goBack();
     await page.waitForFunction((x) => document.activeElement?.dataset?.txn === x, id, {timeout: 5000});
+  });
+
+  await check("transactions: format, currency, sort and page are the server's, and a reload and Back restore them from the address", async () => {
+    const total = async (q) => (await (await page.request.get(BASE + "/api/v2/transactions?limit=1&" + q)).json()).total;
+    await page.goto(BASE + "/app#/transactions");
+    await page.waitForSelector("#tx-table tbody tr a");
+    const t = (await (await page.request.get(BASE + "/api/v2/transactions?limit=1")).json()).transactions[0];
+    assert(await page.locator(`#tx-format option[value="${t.format}"]`).count() === 1 && await page.locator(`#tx-currency option[value="${t.currency}"]`).count() === 1, "real values are suggested");
+    await txSort("risk", "desc");
+    await page.fill("#tx-form [name=format]", t.format);
+    await page.fill("#tx-form [name=currency]", t.currency);
+    const [r] = await Promise.all([page.waitForResponse((x) => /\/api\/v2\/transactions\?/.test(x.url())), page.click("#tx-form [type=submit]")]);
+    const q = new URL(r.url()).searchParams, got = await r.json();
+    assert(q.get("format") === t.format && q.get("currency") === t.currency && q.get("sort") === "risk" && q.get("offset") === "0", r.url());
+    assert(got.total > 0 && got.total === await total(`format=${encodeURIComponent(t.format)}&currency=${encodeURIComponent(t.currency)}`) && got.transactions.every((x) => x.format === t.format && x.currency === t.currency), "the server filtered");
+    // pages of 2, so that a second page exists whatever is stored
+    const small = async (route) => { const u = new URL(route.request().url()); u.searchParams.set("limit", "2"); await route.continue({url: u.href}); };
+    await page.route(/\/api\/v2\/transactions\?/, small);
+    try {
+      await page.reload();
+      await page.waitForFunction(() => document.querySelectorAll("#tx-table [data-txn]").length === 2);
+      await page.click("#tx-next");
+      await page.waitForFunction(() => /offset=2/.test(location.hash) && /^3 to/.test(document.querySelector("#tx-pager").textContent));
+      const state = () => page.evaluate(() => [location.hash, ...["format", "currency"].map((n) => document.querySelector(`#tx-form [name=${n}]`).value), document.querySelector("#tx-table th:has([data-sort=risk])").ariaSort,
+        ...[...document.querySelectorAll("#tx-table [data-txn]")].map((a) => a.dataset.txn)].join("|"));
+      const back = () => page.waitForFunction(() => /^3 to/.test(document.querySelector("#tx-pager")?.textContent ?? ""));
+      const was = await state();
+      assert(was.includes("|descending|") && was.includes(t.format), was);
+      await page.reload();
+      await back();
+      assert(await state() === was, `after a reload: ${await state()} was ${was}`);
+      await page.locator("#tx-table [data-txn]").first().click();
+      await page.waitForSelector(".risk-box");
+      await page.goBack();
+      await back();
+      assert(await state() === was, `after Back: ${await state()} was ${was}`);
+      await page.selectOption("#tx-form [name=band]", "allow");
+      await page.click("#tx-form [type=submit]");
+      await page.waitForFunction(() => /band=allow/.test(location.hash));
+      assert(!/offset/.test(await page.evaluate(() => location.hash)) && /sort=risk/.test(await page.evaluate(() => location.hash)), "a new filter starts at the first page and keeps the sort");
+    } finally { await page.unroute(/\/api\/v2\/transactions\?/, small); }
+  });
+
+  await check("transactions: an answer to an earlier search that arrives late is dropped", async () => {
+    await page.goto(BASE + "/app?late=1#/transactions");
+    await page.waitForSelector("#tx-table tbody tr a");
+    let release;
+    const held = new Promise((r) => { release = r; }), slow = async (route) => { await held; await route.continue(); };
+    await page.route(/\/api\/v2\/transactions\?.*sort=risk/, slow);
+    try {
+      await page.click("#tx-table [data-sort=risk]");
+      await page.waitForFunction(() => /sort=risk/.test(location.hash));
+      const j = await txSort("amount", "desc");
+      const late = page.waitForResponse((x) => /sort=risk/.test(x.url()));
+      release();
+      await late;
+      await page.waitForTimeout(200);
+      const ids = await page.locator("#tx-table [data-txn]").evaluateAll((a) => a.map((x) => x.dataset.txn));
+      assert(ids.join() === j.transactions.map((x) => x.id).join() && await page.getAttribute("#tx-table", "aria-busy") === "false", "the later search stays");
+    } finally { release(); await page.unroute(/\/api\/v2\/transactions\?.*sort=risk/, slow); }
   });
 
   await check("transactions: scoring a payment shows the cascade stages and features; Assess answers with the context layer", async () => {
