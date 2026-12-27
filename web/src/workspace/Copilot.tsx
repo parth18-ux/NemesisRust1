@@ -125,5 +125,5 @@ export function CopilotHost() {
 export function AskCopilotButton() {
   const open = useStore(chat).open;
   return <button type="button" className="btn" id="ask-copilot" aria-expanded={open} aria-controls="copilot" aria-keyshortcuts="Control+Shift+K Meta+Shift+K"
-    title={`Ask Copilot (${SHORTCUT})`} onClick={toggle}>Ask Copilot</button>;
+    title={`Ask Copilot (${SHORTCUT})`} onClick={toggle}><span>Ask </span>Copilot</button>;
 }

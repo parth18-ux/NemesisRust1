@@ -106,7 +106,7 @@ describe("shell parity with the old pilot page", () => {
     expect(src("Operations.tsx")).toContain("alerts from day one");
     expect(src("Operations.tsx")).toContain("PILOT_ONBOARDING.md#9-");
     expect(src("Workspace.tsx")).toContain("input.current.value = ''");
-    expect(src("SourcesPanel.tsx")).toContain("/api/v2/dashboard?bucket=day");
+    expect(src("../components/SourcesPanel.tsx")).toContain("/api/v2/dashboard?bucket=day");
   });
 });
 

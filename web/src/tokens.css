@@ -1,6 +1,6 @@
 /* RuseTect design tokens: the one palette, type scale, spacing and radii of the landing page (/), the report (/report) and the
-   workspace (/app). Edit web/src/tokens.css only: `npm run build` in web/ copies it to service/static/assets/tokens.css, the file
-   /app links. Dark is the night version of the same palette. */
+   workspace (/app). Edit web/src/tokens.css only: `npm run build` in web/ writes it, with shared.css, to
+   service/static/assets/tokens.css, the file /app links. Dark is the night version of the same palette. */
 :root{
   --paper:#ffffff; --ink:#111111; --ink-2:#5f5f5c; --ink-3:#8d8d88; --rule:#e7e6e1; --wash:#f5f4ef;
   --olive:#3c4a14; --olive-ink:#f3f5ea; --sage:#8e9b74; --sage-deep:#6f7c57; --alert:#b3261e;
@@ -42,7 +42,7 @@
   accent-color:var(--accent);
   /* radii: chips, controls and buttons, panels. 999px is for dots and count pills only */
   --radius-xs:4px; --radius-sm:6px; --radius:10px;
-  --control-h:32px; --top-h:52px; --side-w:208px; --sources-w:300px;
+  --control-h:32px; --top-h:52px; --sources-w:300px;
   /* type: size/line height. Serif for the page title and key figures, mono for ids and labels, sans for the rest */
   --t-label:500 11px/16px var(--mono); --t-meta:400 12px/16px var(--sans); --t-control:400 13px/20px var(--sans); --t-body:400 14px/20px var(--sans);
   --t-panel:600 16px/24px var(--sans); --t-drawer:400 20px/24px var(--serif); --t-title:400 28px/32px var(--serif);

@@ -1,19 +1,18 @@
-// Landing page (/). Every number comes from a committed result file (src/lib/facts.ts, imported at build time) or from the
+// Landing page (/): the money ring, then what the filter does to a million payments, then the evidence. Every number comes from a
+// committed result file (src/lib/facts.ts, imported at build time), from the fictional fixture the ring is drawn from, or from the
 // API (the model card); each carries its source.
-import {funnel as f, typologies, scoreboard, modelAp, dataset, live, lure, onboarding, typing, latency, latencyConcurrency, takeover, fmt} from "../lib/facts";
+import type {ReactNode} from "react";
+import fixture from "../../../fixtures/mule_replay.json";
+import {funnel as f, typologies, scoreboard, modelAp, dataset, live, lure, onboarding, typing, latency, latencyConcurrency, takeover, fmt, type Fact} from "../lib/facts";
+import {fixturePays} from "../lib/ring";
+import {MoneyRing, RingTable, useMedia} from "../components/Ring";
+import {How} from "../components/Answer";
 import {Src} from "../components/Src";
 import ModelCard from "./ModelCard";
 
 const cleared = {...f.l1PassRate, v: 1 - f.l1PassRate.v};
-// hero funnel: log-scaled columns, so a million payments and a few hundred cases share one axis
-const COLS: Array<[string, number, string]> = [
-  ["All payments", f.payments.v, fmt.int(f.payments.v)],
-  ["Sent on by L1", f.payments.v * f.l1PassRate.v, fmt.pct(f.l1PassRate.v)],
-  ["Block alerts", f.blockFlagged.v, fmt.int(f.blockFlagged.v)],
-  ["L4 cases", f.cases.v, fmt.int(f.cases.v)],
-];
-const H = 220, TOP = Math.log10(f.payments.v);
-const colH = (n: number) => Math.max(6, (Math.log10(Math.max(n, 1)) / TOP) * H);
+const PAYS = fixturePays(fixture), ZERO = Date.parse(fixture.start.replace(" ", "T") + ":00Z");
+const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
 
 const TABLE: Array<[string, string, string, string, boolean]> = [
   ["XGBoost", "Best single score; native missing values; TreeSHAP reasons", "Needs the engineered history features", "live L1 + L2", true],
@@ -27,180 +26,115 @@ const TABLE: Array<[string, string, string, string, boolean]> = [
 const TREE = ["XGBoost", "LightGBM", "Random Forest", "CatBoost"].map((m) => modelAp(m).v);
 const BEST = scoreboard[0];
 
-const Icon = ({d}: {d: string}) => <svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>;
+const Head = ({eyebrow, title, children}: {eyebrow: string; title: string; children?: ReactNode}) => <div className="head"><span className="eyebrow">{eyebrow}</span><h2>{title}</h2>{children && <p>{children}</p>}</div>;
+
+/** One layer or check: what it is, what it does and, where it was measured, its figure with its source. */
+const Row = ({tag, title, children, value, unit, facts}: {tag: string; title: string; children: ReactNode; value?: string; unit?: ReactNode; facts?: Array<Fact<unknown>>}) => (
+  <li><span className="tag">{tag}</span><div><h3>{title}</h3><p>{children}</p></div>
+    {value ? <p className="fig"><b className="num">{value}</b><span>{unit} <Src facts={facts!} /></span></p> : <span />}</li>);
+
+/** The test period to scale: one dot is a thousand payments, so what is cleared, scored and flagged can be compared by eye. */
+function Dots() {
+  const cols = useMedia("(max-width:700px)") ? 32 : 68;
+  const n = Math.round(f.payments.v / 1000), sent = Math.round((f.payments.v * f.l1PassRate.v) / 1000), flagged = Math.max(1, Math.round(f.blockFlagged.v / 1000));
+  const rows = Math.ceil(n / cols), dot = (i: number) => `M${(i % cols) * 14 + 7} ${Math.floor(i / cols) * 14 + 7}h0`;
+  const run = (a: number, b: number) => Array.from({length: b - a}, (_, i) => dot(a + i)).join("");
+  return (
+    <svg className="dots" viewBox={`0 0 ${cols * 14} ${rows * 14}`} role="img" aria-label={`${fmt.int(f.payments.v)} payments drawn to scale, one dot for a thousand: ${fmt.pct(cleared.v)} cleared at the first gate, ${fmt.pct(f.l1PassRate.v)} scored further, ${fmt.int(f.blockFlagged.v)} flagged to block`}>
+      <path className="d-flag" d={run(0, flagged)} /><path className="d-sent" d={run(flagged, sent)} /><path className="d-clear" d={run(sent, n)} /></svg>);
+}
 
 export default function Landing() {
   return (
     <>
       <div className="hero">
-        <span className="eyebrow">Mule and scam payment filtration</span>
-        <h1>Catch the ring.<br />Clear the rest.</h1>
-        <p className="sub">A layered AI filter for mule accounts and scam money flows. A small gatekeeper model clears most payments; the rest are scored by gradient boosted trees and linked into ring cases, with reasons. Built and benchmarked on synthetic datasets.</p>
-        <div className="ctas"><a className="btn primary" href="/app#/dashboard">Watch a replay ↗</a><a className="btn" href="/report">Read the benchmark</a></div>
-        <div className="card funnel-card">
-          <span className="eyebrow">Full evaluation of the live models · synthetic test period</span>
-          <div className="big" data-fact="cleared"><b>{fmt.pct(cleared.v)}</b><span>cleared at the first gate</span></div>
-          <svg className="funnel" viewBox="0 0 1000 300" role="img" aria-label={`Payments remaining after each layer: ${COLS.map((c) => `${c[0]} ${c[2]}`).join(", ")}`}>
-            {COLS.map(([label, n, text], i) => (
-              <g key={label}>
-                <rect x={i * 250 + 95} y={260 - colH(n)} width="60" height={colH(n)} rx="4" className={i ? "" : "in"} />
-                <text x={i * 250 + 125} y={250 - colH(n)} textAnchor="middle" className="v">{text}</text>
-                <text x={i * 250 + 125} y="290" textAnchor="middle">{label}</text>
-              </g>
-            ))}
-          </svg>
-          <p className="lede">Of {fmt.int(f.laundering.v)} laundering payments, L1 sent on {fmt.pct(f.l1Kept.v)}; the block band caught {fmt.int(f.blockCaught.v)} (precision {fmt.dec(f.blockPrecision.v)}).</p>
-          <Src facts={[f.payments]} />
+        <div className="hero-t">
+          <h1>Catch the ring.<br />Clear the rest.</h1>
+          <p className="sub">RuseTect is a layered AI filter for mule accounts and scam money flows. It clears most payments at once, scores the rest with reasons, and links them into ring cases for an analyst.</p>
+          <div className="ctas"><a className="btn primary" href="/app#/dashboard">Open the workspace</a><a className="btn" href="/report">Read the benchmark</a></div>
         </div>
+        <figure className="hero-r">
+          <figcaption><b>Fictional example.</b> {fixture.deposits_inr.length} people are tricked into paying one mule account. It sends {fmt.pct(fixture.forward_share, 0)} of each payment on within a minute. Each payment looks normal; the ring does not.</figcaption>
+          <MoneyRing pays={PAYS} zero={ZERO} amount={inr} auto names={{[fixture.mule.account]: "mule account", [fixture.collector.account]: "collector"}} />
+          <RingTable pays={PAYS} zero={ZERO} amount={inr} />
+        </figure>
       </div>
 
+      <section className="funnel-card" id="funnel">
+        <Head eyebrow="What the filter does" title="Most payments never wait." />
+        <div className="scale">
+          <Dots />
+          <ol className="flow">
+            <li className="k-clear"><div className="big" data-fact="cleared"><b>{fmt.pct(cleared.v)}</b><span>cleared at the first gate</span></div><p>of {fmt.int(f.payments.v)} payments in the test period <Src facts={[f.payments]} /></p></li>
+            <li className="k-sent"><b className="num">{fmt.pct(f.l1PassRate.v)}</b><span>scored by the heavier models, which keep {fmt.pct(f.l1Kept.v)} of the laundering in view <Src facts={[f.l1Kept]} /></span></li>
+            <li className="k-flag"><b className="num">{fmt.int(f.blockFlagged.v)}</b><span>flagged to block, and {fmt.dec(f.blockPrecision.v * 100, 0)} in 100 of those are laundering <Src facts={[f.blockPrecision]} /></span></li>
+            <li><b className="num">{fmt.int(f.cases.v)}</b><span>ring cases for people to review <Src facts={[f.cases]} /></span></li>
+          </ol>
+        </div>
+        <How><p>One dot is a thousand payments. The test period is the last fifth of a synthetic IBM AMLworld file, which holds {fmt.int(f.laundering.v)} laundering payments; the block band caught {fmt.int(f.blockCaught.v)} of them. Synthetic data does not show performance on a bank's own traffic.</p></How>
+      </section>
+
+      <section id="specs">
+        <Head eyebrow="Evidence" title="Measured, with the misses.">From committed result files, on synthetic data later in time than the training data.</Head>
+        <dl className="specs">
+          <div className="spec"><dt>Rings caught</dt><dd><b className="num">{fmt.pct(f.ringRate.v)}</b>of the {fmt.int(f.rings.v)} rings in the test period get at least one block alert <Src facts={[f.ringRate]} /></dd></div>
+          <div className="spec"><dt>Live score</dt><dd><b className="num">{fmt.dec(live.ap.v)}</b>PR-AUC on the test period; the block band has precision {fmt.dec(f.blockPrecision.v)} and recall {fmt.dec(f.blockRecall.v)} <Src facts={[live.ap, f.blockPrecision]} /></dd></div>
+          <div className="spec"><dt>Time per payment</dt><dd><b className="num">{latency.v} ms</b>median per request over HTTP, in-memory store, concurrency {latencyConcurrency.v} <Src facts={[latency]} /></dd></div>
+          <div className="spec"><dt>Onboarding recall</dt><dd><b className="num">{fmt.dec(onboarding.recall.v)}</b>at a {fmt.pct(onboarding.fpr.v)} false positive rate, with age fair thresholds <Src facts={[onboarding.recall]} /></dd></div>
+          <div className="spec"><dt>Payment data</dt><dd><b className="num">{fmt.int(dataset.rows.v)}</b>IBM AMLworld HI-Small payments, {fmt.int(dataset.positives.v)} of them laundering <Src facts={[dataset.rows]} /></dd></div>
+          <div className="spec"><dt>Test protocol</dt><dd>{dataset.split.v}; thresholds set on validation <Src facts={[dataset.split]} /></dd></div>
+        </dl>
+        <div className="typo-box" data-fact="typologies"><h3>Rings caught, by shape</h3>
+          <ul className="typo">{typologies.map((t) => <li key={t.name}><span>{t.name.toLowerCase()}</span><svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect className="track" width="100" height="6" /><rect className="fill" width={t.v * 100} height="6" /></svg><b className="num">{fmt.pct(t.v, 0)}</b></li>)}</ul>
+          <p className="note">{fmt.int(f.ringsCaught.v)} of {fmt.int(f.rings.v)} rings that IBM labelled in the synthetic data. <Src facts={[f.ringsCaught]} /></p></div>
+      </section>
+
       <section id="layers">
-        <div className="head">
-          <span className="eyebrow">How it works</span>
-          <h2>Layers that each pass on less.</h2>
-          <p>Each layer approves what it is confident is clean and passes the rest to a heavier model, so the heavier models see only the {fmt.pct(f.l1PassRate.v)} of payments the gatekeeper sends on.</p>
-        </div>
-        <div className="feat">
-          <article className="card">
-            <Icon d="M4 5h16v11H9l-5 4zM12 8v3M12 13.5v.5" />
-            <span className="tag">L-1 · Lure detector</span>
-            <h3>Catch the scam before the payment</h3>
-            <p>Scores the SMS, WhatsApp message or call transcript that starts the scam, names the workflow (digital arrest, KYC block, task job…) and warns once. A payment to a new payee soon after gets a cool off period.</p>
-            <div className="stat num">{fmt.dec(lure.v, 2)}<small>precision of high-band warnings on the Indian scam message set (synthetic)</small><Src facts={[lure]} /></div>
-          </article>
-          <article className="card">
-            <Icon d="M4 3h16v18H4zM12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6M7.5 18c1-2.3 2.6-3.4 4.5-3.4s3.5 1.1 4.5 3.4" />
-            <span className="tag">L0 · Onboarding gate</span>
-            <h3>Stop mule accounts at opening</h3>
-            <p>LightGBM scores each new application, trained on BAF Base and its bias variants. Separate thresholds per age group keep false alarms even across customers.</p>
-            <div className="stat num">{fmt.dec(onboarding.parity.v, 2)}<small>false alarm parity, 50+ vs under 50, on Base test months ({fmt.dec(onboarding.parityBefore.v, 2)} before the variants were added)</small><Src facts={[onboarding.parity]} /></div>
-          </article>
-          <article className="card">
-            <Icon d="M3 5h18l-7 8v6l-4-2v-4z" />
-            <span className="tag">L1 · Gatekeeper</span>
-            <h3>Clear clean traffic instantly</h3>
-            <p>A small XGBoost model reads each account's history (fan-out, pass-through, first time payees) and approves the obvious.</p>
-            <div className="stat num">{fmt.pct(f.l1Kept.v)}<small>of laundering kept for the next layer, while sending on {fmt.pct(f.l1PassRate.v)} of payments</small><Src facts={[f.l1Kept]} /></div>
-          </article>
-          <article className="card">
-            <Icon d="M6 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M18 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M12 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M8 7.5l3 8.5M16 7.5l-3 8.5M8.5 6h7" />
-            <span className="tag">L2 · Graph boost (live)</span>
-            <h3>Score what's left, with reasons</h3>
-            <p>The live API averages an XGBoost and a LightGBM model, then takes a second opinion from a model that cannot see the payment format, and sums risk over a 24 hour window so split payments add up. Reasons come from the model that set the risk.</p>
-            <div className="stat num">{fmt.dec(live.ap.v)}<small>PR-AUC of the live score on the test weeks</small><Src facts={[live.ap]} /></div>
-          </article>
-          <article className="card">
-            <Icon d="M4 6h16M4 12h10M4 18h7M18 13a3 3 0 1 0 0 6 3 3 0 0 0 0-6" />
-            <span className="tag">Context layer</span>
-            <h3>Read the message with the money</h3>
-            <p>With consent, the scam message is redacted and scored for cues, then fused with new payee, amount and mule signature signals. A high band needs two domains; context alone can only hold a payment for an analyst.</p>
-          </article>
-          <article className="card">
-            <Icon d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16" />
-            <span className="tag">L4 · Ring linker and review desk</span>
-            <h3>Turn alerts into ring cases</h3>
-            <p>Alerts that share accounts are merged into one case per mule cluster, so analysts review rings, not rows. A block needs two different analysts, and every action lands in a hash chained audit log.</p>
-            <div className="stat num">{fmt.int(f.cases.v)}<small>cases from {fmt.int(f.blockFlagged.v)} block-band alerts on the test period</small><Src facts={[f.cases]} /></div>
-          </article>
-        </div>
+        <Head eyebrow="How it works" title="Each layer passes on less.">A layer approves what it is confident is clean. The heavier models see only the {fmt.pct(f.l1PassRate.v)} the gatekeeper sends on.</Head>
+        <ol className="rows">
+          <Row tag="Lure detector" title="Catch the scam before the payment" value={fmt.dec(lure.v, 2)} unit="precision of high-band warnings on Indian scam messages (synthetic)" facts={[lure]}>Scores the message or call transcript that starts the scam, names the trick and warns once. A payment to a new payee soon after gets a cool off period.</Row>
+          <Row tag="L0 · Onboarding gate" title="Stop mule accounts at opening" value={fmt.dec(onboarding.parity.v, 2)} unit={`false alarm parity, 50+ against under 50 (${fmt.dec(onboarding.parityBefore.v, 2)} before the bias variants were added)`} facts={[onboarding.parity]}>Scores each new application, with thresholds per age group that keep false alarms even across customers.</Row>
+          <Row tag="L1 · Gatekeeper" title="Clear clean traffic at once" value={fmt.pct(f.l1Kept.v)} unit="of laundering kept for the next layer" facts={[f.l1Kept]}>A small XGBoost model reads each account's history, such as fan-out, pass-through and first time payees, and approves the obvious.</Row>
+          <Row tag="L2 · Graph boost" title="Score what is left, with reasons" value={fmt.dec(live.ap.v)} unit="PR-AUC of the live score on the test weeks" facts={[live.ap]}>Averages XGBoost and LightGBM, asks a second model that cannot see the payment format, and adds up risk over 24 hours so split payments count together.</Row>
+          <Row tag="Context layer" title="Read the message with the money">With consent, the message is redacted and scored, then read with new payee, amount and mule signals. Context alone can only hold a payment for an analyst.</Row>
+          <Row tag="L4 · Ring linker" title="Review rings, not rows" value={fmt.int(f.cases.v)} unit={`cases from ${fmt.int(f.blockFlagged.v)} block alerts`} facts={[f.cases]}>Alerts that share accounts become one case. A block needs two different analysts, and every action lands in a hash chained audit log.</Row>
+        </ol>
       </section>
 
       <section id="session">
-        <div className="head">
-          <span className="eyebrow">Person · session · network</span>
-          <h2>Catch the coached victim, too.</h2>
-          <p>Scammers have the password and the OTP; what they cannot hide is the pattern around the payment. RuseTect also reads the banking session (with consent), checks it is really the customer, links victims into campaigns, and answers with a pause, not a panic.</p>
-        </div>
-        <div className="feat">
-          <article className="card">
-            <Icon d="M6 3h4l2 5-2.5 1.5a11 11 0 0 0 5 5L16 12l5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 4 5a2 2 0 0 1 2-2z" />
-            <span className="tag">Session · coaching cues</span>
-            <h3>Notice the call behind the payment</h3>
-            <p>A live or video call, screen sharing, a remote access app, a pasted payee, long hesitation: a fourth evidence domain. Alone it only asks the customer; with payment or message evidence it holds the money for an analyst.</p>
-          </article>
-          <article className="card">
-            <Icon d="M7 2h10v20H7zM11 18h2" />
-            <span className="tag">Person · is it really them?</span>
-            <h3>Stop SIM swap takeovers before the OTP</h3>
-            <p>An unenrolled device right after a SIM swap gets no OTP and reverifies by video KYC. Typing and mouse rhythm check the person; account takeover chains (reset, new device, new payee, transfer) are caught in order.</p>
-            <div className="stat num">{fmt.dec(typing.auc.v, 2)}<small>ROC-AUC of the typing check from one sentence, on {fmt.int(typing.people.v)} real typists it never saw (Aalto keystrokes)</small><Src facts={[typing.auc]} /></div>
-          </article>
-          <article className="card">
-            <Icon d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M10 9v6M14 9v6" />
-            <span className="tag">Pause, not panic</span>
-            <h3>Ask the one question that breaks the spell</h3>
-            <p>"Has anyone said you are under digital arrest and must pay?" chosen from the evidence, in English or Hindi, with a cool off period. A duress PIN shows the scammer "payment successful" while the money is held and family is alerted.</p>
-          </article>
-          <article className="card">
-            <Icon d="M7.5 11l9-4M7.5 13l9 4M5 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M19 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M19 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5" />
-            <span className="tag">Network · campaigns</span>
-            <h3>See one scam hitting many people</h3>
-            <p>Alerts link into a campaign when they share a payee, a payee identifier from the messages, or a near identical script, with the reason shown for every link.</p>
-          </article>
-          <article className="card">
-            <Icon d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01" />
-            <span className="tag">Network · across banks</span>
-            <h3>Catch a mule once, flag it everywhere</h3>
-            <p>A payee blocked by two analysts is published to a signed, hash chained ledger as an HMAC token. Other banks can match it without learning anything else. Ledger entries, verdicts and evidence packs carry Ed25519 signatures.</p>
-          </article>
-          <article className="card">
-            <Icon d="M6 2h9l3 3v17H6zM9 9h6M9 13h6M9 17h4" />
-            <span className="tag">Analysts in charge</span>
-            <h3>Signed in, four eyes, STR drafted</h3>
-            <p>Analysts act with their own keys, a block needs two different people, replays are rejected, and a ready to review STR draft is built from the evidence pack without sending data to any outside AI service.</p>
-          </article>
-          <article className="card wide">
-            <Icon d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6zM9 12l2 2 4-4" />
-            <span className="tag">PRAMAAN · Account takeover</span>
-            <h3>Pick the step-up the attacker can't pass</h3>
-            <p>A monotone XGBoost reads behaviour, device and payment signals and decides allow, challenge or block. After a SIM swap it asks for a passkey, never an SMS code; a remote-access app gets a bank call-back. Ported from the PRAMAAN project.</p>
-            <div className="stat num">{fmt.pct(takeover.pramaan.v)}<small>of simulated takeover attempts stopped, against {fmt.pct(takeover.rule.v)} for the earlier rules · same traffic, assumed challenge success</small><Src facts={[takeover.pramaan]} /></div>
-          </article>
-        </div>
+        <Head eyebrow="Person, session, network" title="Catch the coached victim, too.">Scammers have the password and the OTP. What they cannot hide is the pattern around the payment, so RuseTect answers with a pause, not a panic.</Head>
+        <ol className="rows">
+          <Row tag="Session" title="Notice the call behind the payment">A live call, screen sharing, a remote access app, a pasted payee, long hesitation. Alone it only asks the customer; with other evidence it holds the money for an analyst.</Row>
+          <Row tag="Person" title="Stop SIM swap takeovers before the OTP" value={fmt.dec(typing.auc.v, 2)} unit={`ROC-AUC of the typing check from one sentence, on ${fmt.int(typing.people.v)} real typists it never saw`} facts={[typing.auc]}>An unenrolled device right after a SIM swap gets no OTP and reverifies by video KYC. Typing and mouse rhythm check the person.</Row>
+          <Row tag="Pause" title="Ask the one question that breaks the spell">"Has anyone said you are under digital arrest and must pay?" in English or Hindi, with a cool off period. A duress PIN shows the scammer success while the money is held.</Row>
+          <Row tag="Campaigns" title="See one scam hitting many people">Alerts link when they share a payee, a payee identifier from the messages, or a near identical script, with the reason shown for every link.</Row>
+          <Row tag="Across banks" title="Catch a mule once, flag it everywhere">A payee blocked by two analysts is published to a signed ledger as a token other banks can match without learning anything else.</Row>
+          <Row tag="Analysts" title="Signed in, four eyes, STR drafted">Analysts act with their own keys, a block needs two different people, and a draft report is built without sending data to any outside AI service.</Row>
+          <Row tag="PRAMAAN" title="Pick the step-up the attacker cannot pass" value={fmt.pct(takeover.pramaan.v)} unit={`of simulated takeover attempts stopped, against ${fmt.pct(takeover.rule.v)} for the earlier rules; assumed challenge success`} facts={[takeover.pramaan]}>Reads behaviour, device and payment signals and decides allow, challenge or block. After a SIM swap it asks for a passkey, never an SMS code.</Row>
+        </ol>
       </section>
 
-      <section>
-        <div className="split">
-          <div>
-            <div className="head">
-              <span className="eyebrow">What the model sees</span>
-              <h2>See the whole ring.</h2>
-              <p>A single transfer looks normal. The pattern around it does not.</p>
-            </div>
-            <ol className="steps">
-              <li><span className="n">01</span><h3>History, not just the payment</h3><p>Features per payment are computed only from earlier activity: money in then straight out, sudden fan-out, money flowing back.</p></li>
-              <li><span className="n">02</span><h3>Reasons an analyst can use</h3><p>Every block lists its top drivers in plain words, such as "minutes since money came in" or "new counterparty", ready for the STR draft.</p></li>
-              <li><span className="n">03</span><h3>Rings by typology</h3>
-                <p>Against IBM's labelled synthetic rings, {fmt.int(f.ringsCaught.v)} of {fmt.int(f.rings.v)} test-period rings get at least one block-band alert. By typology:</p>
-                <ul className="typo" data-fact="typologies">{typologies.map((t) => <li key={t.name}><span>{t.name.toLowerCase()}</span> <b className="num">{fmt.pct(t.v, 0)}</b></li>)}</ul>
-                <Src facts={[f.ringsCaught]} /></li>
-            </ol>
-          </div>
-          <div className="card ring" role="img" aria-label="A fan-out ring: one source splits money across mule accounts that converge on a cash out account (illustration)">
-            <svg viewBox="16 50 494 280" aria-hidden="true">
-              <g className="ln"><path d="M80 190 C 170 110, 200 80, 250 80" /><path d="M80 190 C 170 160, 200 150, 250 150" /><path d="M80 190 C 170 220, 200 230, 250 230" /><path d="M80 190 C 170 270, 200 300, 250 300" />
-                <path d="M250 80 C 330 90, 360 160, 430 190" /><path d="M250 150 C 330 160, 360 180, 430 190" /><path d="M250 230 C 330 220, 360 200, 430 190" /><path d="M250 300 C 330 290, 360 220, 430 190" /></g>
-              <g className="nd"><circle cx="80" cy="190" r="13" /><circle cx="250" cy="80" r="9" /><circle cx="250" cy="150" r="9" /><circle cx="250" cy="230" r="9" /><circle cx="250" cy="300" r="9" /></g>
-              <circle cx="430" cy="190" r="14" className="hot" />
-              <g className="lb"><text x="80" y="226" textAnchor="middle">Victim payment</text>
-                <text x="268" y="84">mule 1</text><text x="268" y="154">mule 2</text><text x="268" y="234">mule 3</text><text x="268" y="304">mule 4</text>
-                <text x="430" y="228" textAnchor="middle">Cash out</text></g>
-            </svg>
-            <div className="legend"><span><i className="k-acc" />accounts in one L4 case</span><span><i className="k-hot" />held, block recommended to two analysts</span><span>illustration</span></div>
-          </div>
-        </div>
+      <section id="bench">
+        <Head eyebrow="Why this model" title={`${scoreboard.length} models, one scoreboard.`}>Same training rows, same threshold procedure, same held out test period. PR-AUC on laundering payments, which are {fmt.pct(dataset.testPrevalence.v, 2)} of test traffic.</Head>
+        <svg className="bars" viewBox={`0 0 1000 ${scoreboard.length * 34}`} role="img" aria-label="Test PR-AUC by model" data-fact="scoreboard">
+          {scoreboard.map((m, i) => (
+            <g key={m.name} className={i === 0 ? "win" : undefined} transform={`translate(0 ${i * 34})`}>
+              <text x="0" y="20" className="name">{m.name}</text>
+              <rect x="300" y="8" width="600" height="14" rx="2" className="track" />
+              <rect x="300" y="8" width={(m.v / BEST.v) * 600} height="14" rx="2" className="fill" />
+              <text x="1000" y="20" textAnchor="end" className="v">{fmt.dec(m.v)}</text>
+            </g>
+          ))}
+        </svg>
+        <p className="note">The best model here is {BEST.name} at {fmt.dec(BEST.v)}. <Src facts={[BEST, scoreboard.find((m) => m.source !== BEST.source)]} /> <a href="/report">Full report</a></p>
       </section>
 
       <section id="why">
-        <div className="head">
-          <span className="eyebrow">Why this model</span>
-          <h2>Boosted trees, because of the data.</h2>
-          <p>Each payment becomes numbers about the accounts' past behaviour: how fast money moves on, how many new payees, how much flows back. Many are missing for new accounts, and laundering is {fmt.pct(dataset.testPrevalence.v, 2)} of test payments. Gradient boosted trees fit that shape well: they learn interactions without hand built crosses, handle missing values natively, and XGBoost gives per feature reasons for each alert.</p>
-        </div>
+        <Head eyebrow="The choice" title="Boosted trees, because of the data.">Each payment becomes numbers about the accounts' past: how fast money moves on, how many new payees, how much flows back. Many are missing for new accounts. Boosted trees learn from gaps like these and give a reason for each alert.</Head>
         <div className="why-grid">
-          <div className="card"><h3>Tree ensembles lead the comparison</h3><p>XGBoost scores {fmt.dec(modelAp("XGBoost").v)} PR-AUC on the test period; the four tree ensembles sit between {fmt.dec(Math.min(...TREE))} and {fmt.dec(Math.max(...TREE))}, and logistic regression reaches {fmt.dec(modelAp("Logistic Regression").v)}.</p><Src facts={[modelAp("XGBoost")]} /></div>
-          <div className="card"><h3>L1 is small on purpose</h3><p>The gatekeeper approves {fmt.pct(cleared.v)} of payments while keeping {fmt.pct(f.l1Kept.v)} of laundering for L2. The goal is speed with very few misses, not a final decision.</p><Src facts={[f.l1Kept]} /></div>
-          <div className="card"><h3>L2 averages XGBoost and LightGBM</h3><p>Two boosters grown differently give a steadier score. In the live path audit the average scored {fmt.dec(live.ap.v)} PR-AUC against {fmt.dec(live.xgbAlone.v)} for its XGBoost half alone, so the case for it is robustness, not accuracy.</p><Src facts={[live.ap]} /></div>
+          <div><h3>Tree ensembles lead</h3><p>XGBoost scores {fmt.dec(modelAp("XGBoost").v)} PR-AUC; the four tree ensembles sit between {fmt.dec(Math.min(...TREE))} and {fmt.dec(Math.max(...TREE))}, and logistic regression reaches {fmt.dec(modelAp("Logistic Regression").v)}. <Src facts={[modelAp("XGBoost")]} /></p></div>
+          <div><h3>L1 is small on purpose</h3><p>It approves {fmt.pct(cleared.v)} of payments while keeping {fmt.pct(f.l1Kept.v)} of laundering for L2. The goal is speed with very few misses, not a final decision. <Src facts={[f.l1Kept]} /></p></div>
+          <div><h3>L2 averages two boosters</h3><p>The average scored {fmt.dec(live.ap.v)} PR-AUC against {fmt.dec(live.xgbAlone.v)} for its XGBoost half alone, so the case for it is robustness, not accuracy. <Src facts={[live.ap]} /></p></div>
         </div>
         <div className="mt"><table>
           <thead><tr><th>Model</th><th>PR-AUC</th><th>Strengths</th><th>Limits</th><th>Status</th></tr></thead>
@@ -210,59 +144,23 @@ export default function Landing() {
             ))}
           </tbody>
         </table></div>
-        <p className="note">PR-AUC (average precision) summarises precision across all recall levels. With {fmt.pct(dataset.testPrevalence.v, 2)} positives, a model that flags nothing is {fmt.pct(1 - dataset.testPrevalence.v, 2)} accurate, so accuracy is meaningless here. A fresh comparison is in the <a href="/report#models">report</a>. <Src facts={[dataset.testPrevalence]} /></p>
-      </section>
-
-      <section id="specs">
-        <div className="head">
-          <span className="eyebrow">Specifications</span>
-          <h2>Reported results.</h2>
-          <p>From this repository's committed result files, on synthetic data later in time than the training data. They do not show performance on real banking traffic.</p>
-        </div>
-        <dl className="specs">
-          <div className="spec"><dt>Payment data</dt><dd><b className="num">{fmt.int(dataset.rows.v)}</b>IBM AMLworld HI-Small payments, {fmt.int(dataset.positives.v)} laundering <Src facts={[dataset.rows]} /></dd></div>
-          <div className="spec"><dt>Test protocol</dt><dd>{dataset.split.v}; thresholds set on validation <Src facts={[dataset.split]} /></dd></div>
-          <div className="spec"><dt>Live score</dt><dd><b className="num">{fmt.dec(live.ap.v)}</b>PR-AUC on the test period; block band precision {fmt.dec(f.blockPrecision.v)}, recall {fmt.dec(f.blockRecall.v)} <Src facts={[live.ap, f.blockPrecision]} /></dd></div>
-          <div className="spec"><dt>Rings caught</dt><dd><b className="num">{fmt.pct(f.ringRate.v)}</b>of the {fmt.int(f.rings.v)} test period rings get at least one block-band alert <Src facts={[f.ringRate]} /></dd></div>
-          <div className="spec"><dt>Onboarding recall</dt><dd><b className="num">{fmt.dec(onboarding.recall.v)}</b>at a {fmt.pct(onboarding.fpr.v)} false positive rate, with age fair thresholds <Src facts={[onboarding.recall]} /></dd></div>
-          <div className="spec"><dt>Latency (live path)</dt><dd><b className="num">{latency.v} ms</b>median per payment request over HTTP, in-memory store, concurrency {latencyConcurrency.v} <Src facts={[latency]} /></dd></div>
-        </dl>
-      </section>
-
-      <section id="bench">
-        <div className="head">
-          <span className="eyebrow">Benchmarks</span>
-          <h2>{scoreboard.length} models, one scoreboard.</h2>
-          <p>Same training rows, same threshold procedure, same held out test period. PR-AUC on laundering payments ({fmt.pct(dataset.testPrevalence.v, 2)} of test traffic).</p>
-        </div>
-        <svg className="bars" viewBox={`0 0 1000 ${scoreboard.length * 34}`} role="img" aria-label="Test PR-AUC by model" data-fact="scoreboard">
-          {scoreboard.map((m, i) => (
-            <g key={m.name} className={i === 0 ? "win" : undefined} transform={`translate(0 ${i * 34})`}>
-              <text x="0" y="20" className="name">{m.name}</text>
-              <rect x="300" y="8" width="600" height="14" rx="6" className="track" />
-              <rect x="300" y="8" width={(m.v / BEST.v) * 600} height="14" rx="6" className="fill" />
-              <text x="1000" y="20" textAnchor="end" className="v">{fmt.dec(m.v)}</text>
-            </g>
-          ))}
-        </svg>
-        <p className="note">The best model here is {BEST.name} at {fmt.dec(BEST.v)}. <Src facts={[BEST, scoreboard.find((m) => m.source !== BEST.source)]} /> <a href="/report">Full report →</a></p>
+        <p className="note">PR-AUC summarises precision across all recall levels. With {fmt.pct(dataset.testPrevalence.v, 2)} positives, a model that flags nothing is {fmt.pct(1 - dataset.testPrevalence.v, 2)} accurate, so accuracy says little here. <Src facts={[dataset.testPrevalence]} /></p>
       </section>
 
       <ModelCard />
 
       <section id="howto">
-        <div className="head"><span className="eyebrow">How to</span><h2>Try it in three steps.</h2></div>
-        <div className="how">
-          <article className="card"><span className="n">01</span><h3>Load account history</h3><p>Open the dashboard and load earlier payments, so every account has context, as it would in a bank.</p><a className="btn" href="/app#/dashboard">Open dashboard</a></article>
-          <article className="card"><span className="n">02</span><h3>Stream recorded payments</h3><p>Recorded test period payments from the synthetic IBM dataset flow through the live path. Watch clears, blocks, reasons and ring cases, checked against ground truth.</p></article>
-          <article className="card"><span className="n">03</span><h3>Call the API</h3><p>Score your own payment or account application.</p>
-            <pre>{`POST /api/v2/payment
+        <Head eyebrow="Try it" title="Three steps to your first case." />
+        <ol className="rows">
+          <Row tag="1" title="Load account history">Open the dashboard and load earlier payments, so every account has context, as it would in a bank. <a href="/app#/dashboard">Open the dashboard</a></Row>
+          <Row tag="2" title="Stream recorded payments">Recorded payments from the synthetic IBM dataset flow through the live path. Watch clears, blocks, reasons and ring cases, checked against ground truth.</Row>
+          <Row tag="3" title="Call the API">Score your own payment or account application. <a href="/docs">API docs</a></Row>
+        </ol>
+        <pre>{`POST /api/v2/payment
 { "timestamp": "2022-09-09 10:00",
   "from_bank": "070", "from_account": "A1",
   "to_bank": "011",   "to_account": "B2",
   "amount_paid": 9300, "payment_format": "ACH" }`}</pre>
-            <a className="btn" href="/docs">API docs</a></article>
-        </div>
       </section>
     </>
   );
