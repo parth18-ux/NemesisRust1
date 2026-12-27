@@ -1,9 +1,11 @@
 // One stored payment (GET /api/v2/transactions/{id}): cascade result, SHAP and motif reason codes, what scored it, the alert
 // and evidence, related accounts, the payee's history and the ledger timeline with void labels. Nothing is scored here: every
 // value is the engine's stored result. What the store does not keep (stage scores, feature values, device data) is said so.
-import {useEffect, useRef, useState} from "react";
+import {Fragment, useEffect, useRef, useState} from "react";
 import {api, ApiError} from "../lib/api";
-import {CFG_FILE, L1_THRESHOLD, fixed, money, netHref, num, payerHref, reasonRows, split, timelineRows, txnHref, words} from "../lib/transactions";
+import {CFG_FILE, L1_THRESHOLD, fixed, isDemoTxn, liveFacts, money, netHref, num, payerHref, reasonRows, split, timelineRows, txnHref, words} from "../lib/transactions";
+import {session} from "../lib/session";
+import {useStore} from "../lib/store";
 import {Band, NetLink} from "./AlertDrawer";
 import {Evidence} from "./Evidence";
 import {ErrorState, Loading} from "../components/States";
@@ -16,6 +18,7 @@ const None = ({what = "none"}: {what?: string}) => <span className="muted">{what
 export function TransactionDetail({id}: {id: string}) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState<{text: string; missing: boolean} | null>(null);
+  const {isDemo} = useStore(session);
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     let live = true;
@@ -36,13 +39,13 @@ export function TransactionDetail({id}: {id: string}) {
   return (
     <div className="txd">
       <p className="small"><a href="#/transactions">&larr; All stored payments</a></p>
-      {t.demo && <div className="banner demo" role="note"><b>Demonstration data</b><span>This payment comes from the replay of recorded IBM AMLworld (synthetic) payments, not from a bank.</span></div>}
+      {isDemoTxn(t, isDemo) && <div className="banner demo" role="note"><b>Demonstration data</b><span>{t.demo ? "This payment comes from the replay of recorded IBM AMLworld (synthetic) payments, not from a bank." : "This payment was assessed on a demonstration server; it did not come from a bank."}</span></div>}
       <section className="card" aria-labelledby="td-h">
-        <div className="card-h"><h2 id="td-h" tabIndex={-1} ref={head}>Payment <span className="mono">{t.id}</span></h2><Band band={t.band} /> {t.demo && <Demo />}
+        <div className="card-h"><h2 id="td-h" tabIndex={-1} ref={head}>Payment <span className="mono">{t.id}</span></h2><Band band={t.band} /> {isDemoTxn(t, isDemo) && <Demo />}
           {al && <a className="btn" href={`#/alerts/${enc(al.alert_id)}`}>Open alert {al.alert_id}</a>}
           <a className="btn" href={netHref(t.to_bank, t.to_account)}>Show on graph</a></div>
         <div className="grid cols-2">
-          <dl className="kv">
+          <dl className="kv wide">
             <dt>From</dt><dd><span className="mono">{t.from_bank}:{t.from_account}</span> <NetLink bank={t.from_bank} account={t.from_account} short /> · <a className="small" href={payerHref(t.from_bank, t.from_account)}>payments</a></dd>
             <dt>To</dt><dd><span className="mono">{t.to_bank}:{t.to_account}</span> <NetLink bank={t.to_bank} account={t.to_account} short /> · <a className="small" href={payerHref(t.to_bank, t.to_account)}>payments</a></dd>
             <dt>Amount</dt><dd className="num">{money(t.amount, t.currency)} · {t.format ?? ""}</dd>
@@ -50,6 +53,7 @@ export function TransactionDetail({id}: {id: string}) {
             <dt>Source</dt><dd>{words(t.source)}{t.event_id && <> · event <span className="mono">{t.event_id}</span></>}{t.synthetic_label != null && <> · synthetic label: {String(t.synthetic_label)}</>}</dd>
             <dt>Decision</dt><dd>{t.decision ?? "n/a"}{t.unscored && <span className="small muted"> No payment score: {t.unscored}.</span>}</dd>
             <dt>Typology</dt><dd>{(t.typologies ?? []).map(words).join(", ") || <None />}</dd>
+            {liveFacts(t).map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v ?? <None what="not available" />}</dd></Fragment>)}
           </dl>
           <div className="risk-box">
             <h3>Risk score</h3>

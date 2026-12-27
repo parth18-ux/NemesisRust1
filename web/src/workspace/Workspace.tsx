@@ -107,7 +107,7 @@ export default function Workspace() {
           <div className="page-h">
             <h1 id="title">{sec.title}</h1>
             <div className="chips" id="chips" role="group" aria-label="Instance status"><Chips demo={false} /></div>
-            <SourcesToggle src={src} />
+            <div className="page-act"><div id="page-act" /><SourcesToggle src={src} /></div>
           </div>
           <main id="main" tabIndex={-1} ref={main} key={`${sec.id}:${rev}`}>
             <Reload.Provider value={reload}><ErrorBoundary at={route}><sec.page /></ErrorBoundary></Reload.Provider>

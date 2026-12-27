@@ -2,7 +2,8 @@
 // timeline, the evidence pack and triage. Focus moves in on open, Tab stays inside, Escape closes (Workspace owns #scrim).
 import {useEffect, useLayoutEffect, useRef, useState, type FormEvent} from "react";
 import {api, ApiError} from "../lib/api";
-import {REVIEW, PRIOS, STATES, bandLabel, decide, decisionMessage, money, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
+import {REVIEW, PRIOS, STATES, bandLabel, changeText, decide, decisionMessage, fetchAlert, money, reviewGate, timelineRows, toRow, triage, triageBody, words, type Alert, type Me} from "../lib/alerts";
+import {roleBlock} from "../lib/cases";
 import {toast} from "../lib/toast";
 import {Evidence} from "./Evidence";
 import {Loading} from "../components/States";
@@ -12,30 +13,33 @@ export const Band = ({band}: {band: string}) => (band ? <span className={`pill p
 const PRIO: Record<string, string> = {critical: "p-bad", high: "p-warn", medium: "p-info", low: ""};
 export const PrioPill = ({p}: {p: string}) => (p ? <span className={`pill ${PRIO[p] ?? ""}`}>{p}</span> : <span className="muted">none</span>);
 export const StatusCell = ({status, state}: {status: string; state: string}) => (
-  <><span className={`pill ${status === "blocked" ? "p-bad" : status === "released" ? "p-ok" : "p-info"}`}>{status}</span> <span className="small muted">{words(state)}</span></>);
+  <><span className={`pill ${status === "blocked" ? "p-bad" : status === "released" ? "p-ok" : "p-info"}`}>{words(status)}</span> <span className="small muted">{words(state)}</span></>);
 export const NetLink = ({bank, account, short}: {bank?: string; account?: string; short?: boolean}) => (account
   ? <a className="small" href={`#/network?${new URLSearchParams({account, bank: bank ?? ""})}`} title={`View ${bank ?? ""}:${account} in the network`}>{short ? "network" : "View in network"}</a> : null);
 const enc = encodeURIComponent;
 
 type Msg = {ok: boolean; text: string; warning: string | null} | null;
 
-export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onClose, onInvestigate}: {
-  alert: Alert; me: Me; returnTo: React.RefObject<HTMLElement | null>; people: Array<{analyst: string; role: string}>; caseId: string;
+export function AlertDrawer({alert, me, people, returnTo, onChange, onClose, onInvestigate}: {
+  alert: Alert; me: Me; returnTo: React.RefObject<HTMLElement | null>; people: Array<{analyst: string; role: string}>;
   onChange: (a: Alert) => void; onClose: () => void; onInvestigate: () => void;
 }) {
   const root = useRef<HTMLElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const clicked = useRef<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(""); // kept when the alert is reloaded, cleared once a decision is recorded
   const [rmsg, setRmsg] = useState<Msg>(null);
   const [tmsg, setTmsg] = useState<{ok: boolean; text: string} | null>(null);
   const [timeline, setTimeline] = useState<any[] | {error: string} | null>(null);
-  const row = toRow(alert, caseId ? {[alert.alert_id]: caseId} : {});
+  const [stale, setStale] = useState(false); // the server holds a newer version that could not be read yet: no decision until it is
+  const row = toRow(alert);
   const a = alert, as = a.assessed || {}, p = a.payment || {}, wf = a.workflow || {};
   const reasons: any[] = as.payment?.reasons || [], ctx: string[] = as.context?.reasons || [];
   const maxImpact = Math.max(0, ...reasons.map((x) => Math.abs(Number(x.impact)) || 0));
   const gate = reviewGate(a, me);
   const version = a.actions?.length ?? 0;
+  const noTriage = roleBlock(me, "triage alerts or open investigations");
 
   // the drawer owns the shell's scrim while it is open
   // layout effects run in the commit that adds the drawer, so focus is already inside when the element becomes visible
@@ -67,19 +71,30 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
     else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0]?.focus(); }
   };
 
-  const onReview = async (action: string, btn: HTMLButtonElement, note: string) => {
+  const onReview = async (action: string, btn: HTMLButtonElement) => {
     clicked.current = btn;
     setBusy(true); setRmsg(null);
     try {
-      const d = await decide(a, action, note);
+      const d = await decide(a, action, note.trim());
       if (d.alert) onChange(d.alert);
       const m = decisionMessage(d, action);
       setRmsg(m);
-      if (d.kind === "ok") toast(`Alert ${a.alert_id}: ${words(d.alert.status)}`);
+      if (d.kind === "ok") { setNote(""); toast(`Alert ${a.alert_id}: ${words(d.alert.status)}`); }
     } catch (e) {
+      if (e instanceof ApiError && e.kind === "stale") setStale(true);
       setRmsg({ok: false, text: fail(e), warning: null});
       setTimeout(() => clicked.current?.focus(), 0); // the buttons come back enabled after this render
     } finally { setBusy(false); }
+  };
+
+  const onReload = async () => {
+    setBusy(true);
+    const fresh = await fetchAlert(a.alert_id);
+    setBusy(false);
+    if (!fresh) { setRmsg({ok: false, text: "The latest version of this alert could not be read. Decisions stay off until it can.", warning: null}); return; }
+    setStale(false);
+    onChange(fresh);
+    setRmsg({ok: false, text: `${changeText(a, fresh)} Decide again if still needed.`, warning: null});
   };
 
   const onTriage = async (e: FormEvent<HTMLFormElement>) => {
@@ -114,9 +129,9 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
           <dt>Payment time</dt><dd className="mono">{p.timestamp} UTC</dd>
           <dt>Source</dt><dd>{row.source}{a.event_id && <> · event <span className="mono">{a.event_id}</span></>}</dd>
           <dt>Transaction</dt><dd><a className="mono" href={`#/transactions/${enc(row.txn)}`}>{row.txn}</a> <span className="small muted">risk, reasons, related accounts, history</span></dd>
-          <dt>Investigation</dt><dd>{caseId ? <a className="mono" href={`#/investigations/${enc(caseId)}`}>{caseId}</a>
-            : <button className="btn" type="button" id="al-open-inv" onClick={onInvestigate}>Open investigation</button>}</dd>
-          <dt>SLA due</dt><dd className="mono">{wf.sla_due ?? "not set"}</dd>
+          <dt>Investigation</dt><dd>{row.case ? <a className="mono" id="al-inv" href={`#/investigations/${enc(row.case)}`}>{row.case}</a>
+            : <><button className="btn" type="button" id="al-open-inv" disabled={!!noTriage} onClick={onInvestigate}>Open investigation</button>{noTriage && <span className="small muted"> {noTriage}</span>}</>}</dd>
+          <dt>SLA due</dt><dd className="mono">{wf.sla_due ?? "not set"}{row.overdue && <> <span className="pill p-bad">overdue</span></>}</dd>
         </dl>
 
         <section className="sect"><h3>Model reasons</h3>
@@ -151,7 +166,7 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
             <label className="field">SLA hours (optional)<input name="sla_hours" type="text" inputMode="decimal" placeholder="desk default" /></label>
             <label className="field full">Comment<textarea name="comment" maxLength={1000} rows={2} /></label>
             <div className="full"><button className="btn primary" type="submit" disabled={busy}>Save triage</button>{" "}
-              <span className="small muted">{me ? `as ${me.analyst} (${me.role})` : "needs an analyst or supervisor key"}</span></div>
+              <span className="small muted">{noTriage || (me ? `as ${me.analyst} (${me.role})` : "needs an analyst or supervisor key")}</span></div>
           </form>
           <div id="al-tmsg" role="status" aria-live="polite">{tmsg && <p className={`msg ${tmsg.ok ? "ok" : "err"}`} role={tmsg.ok ? undefined : "alert"}>{tmsg.text}</p>}</div></section>
 
@@ -163,16 +178,17 @@ export function AlertDrawer({alert, me, people, caseId, returnTo, onChange, onCl
       <section className="drawer-f" aria-label="Decision">
         <p className="small muted">Decides the payment. A block needs two different analysts (four-eyes); release and block are final.
           Block approvals: {gate.approvals.length ? gate.approvals.join(", ") : "none"}{a.status === "block_pending_second_approval" ? " (waiting for a second analyst)" : ""}.</p>
-        <form id="al-review" className="form" key={`r${version}`} noValidate onSubmit={(e) => e.preventDefault()}>
-          <textarea className="full" name="note" aria-label="Note on the decision (optional)" placeholder="Note (optional)" maxLength={500} rows={1} disabled={!!gate.why} />
+        <form id="al-review" className="form" noValidate onSubmit={(e) => e.preventDefault()}>
+          <textarea className="full" name="note" aria-label="Note on the decision (optional)" placeholder="Note (optional)" maxLength={500} rows={1} value={note} onChange={(e) => setNote(e.target.value)} disabled={!!gate.why} />
           <div className="full btn-row">{REVIEW.map(([k, label]) => (
-            <button key={k} className={`btn ${k === "approve_block" ? "danger" : ""}`} type="button" data-review={k} disabled={busy || !!gate.why || (k === "approve_block" && gate.mine)}
-              onClick={(e) => onReview(k, e.currentTarget, String(new FormData(e.currentTarget.form!).get("note") || "").trim())}>{label}</button>))}</div>
+            <button key={k} className={`btn ${k === "approve_block" ? "danger" : ""}`} type="button" data-review={k} disabled={busy || stale || !!gate.why || (k === "approve_block" && gate.mine)}
+              onClick={(e) => onReview(k, e.currentTarget)}>{label}</button>))}</div>
           {gate.why ? <p className="full small muted" id="al-rwhy">{gate.why}</p>
             : gate.mine ? <p className="full small muted" id="al-rwhy">You approved the block; a different analyst must give the second approval.</p> : null}
         </form>
         <div id="al-rmsg" role="status" aria-live="polite">
           {rmsg && (rmsg.ok ? <p className="msg ok">{rmsg.text}</p> : <p className="msg err" role="alert">{rmsg.text}</p>)}
+          {stale && <button className="btn" type="button" id="al-reload" disabled={busy} onClick={onReload}>Reload this alert</button>}
           {rmsg?.warning && <p className="msg err" id="al-warn">{rmsg.warning}</p>}
         </div></section>
     </aside>

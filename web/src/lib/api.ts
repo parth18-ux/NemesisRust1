@@ -6,8 +6,11 @@ const KEY_SLOT = "rt-analyst-key";
 /** Stable error codes the server sends in `detail.code`. */
 export const STALE_ALERT_VERSION = "stale_alert_version";
 export const DEMO_ROUTE_REFUSED = "demo_route_refused";
+export const DEMO_INGRESS_REFUSED = "demo_mode_ingress_refused";
 
-export type ErrorKind = "network" | "auth" | "demoRefused" | "role" | "stale" | "conflict" | "invalid" | "rateLimited" | "other";
+export type ErrorKind = "network" | "auth" | "demoRefused" | "policy" | "role" | "stale" | "replay" | "conflict" | "tooLarge" | "invalid" | "rateLimited" | "unavailable" | "other";
+
+export const sizeText = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${+(n / 1024 / 1024).toFixed(1)} MB`);
 
 export class ApiError extends Error {
   /** HTTP status, or 0 when the server could not be reached. */
@@ -20,38 +23,51 @@ export class ApiError extends Error {
   readonly version: number | null;
   /** The size limit in bytes, on a 413 upload_too_large. */
   readonly limit: number | null;
+  /** Seconds to wait, when the server sent Retry-After. */
+  readonly retryAfter: number | null;
 
-  constructor(status: number, detail: string, {code = null, version = null, limit = null}: {code?: string | null; version?: number | null; limit?: number | null} = {}) {
+  constructor(status: number, detail: string, {code = null, version = null, limit = null, retryAfter = null}: {code?: string | null; version?: number | null; limit?: number | null; retryAfter?: number | null} = {}) {
     super(detail);
     this.status = status;
     this.detail = detail;
     this.code = code;
     this.version = version;
     this.limit = limit;
+    this.retryAfter = retryAfter;
   }
 
   get kind(): ErrorKind {
     if (this.status === 0) return "network";
     if (this.status === 401) return "auth";
-    if (this.status === 403) return this.code === DEMO_ROUTE_REFUSED ? "demoRefused" : "role";
-    if (this.status === 409) return this.code === STALE_ALERT_VERSION ? "stale" : "conflict";
+    // a role refusal carries a sentence only; a refusal with a code is a rule of this server, whatever the role
+    if (this.status === 403) return this.code === DEMO_ROUTE_REFUSED ? "demoRefused" : this.code ? "policy" : "role";
+    if (this.status === 409) return this.code === STALE_ALERT_VERSION ? "stale" : /^X-Nonce/.test(this.detail) ? "replay" : "conflict";
+    if (this.status === 413) return "tooLarge";
     if (this.status === 422) return "invalid";
     if (this.status === 429) return "rateLimited";
+    if (this.status === 503) return "unavailable";
     return "other";
   }
 
-  /** A message an analyst can act on. */
+  /** What happened and what to do about it, then the technical reason: the status, the code and the server's own words. */
   get explain(): string {
+    const why = `(server: ${this.status}${this.code ? ` ${this.code}` : ""}, ${this.detail})`;
+    const wait = this.retryAfter ? `Wait ${this.retryAfter} seconds` : "Wait a few seconds";
     const m: Record<ErrorKind, string> = {
       network: `The server could not be reached (${this.detail}).`,
-      auth: `Sign-in needed: choose an analyst key (server: ${this.detail}).`,
-      demoRefused: `This runs only on the public demo (server: ${this.detail}).`,
-      role: `Not allowed for this role (server: ${this.detail}). Triage and case work need an analyst or supervisor key.`,
-      stale: `Another analyst changed this alert (now at version ${this.version}). Reload it and decide again.`,
-      conflict: `Conflict (server: ${this.detail}).`,
-      invalid: `The request was not valid: ${this.detail}.`,
-      rateLimited: "Too many requests: wait a few seconds and try again.",
-      other: `Request failed with ${this.status} (server: ${this.detail}).`,
+      auth: `Sign-in needed: choose an analyst key ${why}.`,
+      demoRefused: `This runs only on the public demo ${why}.`,
+      policy: this.code === DEMO_INGRESS_REFUSED ? `This demo server does not take in real payment data; another key does not change that ${why}.`
+        : `A rule of this server refuses this action ${why}.`,
+      role: `Not allowed for this role ${why}. Triage and case work need an analyst or supervisor key.`,
+      stale: `Another analyst changed this alert (now at version ${this.version}). Reload it and decide again ${why}.`,
+      replay: `This request was already sent once, so it was not repeated. Check whether the first one was recorded, then try again ${why}.`,
+      conflict: `This no longer fits the current state of the record. Reload it and check before trying again ${why}.`,
+      tooLarge: `This is larger than the server accepts${this.limit ? `: at most ${sizeText(this.limit)}` : ""} ${why}.`,
+      invalid: `The request was not valid: ${this.detail} (server: 422).`,
+      rateLimited: `Too many requests. ${wait} and try again ${why}.`,
+      unavailable: `The server cannot do this right now. ${wait} and try again; if it goes on, tell the administrator ${why}.`,
+      other: `Request failed with ${this.status} ${why}.`,
     };
     return m[this.kind];
   }
@@ -108,11 +124,12 @@ export async function api<T = any>(path: string, {method = "GET", body, blob = f
     const list = Array.isArray(d) && d.every((x) => x && typeof x.msg === "string")
       ? d.map((x: {msg: string}) => x.msg.replace(/^Value error, /, "")).join("; ") : null;
     const coded = d && typeof d === "object" && !Array.isArray(d) ? d : null;
-    const msg = list ?? (typeof d === "string" ? d : coded?.message ?? coded?.detail ?? JSON.stringify(d ?? r.statusText));
+    const msg = list ?? (typeof d === "string" ? d : coded?.message ?? coded?.detail ?? coded?.code ?? JSON.stringify(d ?? r.statusText));
     // the AI routes answer {code, detail} or {ai: "not_configured"} at the top level, not under `detail`; uploads {evidence: "not_configured"}
     const top = data && typeof data === "object" ? (typeof data.code === "string" ? data.code : typeof data.ai === "string" ? data.ai
       : typeof data.evidence === "string" ? `evidence_${data.evidence}` : null) : null;
-    throw new ApiError(r.status, msg, {code: coded?.code ?? top, version: coded?.version ?? null, limit: coded?.limit_bytes ?? null});
+    throw new ApiError(r.status, msg, {code: coded?.code ?? top, version: coded?.version ?? null, limit: coded?.limit_bytes ?? null,
+      retryAfter: Number(r.headers.get("retry-after")) || null});
   }
   return data as T;
 }

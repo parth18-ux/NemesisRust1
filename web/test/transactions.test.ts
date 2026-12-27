@@ -1,33 +1,29 @@
 import {describe, it, expect} from "vitest";
 import cascade from "../../service/models/cascade_config.json";
-import {BATCH_MAX, L1_THRESHOLD, PAGE, batchPayments, cascadeStages, csvRows, featureRows, filtersOf, listPath, nextSort, nowStamp, pager, readQuery, reasonRows, scoreBody,
-  searchHash, sortRows, split, timelineRows, txnHref} from "../src/lib/transactions";
+import {BATCH_MAX, L1_THRESHOLD, NEWEST, PAGE, SESSION_FLAGS, SESSION_NUMBERS, assessSignals, batchPayments, cascadeStages, csvRows, featureRows, filtersOf, listPath, liveFacts, nextSort, nowStamp, pager, readQuery, reasonRows, scoreBody,
+  searchHash, split, timelineRows, txnHref} from "../src/lib/transactions";
+import {readFileSync} from "node:fs";
+import {fileURLToPath} from "node:url";
 
 const form = (o: Record<string, string>) => { const d = new FormData(); for (const [k, v] of Object.entries(o)) d.set(k, v); return d; };
 
 describe("search", () => {
-  it("round-trips the filters and offset through the hash", () => {
-    const f = {account: "COLL01", band: "hold", from: "2022-09-01 10:00"};
-    expect(searchHash(f, 50)).toBe("#/transactions?account=COLL01&band=hold&from=2022-09-01+10%3A00&offset=50");
-    const {f: back, offset} = readQuery(new URLSearchParams(searchHash(f, 50).split("?")[1]));
-    expect([back, offset]).toEqual([f, 50]);
-    expect(searchHash({})).toBe("#/transactions");
+  it("round-trips the filters, the sort and the offset through the hash; the default sort is left out", () => {
+    const f = {account: "COLL01", band: "hold", format: "ACH", currency: "US Dollar", from: "2022-09-01 10:00"}, sort = {key: "amount", dir: 1 as const};
+    expect(searchHash(f, sort, 50)).toBe("#/transactions?account=COLL01&band=hold&format=ACH&currency=US+Dollar&from=2022-09-01+10%3A00&sort=amount&order=asc&offset=50");
+    expect(readQuery(new URLSearchParams(searchHash(f, sort, 50).split("?")[1]))).toEqual({f, sort, offset: 50});
+    expect(searchHash({}, NEWEST)).toBe("#/transactions");
   });
-  it("asks the server for the filters, one page at a time; ignores unknown query keys and a negative offset", () => {
-    expect(listPath({account: "A1", min_amount: "15000"}, 100)).toBe(`/v2/transactions?account=A1&min_amount=15000&limit=${PAGE}&offset=100`);
-    expect(readQuery(new URLSearchParams("evil=1&offset=-5"))).toEqual({f: {}, offset: 0});
+  it("asks the server for the filters and the sort, one page at a time; ignores unknown query keys, an unknown sort and a negative offset", () => {
+    expect(listPath({account: "A1", min_amount: "15000"}, {key: "risk", dir: -1}, 100)).toBe(`/v2/transactions?account=A1&min_amount=15000&sort=risk&order=desc&limit=${PAGE}&offset=100`);
+    expect(readQuery(new URLSearchParams("evil=1&sort=band&offset=-5"))).toEqual({f: {}, sort: NEWEST, offset: 0});
   });
   it("reads the form: trims, drops empties, turns the date inputs' T into a space", () => {
     expect(filtersOf(form({account: " X ", bank: "", from: "2022-09-01T10:00", to: ""}))).toEqual({account: "X", from: "2022-09-01 10:00"});
   });
-  it("sorts the loaded page: time, amount, risk and band descending first, id ascending; a second click flips", () => {
-    expect(nextSort({key: "time", dir: -1}, "risk")).toEqual({key: "risk", dir: -1});
-    expect(nextSort({key: "risk", dir: -1}, "id")).toEqual({key: "id", dir: 1});
-    expect(nextSort({key: "id", dir: 1}, "id")).toEqual({key: "id", dir: -1});
-    const rows = [{id: "b", band: "hold", risk: 0.5, amount: 1}, {id: "a", band: "block", risk: 0.9, amount: 3}, {id: "c", band: "allow", risk: 0.1, amount: 2}];
-    expect(sortRows(rows, {key: "band", dir: -1}).map((r) => r.id)).toEqual(["a", "b", "c"]);
-    expect(sortRows(rows, {key: "amount", dir: 1}).map((r) => r.id)).toEqual(["b", "c", "a"]);
-    expect(rows[0].id).toBe("b");
+  it("sorts high or new first on a first click; a second click flips", () => {
+    expect(nextSort(NEWEST, "risk")).toEqual({key: "risk", dir: -1});
+    expect(nextSort({key: "risk", dir: -1}, "risk")).toEqual({key: "risk", dir: 1});
   });
   it("pages", () => {
     expect(pager(0, 50, 120)).toEqual({first: 1, last: 50, page: 1, pages: 3, hasNext: true});
@@ -113,5 +109,25 @@ describe("alert link", () => {
   it("an /assess alert is stored under its alert_id (event_id null), so /v2/transactions/{id} takes the alert id", () => {
     expect(txnHref("A-000123")).toBe("#/transactions/A-000123");
     expect(txnHref("a/b c")).toBe("#/transactions/a%2Fb%20c");
+  });
+});
+
+describe("assess signals and live facts", () => {
+  it("sends only what was given, in the server's field names", () => {
+    expect(assessSignals(form({message: " ", call_minutes: ""})).body).toEqual({});
+    expect(assessSignals(form({message: "pay now", consent: "on", remote_access_app: "on", sim_swap_hours: "0", call_minutes: "12.5"})).body)
+      .toEqual({message: "pay now", consent: true, session: {remote_access_app: true, sim_swap_hours: 0, call_minutes: 12.5}});
+    const rs = readFileSync(fileURLToPath(new URL("../../crates/rusetect-server/src/inputs.rs", import.meta.url)), "utf8");
+    for (const [k] of [...SESSION_FLAGS, ...SESSION_NUMBERS]) expect(rs).toContain(`pub ${k}:`);
+  });
+  it("refuses a message without consent, an oversized one and a bad number", () => {
+    expect(assessSignals(form({message: "pay now"})).error).toMatch(/consent/);
+    expect(assessSignals(form({message: "x".repeat(5001), consent: "on"})).error).toMatch(/at most 5,000/);
+    for (const v of ["-1", "abc"]) expect(assessSignals(form({hesitation_s: v})).error).toMatch(/0 or more/);
+  });
+  it("a live event's extra facts are shown when stored, else null", () => {
+    expect(liveFacts({}).map(([, v]) => v)).toEqual([null, null, null, null]);
+    expect(liveFacts({received_at: "2026-01-01T00:00:00Z", payment_decision: "Approve", context_band: "high", pramaan: {decision: "deny_otp_reverify", risk_score: 0.8123, raised: true}}).map(([, v]) => v))
+      .toEqual(["2026-01-01T00:00:00Z", "Approve", "high", "deny otp reverify · risk 0.812 · raised the final decision"]);
   });
 });

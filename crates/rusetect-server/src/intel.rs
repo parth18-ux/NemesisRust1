@@ -186,6 +186,8 @@ struct Filter {
     band: Option<String>,
     source: Option<String>,
     typology: Option<String>,
+    format: Option<String>,
+    currency: Option<String>,
     min: Option<f64>,
     max: Option<f64>,
     from: Option<i64>,
@@ -195,7 +197,8 @@ struct Filter {
 impl Filter {
     fn parse(q: &Q) -> Result<Self, ApiError> {
         let f = Filter { account: q_str(q, "account", 128)?, bank: q_str(q, "bank", 128)?, band: q_one_of(q, "band", &live::EVENT_ACTIONS)?,
-                         source: q_one_of(q, "source", &SOURCES)?, typology: q_str(q, "typology", 64)?, min: q_amount(q, "min_amount")?,
+                         source: q_one_of(q, "source", &SOURCES)?, typology: q_str(q, "typology", 64)?,
+                         format: q_str(q, "format", 64)?, currency: q_str(q, "currency", 64)?, min: q_amount(q, "min_amount")?,
                          max: q_amount(q, "max_amount")?, from: q_time(q, "from", false)?, to: q_time(q, "to", true)? };
         if matches!((f.min, f.max), (Some(a), Some(b)) if a > b) {
             return Err(ApiError::new(422, "min_amount is above max_amount"));
@@ -219,6 +222,8 @@ impl Filter {
             && self.band.as_deref().is_none_or(|b| v["band"] == b)
             && self.source.as_deref().is_none_or(|s| v["source"] == s)
             && self.typology.as_deref().is_none_or(|m| v["typologies"].as_array().is_some_and(|a| a.iter().any(|x| x == m)))
+            && self.format.as_deref().is_none_or(|f| v["format"] == f)
+            && self.currency.as_deref().is_none_or(|c| v["currency"] == c)
             && self.min.is_none_or(|m| amount.is_some_and(|a| a >= m))
             && self.max.is_none_or(|m| amount.is_some_and(|a| a <= m))
             && self.in_time(t)
@@ -226,18 +231,28 @@ impl Filter {
 }
 
 /// GET /api/v2/transactions: stored payment decisions, newest payment first. Filters: account, bank (either side),
-/// band (allow / verify / hold / block / shadow_review), source, typology (a motif name), min_amount, max_amount, from, to; limit
-/// (default 50, at most 200) and offset.
+/// band (allow / verify / hold / block / shadow_review), source, typology (a motif name), format, currency (the stored value,
+/// exactly), min_amount, max_amount, from, to; limit (default 50, at most 200) and offset. sort is time (default), amount (the
+/// stored number: currencies are not converted) or risk, order desc (default) or asc; a payment without the value comes last
+/// and equal values keep the newest first.
 pub async fn v2_transactions(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Q>) -> ApiResult {
     require_reader(&h)?;
     let f = Filter::parse(&q)?;
+    let sort = q_one_of(&q, "sort", &["time", "amount", "risk"])?.unwrap_or_else(|| "time".into());
+    let asc = q_one_of(&q, "order", &["desc", "asc"])?.as_deref() == Some("asc");
     let limit = int_query(&q.get("limit").cloned(), "limit", 50)?.clamp(1, PAGE_MAX) as usize;
     let offset = int_query(&q.get("offset").cloned(), "offset", 0)?.clamp(0, SCAN as i64 * 2) as usize;
     blocking_read(move || {
         let c = corpus(&app)?;
-        let hits: Vec<&Value> = c.txns.iter().filter(|(t, v)| f.keep(*t, v)).map(|x| &x.1).collect();
+        let key = |t: i64, v: &Value| if sort == "time" { (t != i64::MIN).then_some(t as f64) } else { v[sort.as_str()].as_f64() };
+        let mut hits: Vec<(Option<f64>, &Value)> = c.txns.iter().filter(|(t, v)| f.keep(*t, v)).map(|(t, v)| (key(*t, v), v)).collect();
+        // stable, over a corpus that is newest first
+        hits.sort_by(|a, b| match (a.0, b.0) {
+            (Some(x), Some(y)) => if asc { x.total_cmp(&y) } else { y.total_cmp(&x) },
+            (x, y) => y.is_some().cmp(&x.is_some()),
+        });
         ok(json!({"total": hits.len(), "offset": offset, "limit": limit, "data": c.data_kind(),
-                  "transactions": hits.iter().skip(offset).take(limit).collect::<Vec<_>>(), "window": c.window()}))
+                  "transactions": hits.iter().skip(offset).take(limit).map(|x| x.1).collect::<Vec<_>>(), "window": c.window()}))
     }).await
 }
 

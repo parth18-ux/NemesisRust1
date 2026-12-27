@@ -1,4 +1,4 @@
-// Section B, Transaction intelligence. Live: GET /api/v2/transactions (server-side search and filters, paged), GET /api/v2/stats,
+// Section B, Transaction intelligence. Live: GET /api/v2/transactions (searched, filtered, sorted and paged by the server; the address keeps all of it), GET /api/v2/stats,
 // one payment's detail (TransactionDetail), scoring (POST /api/v2/payment and /api/v2/assess) and the batch upload
 // (POST /api/v2/payments/batch, which a demo server refuses). Keeps the DOM ids of the old module (#tx-form, #tx-table, ...).
 import {Fragment, useEffect, useRef, useState, type FormEvent} from "react";
@@ -6,18 +6,24 @@ import {api, ApiError} from "../lib/api";
 import {session} from "../lib/session";
 import {useStore} from "../lib/store";
 import {useRoute} from "../lib/router";
-import {BANDS, CSV_MAX_BYTES, CURRENCIES, FORMATS, MOTIFS, PAGE, SOURCES, SORT_COLS, batchPayments, cascadeStages, featureRows, filtersOf, fixed, listPath, money, nextSort, nowStamp, num, pager, readQuery,
-  scoreBody, searchHash, sortRows, toInput, txnHref, words, type Filters, type Sort} from "../lib/transactions";
+import {BANDS, CSV_MAX_BYTES, CURRENCIES, FORMATS, MESSAGE_MAX, MOTIFS, SESSION_FLAGS, SESSION_NUMBERS, SOURCES, SORT_COLS, assessSignals, batchPayments, cascadeStages, featureRows, filtersOf, fixed, isDemoTxn, listPath, money, nextSort, nowStamp, num, pager, readQuery,
+  scoreBody, searchHash, toInput, txnHref, words, type Filters, type Sort} from "../lib/transactions";
 import {Band} from "./AlertDrawer";
 import {TransactionDetail} from "./TransactionDetail";
 import {ErrorState, Loading} from "../components/States";
 
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const enc = encodeURIComponent;
-const COLS: Array<[string, string, string?]> = [["time", "Time (UTC)"], ["id", "Transaction"], ["", "From"], ["", "To"], ["amount", "Amount", "r"], ["risk", "Risk", "r"], ["band", "Band"], ["", "Typology"], ["", "Source"], ["", "Alert"]];
+const COLS: Array<[string, string, string?]> = [["time", "Time (UTC)"], ["", "Transaction"], ["", "From"], ["", "To"], ["amount", "Amount", "r"], ["", "Format"], ["risk", "Risk", "r"], ["", "Band"], ["", "Typology"], ["", "Source"], ["", "Alert"]];
 
 function Pick({name, label, any, vals, cur}: {name: string; label: string; any: string; vals: string[]; cur?: string}) {
   return <label className="field">{label}<select name={name} defaultValue={cur ?? ""}><option value="">{any}</option>{vals.map((v) => <option key={v} value={v}>{words(v)}</option>)}</select></label>;
+}
+
+/** The stored values are free text (a rail the model never saw is kept too), so the model's own list only suggests. */
+function Suggest({name, label, vals, cur}: {name: string; label: string; vals: string[]; cur?: string}) {
+  return <label className="field">{label}<input name={name} type="search" list={`tx-${name}`} defaultValue={cur ?? ""} placeholder="any" autoComplete="off" />
+    <datalist id={`tx-${name}`}>{vals.map((v) => <option key={v} value={v} />)}</datalist></label>;
 }
 
 function Stats() {
@@ -27,54 +33,56 @@ function Stats() {
   const dec = Object.entries(s.decisions ?? {});
   return (
     <div className="grid kpis" id="tx-stats">
-      <div className="card kpi"><h3>Payments seen</h3><div className="v">{num(s.payments_seen)}</div><div className="sub">scored by this engine</div></div>
+      <div className="card kpi"><h3>Payments seen</h3><div className="v">{num(s.payments_seen)}</div><div className="sub">scored, plus history loaded without scoring</div></div>
       <div className="card kpi"><h3>Accounts tracked</h3><div className="v">{num(s.accounts_tracked)}</div><div className="sub">in engine state</div></div>
-      <div className="card kpi"><h3>Decisions</h3><div className="v">{num(dec.reduce((a, [, n]) => a + (n as number), 0))}</div><div className="sub">{dec.map(([k, n]) => `${k} ${num(n)}`).join(" · ") || "none yet"}</div></div>
+      <div className="card kpi"><h3>Payments scored</h3><div className="v">{num(dec.reduce((a, [, n]) => a + (n as number), 0))}</div><div className="sub">{dec.map(([k, n]) => `${k} ${num(n)}`).join(" · ") || "none yet"}</div></div>
       <div className="card kpi"><h3>Open ring cases</h3><div className="v">{num(s.open_cases)}</div><div className="sub">linked by the engine</div><p className="src">source: GET /api/v2/stats</p></div>
     </div>
   );
 }
 
-function Results({f, offset}: {f: Filters; offset: number}) {
+function Results({f, sort, offset}: {f: Filters; sort: Sort; offset: number}) {
   const [r, setR] = useState<any>(null);
   const [err, setErr] = useState("");
   const [again, setAgain] = useState(0);
-  const [sort, setSort] = useState<Sort>({key: "time", dir: -1});
-  const path = listPath(f, offset);
-  useEffect(() => {
+  const [busy, setBusy] = useState(true);
+  const {isDemo} = useStore(session);
+  const path = listPath(f, sort, offset);
+  useEffect(() => { // the rows stay until the next ones arrive, so a clicked column header keeps the focus; an answer to an older address is dropped
     let live = true;
-    setR(null); setErr("");
-    api(path).then((x) => live && setR(x), (e) => live && setErr(fail(e)));
+    setBusy(true); setErr("");
+    api(path).then((x) => { if (live) { setR(x); setBusy(false); } }, (e) => { if (live) { setR(null); setErr(fail(e)); setBusy(false); } });
     return () => { live = false; };
   }, [path, again]);
   if (err) return <ErrorState what="The payments could not be loaded." text={err} onRetry={() => setAgain(again + 1)} />;
   if (!r) return <Loading rows={8} />;
-  const rows = sortRows<any>(r.transactions ?? [], sort), p = pager(offset, rows.length, r.total);
-  const go = (o: number) => { location.hash = searchHash(f, o); };
+  const past = r.offset > 0 && !r.transactions?.length;
+  const rows: any[] = r.transactions ?? [], p = pager(r.offset, rows.length, r.total);
+  const go = (o: number) => { location.hash = searchHash(f, sort, o); };
   return (
     <>
-      <p className="small muted" id="tx-sort-note">Data: <span className="mono">{r.data}</span>. {r.window?.note} Sorting reorders the rows on this page, not the whole result. Each page holds up to {PAGE} payments.</p>
-      <div className="table-wrap" id="tx-table">
-        <table><caption className="sr">Stored payments, {r.total} matching. Sorting reorders the rows on this page.</caption>
+      <p className="small muted" id="tx-sort-note">Data: <span className="mono">{r.data}</span>. {r.window?.note}{sort.key === "amount" && !f.currency && " Amounts are sorted as stored: currencies are not converted."}</p>
+      <div className="table-wrap" id="tx-table" aria-busy={busy}>
+        <table><caption className="sr">Stored payments, {r.total} matching, sorted by {sort.key}</caption>
           <thead><tr>{COLS.map(([k, label, cls]) => (
             <th key={label} scope="col" className={cls} aria-sort={SORT_COLS.includes(k) ? (sort.key === k ? (sort.dir > 0 ? "ascending" : "descending") : "none") : undefined}>
-              {SORT_COLS.includes(k) ? <button type="button" data-sort={k} onClick={() => setSort((c) => nextSort(c, k))}>{label}</button> : label}</th>))}</tr></thead>
+              {SORT_COLS.includes(k) ? <button type="button" data-sort={k} onClick={() => { location.hash = searchHash(f, nextSort(sort, k)); }}>{label}</button> : label}</th>))}</tr></thead>
           <tbody>{rows.length ? rows.map((t) => (
             <tr key={t.id}>
               <td className="mono">{t.timestamp}</td>
               <td><a className="mono" data-txn={t.id} href={txnHref(t.id)}>{t.id}</a></td>
               <td className="mono">{t.from_bank}:{t.from_account}</td><td className="mono">{t.to_bank}:{t.to_account}</td>
-              <td className="r num">{money(t.amount, t.currency)}</td><td className="r num">{fixed(t.risk, 4)}</td><td><Band band={t.band} /></td>
-              <td>{(t.typologies ?? []).map(words).join(", ") || <span className="muted">none</span>}</td>
-              <td>{words(t.source)} {t.demo && <span className="pill p-demo plain" title="Demonstration data">Demo</span>}</td>
+              <td className="r num">{money(t.amount, t.currency)}</td><td className="fold">{t.format}</td><td className="r num">{fixed(t.risk, 4)}</td><td><Band band={t.band} /></td>
+              <td className="fold">{(t.typologies ?? []).map(words).join(", ") || <span className="muted">none</span>}</td>
+              <td className="fold">{!t.demo && words(t.source)} {isDemoTxn(t, isDemo) && <span className="pill p-demo plain" title={`Demonstration data: ${t.demo ? "the replayed demo stream" : "assessed on a demo server"}`}>Demo</span>}</td>
               <td>{t.alert_id ? <a className="mono" href={`#/alerts/${enc(t.alert_id)}`}>{t.alert_id}</a> : <span className="muted">none</span>}</td></tr>))
-            : <tr><td colSpan={10} className="empty">{Object.keys(f).length ? "No stored payment matches these filters." : "No payment decision is stored yet."}</td></tr>}</tbody></table>
+            : <tr><td colSpan={COLS.length} className="empty">{past ? <>There is no such page: this search finds {num(r.total)} in all. <a id="tx-last" href={searchHash(f, sort, (p.pages - 1) * r.limit)}>Go to the last page</a></> : Object.keys(f).length ? "No stored payment matches these filters." : "No payment decision is stored yet."}</td></tr>}</tbody></table>
       </div>
-      <div className="pager" id="tx-pager">
+      <div className="pager" id="tx-pager" hidden={past}>
         <span>{r.total ? `${p.first} to ${p.last} of ${num(r.total)}` : "0 payments"}</span><span className="sp" />
-        <button className="btn" type="button" id="tx-prev" disabled={offset === 0} onClick={() => go(Math.max(0, offset - r.limit))}>Previous</button>
+        <button className="btn" type="button" id="tx-prev" disabled={busy || r.offset === 0} onClick={() => go(Math.max(0, r.offset - r.limit))}>Previous</button>
         <span>Page {p.page} of {p.pages}</span>
-        <button className="btn" type="button" id="tx-next" disabled={!p.hasNext} onClick={() => go(offset + r.limit)}>Next</button>
+        <button className="btn" type="button" id="tx-next" disabled={busy || !p.hasNext} onClick={() => go(r.offset + r.limit)}>Next</button>
       </div>
     </>
   );
@@ -89,6 +97,7 @@ function ScoreResult({out}: {out: any}) {
         {out.kind === "assess" && <span className="small muted"> context band {out.res.context_band ?? "n/a"}{out.res.raised_by_context ? ", raised by context" : ""}</span>}</p>
       <ol className="stages">{stages.map((s) => <li key={s.k}><b>{s.label}</b><span className="num">{s.value}</span><span className="small muted">{s.note}</span></li>)}</ol>
       {p.reasons?.length > 0 && <p className="small">Reasons: {p.reasons.map((r: any) => r.display ?? r.feature).join("; ")}</p>}
+      {out.res.context?.reasons?.length > 0 && <p className="small" id="tx-ctx">Context reasons: {out.res.context.reasons.join("; ")}</p>}
       {alert && <p className="small">Alert opened: <a className="mono" href={`#/alerts/${enc(alert)}`}>{alert}</a> · <a className="mono" href={txnHref(alert)}>transaction</a></p>}
       {feats.length > 0 && <details><summary className="small">Features at scoring time ({feats.length})</summary>
         <dl className="kv feats">{feats.map(([k, v]) => <Fragment key={k}><dt className="mono">{k}</dt><dd className="mono">{v}</dd></Fragment>)}</dl></details>}
@@ -105,16 +114,17 @@ function ScorePanel() {
   const run = (kind: "payment" | "assess") => async (e: FormEvent<HTMLFormElement> | React.MouseEvent<HTMLButtonElement>) => {
     const form = "currentTarget" in e && e.currentTarget instanceof HTMLFormElement ? e.currentTarget : (e.currentTarget as HTMLButtonElement).form!;
     e.preventDefault();
-    const {body, error} = scoreBody(new FormData(form));
-    if (!body) { setMsg(error!); return; }
+    const data = new FormData(form), {body, error} = scoreBody(data), more = kind === "assess" ? assessSignals(data) : {body: {}};
+    if (!body || !more.body) { setMsg((error ?? more.error)!); return; }
     setBusy(true); setMsg("");
-    try { setOut({kind, res: await api("/v2/" + kind, {method: "POST", body})}); } catch (x) { setOut(null); setMsg(fail(x)); } finally { setBusy(false); }
+    try { setOut({kind, res: await api("/v2/" + kind, {method: "POST", body: {...body, ...more.body}})}); } catch (x) { setOut(null); setMsg(fail(x)); } finally { setBusy(false); }
   };
   return (
     <section className="card" aria-labelledby="tx-sh">
       <div className="card-h"><h2 id="tx-sh">Score a payment</h2></div>
       <p className="small muted">Try one payment through the live cascade. Score (POST /api/v2/payment) adds it to the engine's account state, so send payments in time order;
-        Assess (POST /api/v2/assess) adds the context layer and opens an alert when the decision is raised.</p>
+        Assess (POST /api/v2/assess) adds the context layer and opens an alert when the payment is not approved.
+        Both only score the payment you describe: no money moves.</p>
       <form id="tx-score-form" className="form" onSubmit={run("payment")} noValidate>
         <label className="field">Payer bank<input name="from_bank" type="text" maxLength={128} defaultValue="011" /></label>
         <label className="field">Payer account<input name="from_account" type="text" maxLength={128} /></label>
@@ -124,6 +134,15 @@ function ScorePanel() {
         <label className="field">Currency<select name="payment_currency" defaultValue="US Dollar">{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
         <label className="field">Payment format<select name="payment_format" defaultValue="Wire">{FORMATS.map((c) => <option key={c}>{c}</option>)}</select></label>
         <label className="field">Time (UTC)<input name="timestamp" type="text" defaultValue={nowStamp()} placeholder="YYYY-MM-DD HH:MM" /></label>
+        <details className="full bh-op" id="tx-more"><summary>More signals</summary>
+          <div className="form">
+            <p className="full small muted">Optional, sent by Assess only. Leave empty what you do not know.</p>
+            <label className="field full">Message or call transcript the payer received (at most {num(MESSAGE_MAX)} characters)<textarea name="message" rows={3} maxLength={MESSAGE_MAX} /></label>
+            <fieldset className="field full"><legend>Consent and session signals</legend>
+              <label><input type="checkbox" name="consent" /> The payer agreed to the message being used</label>
+              {SESSION_FLAGS.map(([k, label]) => <label key={k}><input type="checkbox" name={k} /> {label}</label>)}</fieldset>
+            {SESSION_NUMBERS.map(([k, label]) => <label key={k} className="field">{label}<input name={k} type="number" min="0" step="any" inputMode="decimal" /></label>)}
+          </div></details>
         <div className="full btn-row"><button className="btn primary" type="submit" id="tx-score" disabled={busy}>Score</button>
           <button className="btn" type="button" id="tx-assess" disabled={busy} onClick={run("assess")}>Assess</button></div>
       </form>
@@ -175,8 +194,8 @@ function BatchPanel() {
 
 function Search() {
   const route = useRoute();
-  const {f, offset} = readQuery(route.query);
-  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); location.hash = searchHash(filtersOf(new FormData(e.currentTarget))); };
+  const {f, sort, offset} = readQuery(route.query);
+  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); location.hash = searchHash(filtersOf(new FormData(e.currentTarget)), sort); };
   const key = JSON.stringify(f);
   return (
     <>
@@ -189,15 +208,17 @@ function Search() {
           <Pick name="band" label="Band" any="Any band" vals={BANDS} cur={f.band} />
           <Pick name="source" label="Source" any="Any source" vals={SOURCES} cur={f.source} />
           <Pick name="typology" label="Typology" any="Any typology" vals={MOTIFS} cur={f.typology} />
+          <Suggest name="format" label="Format" vals={FORMATS} cur={f.format} />
+          <Suggest name="currency" label="Currency" vals={CURRENCIES} cur={f.currency} />
           <label className="field">Min amount<input name="min_amount" type="number" min="0" step="any" inputMode="decimal" defaultValue={f.min_amount ?? ""} /></label>
           <label className="field">Max amount<input name="max_amount" type="number" min="0" step="any" inputMode="decimal" defaultValue={f.max_amount ?? ""} /></label>
           <label className="field">From (UTC)<input name="from" type="datetime-local" defaultValue={toInput(f.from)} /></label>
           <label className="field">To (UTC)<input name="to" type="datetime-local" defaultValue={toInput(f.to)} /></label>
           <div className="btn-row"><button className="btn primary" type="submit">Search</button><button className="btn" type="button" id="tx-clear" onClick={() => { location.hash = "#/transactions"; }}>Clear</button></div>
         </form>
-        <Results f={f} offset={offset} />
-        <p className="src">Source: GET /api/v2/transactions (stored decisions: live events, /assess alerts and the demo replay; newest payment first). Risk is the cascade's served model risk;
-          the band is the final decision. Account and bank match either side of the payment.</p>
+        <Results f={f} sort={sort} offset={offset} />
+        <p className="src">Source: GET /api/v2/transactions (stored decisions: live events, /assess alerts and the demo replay; filtered, sorted and paged by the server). Risk is the cascade's served model risk;
+          the band is the final decision. Account and bank match either side of the payment; format and currency match the stored value exactly.</p>
       </section>
       <div className="grid cols-eq"><ScorePanel /><BatchPanel /></div>
     </>

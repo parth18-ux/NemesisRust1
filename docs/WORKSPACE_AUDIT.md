@@ -4,7 +4,8 @@ Read at `origin/main` = `d9c8061`. The audit reads the code only: no server, tes
 workspace feature to the screen, the route and the test that exist today, and lists what is missing.
 
 Closed since, by PR 1 of the plan below: the missing error boundary, the status lights without a degraded state, and loading the
-demo's account history without asking first. The section letters here are this audit's own; the workspace menu has none.
+demo's account history without asking first.
+Closed by PR 2: gaps 1 to 5, 8, 9 (a risk range filter is still missing), 11, 12, 14, 15 and 16 (no polling). The section letters here are this audit's own; the workspace menu has none.
 
 How to read it:
 

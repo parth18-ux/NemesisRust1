@@ -1,9 +1,12 @@
 import {describe, it, expect, beforeEach} from "vitest";
 import {calls, reply, reset} from "./setup";
 import {setKey} from "../src/lib/api";
-import {TABS, acceptText, actionBody, actorOf, aiStatus, chainState, closureGate, createBody, entryText, fetchAudit, postAction, slaOf, sourceLink, tabOf, timeline, voidLabel, voidReasons, COMMENT_MAX} from "../src/lib/cases";
+import {TABS, acceptText, actionBody, actorOf, aiStatus, chainState, closureGate, createBody, entryText, fetchAudit, focusSelector, ledgerKey, postAction, roleBlock, searchCases, slaOf, sourceLink, tabOf, timeline, voidLabel, voidReasons, COMMENT_MAX, SLA_MAX} from "../src/lib/cases";
+import {readFileSync} from "node:fs";
+import {fileURLToPath} from "node:url";
 
 beforeEach(reset);
+const form = (o: Record<string, string>) => { const d = new FormData(); for (const [k, v] of Object.entries(o)) d.set(k, v); return d; };
 const NOW = Date.parse("2026-01-02T00:00:00Z");
 const inv = (o: any = {}) => ({case_id: "INV-1", status: "open", priority: "high", created_at: "2026-01-01T00:00:00Z", sla_due: "2026-01-03T00:00:00Z", ...o});
 
@@ -26,10 +29,30 @@ describe("SLA and tabs", () => {
 
 describe("create", () => {
   it("needs a title and an alert; trims; leaves out an empty summary", () => {
-    expect(createBody({title: " ", priority: "low", summary: "", alertIds: ["A1"]}).error).toBeTruthy();
-    expect(createBody({title: "T", priority: "low", summary: "", alertIds: []}).error).toBeTruthy();
-    expect(createBody({title: " T ", priority: "low", summary: " s ", alertIds: ["A1"]}).body).toEqual({title: "T", alert_ids: ["A1"], priority: "low", summary: "s"});
-    expect(createBody({title: "T", priority: "low", summary: " ", alertIds: ["A1"]}).body).not.toHaveProperty("summary");
+    expect(createBody(form({title: " ", priority: "low"}), ["A1"]).error).toBeTruthy();
+    expect(createBody(form({title: "T", priority: "low"}), []).error).toBeTruthy();
+    expect(createBody(form({title: " T ", priority: "low", summary: " s "}), ["A1"]).body).toEqual({title: "T", alert_ids: ["A1"], priority: "low", summary: "s"});
+    expect(createBody(form({title: "T", priority: "low", summary: " "}), ["A1"]).body).not.toHaveProperty("summary");
+  });
+  it("sends an assignee and SLA hours when given, within the server's limits (TEXT_MAX, SLA_MAX_HOURS)", () => {
+    const f = {title: "T", priority: "low"};
+    expect(createBody(form({...f, assignee: "ana", sla_hours: "24"}), ["A1"]).body).toEqual({title: "T", alert_ids: ["A1"], priority: "low", assignee: "ana", sla_hours: 24});
+    for (const sla_hours of ["0", "-1", "2161", "abc"]) expect(createBody(form({...f, sla_hours}), ["A1"]).error).toMatch(/at most 2160/);
+    expect(createBody(form({...f, summary: "x".repeat(1000)}), ["A1"]).body).toBeTruthy();
+    expect(createBody(form({...f, summary: "x".repeat(1001)}), ["A1"]).error).toMatch(/at most 1000 characters/);
+    const rs = readFileSync(fileURLToPath(new URL("../../crates/rusetect-server/src/workflow.rs", import.meta.url)), "utf8");
+    expect([rs.includes(`TEXT_MAX: usize = ${COMMENT_MAX};`), rs.includes(`SLA_MAX_HOURS: f64 = ${SLA_MAX}.0;`)]).toEqual([true, true]);
+  });
+  it("searches the loaded cases by id and title; a known role without case work is told why", () => {
+    const rows = [inv({title: "Mule ring"}), inv({case_id: "INV-2", title: "Card test"})];
+    expect([searchCases(rows, " mule ").length, searchCases(rows, "inv-2")[0].title, searchCases(rows, "").length, searchCases(rows, "zz").length]).toEqual([1, "Card test", 2, 0]);
+    expect([roleBlock(null, "x"), roleBlock({analyst: "a", role: "supervisor"}, "x")]).toEqual(["", ""]);
+    expect(roleBlock({analyst: "v", role: "viewer"}, "open investigations")).toBe("Your role (viewer) cannot open investigations; an analyst or supervisor key can.");
+  });
+  it("a ledger citation by seq alone finds that seq's row and not one that starts with the same digits", () => {
+    expect(focusSelector("ledger-1")).toBe('[data-focus^="ledger-1-"]');
+    expect(ledgerKey(12, "abcdef0123").startsWith("ledger-1-")).toBe(false);
+    expect(ledgerKey(1, "abcdef0123").startsWith("ledger-1-")).toBe(true);
   });
   it("action bodies keep filled fields only, SLA as a number", () => {
     expect(actionBody("sla", {sla_hours: " 24 ", x: ""})).toEqual({action: "sla", sla_hours: 24});

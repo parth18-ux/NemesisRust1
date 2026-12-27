@@ -22,7 +22,7 @@ const dash = {
   detection: {demo_stream_truth: null, confirmed_fraud: null, confirmed_fraud_note: "n", source: "s"}, health: {ready: true, version: "1", ruleset: "r"},
 };
 const err = {ok: false as const, e: "x"};
-const view = (isDemo: boolean) => renderToStaticMarkup(h(DashboardView, {data: {dash, drift: err, mc: err, tx: err, stats: {ok: true, v: {decisions: {Approve: 3, "Hold for analyst": 1}, open_cases: 2}}, lure: {ok: true, v: {messages: 4}}}, bucket: "hour", setBucket: () => {}, isDemo, onData: () => {}}));
+const view = (isDemo: boolean, over: any = {}) => renderToStaticMarkup(h(DashboardView, {data: {dash: {...dash, ...over}, drift: err, mc: err, alerts: err, stats: {ok: true, v: {decisions: {Approve: 3, "Hold for analyst": 1}, open_cases: 2}}, lure: {ok: true, v: {messages: 4}}}, bucket: "hour", setBucket: () => {}, isDemo, onData: () => {}}));
 
 describe("dashboard mapping", () => {
   it("builds the cascade, sparkline and lure line from the responses", () => {
@@ -61,6 +61,23 @@ describe("demo controls", () => {
     expect(html).toContain('class="spark"');
     expect(html).toMatch(/aria-label="Scoring cascade: Scored 4/);
     expect(html).not.toContain("style=");
+  });
+});
+
+describe("figures and notices", () => {
+  const kpi = (html: string, id: string) => new RegExp(`data-kpi="${id}".*?</article>`).exec(html)![0];
+  it("shows live events and replayed payments apart, and a figure the server left out as not available", () => {
+    const html = view(false, {payments: {...dash.payments, live_events: M(7), demo_replayed: M(0), by_band: {source: "s"}}, investigations: {...dash.investigations, by_status: {source: "s"}}});
+    expect(kpi(html, "live")).toContain('<p class="v">7</p>');
+    expect(kpi(html, "replayed")).toContain('<p class="v">0</p>');
+    for (const id of ["high", "inv-open", "inv-closed"]) expect(kpi(html, id)).toContain("not available");
+    for (const id of ["live", "replayed"]) expect(kpi(view(false), id)).toContain("not available");
+  });
+  it("a demo server always shows the demonstration notice, also when the stored data reads as live", () => {
+    const live = {data: {kind: "live", note: ""}};
+    expect(view(true, live)).toContain("This is a demonstration server");
+    expect(view(false, live)).not.toContain("Demonstration data");
+    expect(view(false, {data: {kind: "mixed", note: ""}})).toContain("Live events and replayed");
   });
 });
 

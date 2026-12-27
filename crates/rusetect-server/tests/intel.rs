@@ -234,6 +234,46 @@ async fn a_mule_network_is_searchable_explained_and_drawn_from_stored_payments()
     assert!(d["drift"]["status"].is_string() && d["detection"]["confirmed_fraud"].is_null());
 }
 
+/// Over the whole result, not the page; a payment without a risk comes last both ways and equal values keep the newest first.
+#[tokio::test]
+async fn stored_payments_are_sorted_and_filtered_by_format_and_currency() {
+    let (app, _) = app();
+    mule_network(&app).await;
+    let rows = ok(&app, "/api/v2/transactions").await["transactions"].clone();
+    let n = |v: Value| v["total"].as_u64().unwrap();
+    let mut upi = pay("upi-1", "2022-09-09 09:00", ("0101", "V01"), ("0200", "MULE01"), 1.0);
+    upi["payment_format"] = json!("UPI"); // a rail the model was not trained on: stored without a risk
+    let mut tie = pay("tie-1", &at(200), ("0101", "V01"), ("0999", "SHOP"), 1.0);
+    tie["amount_paid"] = rows[0]["amount"].clone();
+    for e in [&upi, &tie] {
+        assert_eq!(send(&app, e).await.0, StatusCode::OK);
+    }
+    let list = |v: Value, k: &str| -> Vec<Value> { v["transactions"].as_array().unwrap().iter().map(|t| t[k].clone()).collect() };
+    let default = ok(&app, "/api/v2/transactions").await;
+    assert_eq!(default, ok(&app, "/api/v2/transactions?sort=time&order=desc").await, "the default is unchanged");
+    let mut oldest = list(ok(&app, "/api/v2/transactions?order=asc").await, "timestamp");
+    oldest.reverse();
+    assert_eq!(oldest, list(default, "timestamp"));
+    for (sort, order) in [("amount", "desc"), ("amount", "asc"), ("risk", "desc"), ("risk", "asc")] {
+        let got = ok(&app, &format!("/api/v2/transactions?sort={sort}&order={order}")).await;
+        let v: Vec<Option<f64>> = list(got.clone(), sort).iter().map(Value::as_f64).collect();
+        let known: Vec<f64> = v.iter().flatten().copied().collect();
+        assert!(known.windows(2).all(|w| if order == "asc" { w[0] <= w[1] } else { w[0] >= w[1] }), "{sort} {order}: {known:?}");
+        assert_eq!(v.iter().position(Option::is_none), (sort == "risk").then_some(25), "the payment without a risk is last");
+        let ids = list(got, "id");
+        let place = |id: &Value| ids.iter().position(|x| x == id).unwrap();
+        assert!(sort == "risk" || place(&json!("tie-1")) < place(&rows[0]["id"]), "equal amounts keep the newest first");
+        let page = ok(&app, &format!("/api/v2/transactions?sort={sort}&order={order}&limit=5&offset=5")).await;
+        assert_eq!(list(page, "id"), ids[5..10], "a page is a slice of the whole order");
+    }
+    assert_eq!(list(ok(&app, "/api/v2/transactions?format=UPI").await, "id"), [json!("upi-1")]);
+    assert_eq!(n(ok(&app, "/api/v2/transactions?format=upi").await), 0, "the stored value, exactly");
+    assert_eq!((n(ok(&app, "/api/v2/transactions?currency=Rupee").await), n(ok(&app, "/api/v2/transactions?currency=US%20Dollar&format=ACH").await)), (24, 1));
+    for q in ["sort=currency", "order=up"] {
+        assert_eq!(get(&app, &format!("/api/v2/transactions?{q}")).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{q}");
+    }
+}
+
 #[tokio::test]
 async fn normal_suspicious_duplicate_and_malformed_inputs() {
     let (app, _) = app();

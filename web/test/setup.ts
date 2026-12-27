@@ -6,8 +6,8 @@ export const store = new Map<string, string>();
 
 export type Call = [string, RequestInit & {headers: Record<string, string>}];
 export const calls: Call[] = [];
-const answers: Array<{status: number; body?: unknown} | Error> = [];
-export const reply = (status: number, body?: unknown) => answers.push({status, body});
+const answers: Array<{status: number; body?: unknown; headers?: Record<string, string>} | Error> = [];
+export const reply = (status: number, body?: unknown, headers?: Record<string, string>) => answers.push({status, body, headers});
 export const replyError = (e: Error) => answers.push(e);
 
 export function reset() {
@@ -17,6 +17,6 @@ export function reset() {
     const a = answers.shift();
     if (!a) throw new Error(`no answer queued for ${url}`);
     if (a instanceof Error) throw a;
-    return {ok: a.status >= 200 && a.status < 300, status: a.status, statusText: "x", text: async () => (a.body === undefined ? "" : JSON.stringify(a.body)), blob: async () => new Blob([String(a.body)])} as Response;
+    return {ok: a.status >= 200 && a.status < 300, status: a.status, statusText: "x", headers: new Headers(a.headers), text: async () => (a.body === undefined ? "" : JSON.stringify(a.body)), blob: async () => new Blob([String(a.body)])} as Response;
   }) as any;
 }

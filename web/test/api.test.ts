@@ -35,12 +35,12 @@ describe("api headers", () => {
 });
 
 describe("ApiError", () => {
-  const fail = async (status: number, body: unknown) => {
-    reply(status, body);
+  const fail = async (status: number, body: unknown, headers?: Record<string, string>) => {
+    reply(status, body, headers);
     try { await api("/v2/x", {method: "POST"}); } catch (e) { return e as ApiError; }
     throw new Error("no error");
   };
-  const kinds: Record<ErrorKind, string> = {network: "N", auth: "A", demoRefused: "D", role: "R", stale: "S", conflict: "C", invalid: "I", rateLimited: "L", other: "O"};
+  const kinds: Record<ErrorKind, string> = {network: "N", auth: "A", demoRefused: "D", role: "R", stale: "S", conflict: "C", invalid: "I", rateLimited: "L", policy: "P", replay: "Y", tooLarge: "T", unavailable: "U", other: "O"};
   const handled = (e: unknown) => onError(e, Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, () => v])));
 
   it("401 is auth", async () => {
@@ -64,6 +64,27 @@ describe("ApiError", () => {
     expect([e.kind, e.detail, handled(e)]).toEqual(["invalid", "bad a; bad b", "I"]);
   });
   it("429 is rate limited", async () => { const e = await fail(429, {detail: "rate limit"}); expect([e.kind, handled(e)]).toEqual(["rateLimited", "L"]); });
+  it("explains each refusal in plain words and keeps the status, the code and the server's text", async () => {
+    const cases: Array<[number, unknown, Record<string, string> | undefined, ErrorKind, RegExp]> = [
+      [401, {detail: "missing or unknown X-Analyst-Key"}, undefined, "auth", /choose an analyst key \(server: 401, missing/],
+      [403, {detail: "a viewer key is read only"}, undefined, "role", /^Not allowed for this role \(server: 403, a viewer key/],
+      [403, {detail: {code: "demo_mode_ingress_refused", message: "demo mode refuses the batch"}}, undefined, "policy", /^This demo server does not take in real payment data.*403 demo_mode_ingress_refused, demo mode/],
+      [403, {detail: {code: "not_author", message: "only the author"}}, undefined, "policy", /^A rule of this server.*403 not_author, only the author/],
+      [409, {detail: "X-Nonce missing or already used"}, undefined, "replay", /already sent once.*409, X-Nonce/],
+      [409, {detail: "alert A1 is already in investigation INV-00001"}, undefined, "conflict", /Reload it.*409, alert A1 is already in investigation INV-00001/],
+      [413, {detail: {code: "upload_too_large", limit_bytes: 4194304}}, undefined, "tooLarge", /at most 4 MB \(server: 413 upload_too_large/],
+      [413, "length limit exceeded", undefined, "tooLarge", /^This is larger than the server accepts \(server: 413, length limit exceeded\)/],
+      [422, {detail: "min_amount is above max_amount"}, undefined, "invalid", /not valid: min_amount is above max_amount \(server: 422\)/],
+      [429, {detail: "rate limit"}, undefined, "rateLimited", /^Too many requests\. Wait a few seconds and try again \(server: 429/],
+      [429, {detail: "rate limit"}, {"retry-after": "7"}, "rateLimited", /Wait 7 seconds/],
+      [503, {detail: "store unavailable"}, {"retry-after": "5"}, "unavailable", /cannot do this right now\. Wait 5 seconds.*503, store unavailable/],
+    ];
+    for (const [status, body, headers, kind, text] of cases) {
+      const e = await fail(status, body, headers);
+      expect(e.kind).toBe(kind);
+      expect(e.explain).toMatch(text);
+    }
+  });
   it("a network failure is status 0", async () => {
     replyError(new TypeError("Failed to fetch"));
     const e = await api("/health").catch((x) => x);

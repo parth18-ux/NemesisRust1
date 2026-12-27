@@ -1,5 +1,5 @@
 // Evidence files of a case (docs/EVIDENCE_UPLOADS.md): their names, types and sizes, the messages for each refusal, and the calls.
-import {api, ApiError} from "./api";
+import {api, ApiError, sizeText} from "./api";
 import {enc} from "./cases";
 
 export type Citation = {page: number | null; line: number | null; quote: string; verification: string};
@@ -18,7 +18,7 @@ export const PART = 4 * 1024 * 1024;
 const KINDS: Record<string, [string, string]> = {"application/pdf": ["PDF", "pdf"], "image/png": ["PNG", "png"], "image/jpeg": ["JPEG", "jpg"], "text/csv": ["CSV", "csv"], "text/plain": ["Text", "txt"]};
 export const kindOf = (mediaType: string) => KINDS[mediaType]?.[0] ?? mediaType;
 export const fileName = (f: {sha256: string; media_type: string}) => `evidence-${f.sha256.slice(0, 16)}.${KINDS[f.media_type]?.[1] ?? "bin"}`;
-export const sizeText = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${+(n / 1024 / 1024).toFixed(1)} MB`);
+export {sizeText};
 
 /** The type to declare: the browser's own, but Windows calls a .csv application/vnd.ms-excel, which the server refuses as a mismatch. */
 export const declaredType = (f: {name: string; type: string}) => (/\.csv$/i.test(f.name) ? "text/csv" : f.type || "application/octet-stream");

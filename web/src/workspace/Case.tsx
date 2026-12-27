@@ -3,7 +3,7 @@
 // each), comments and evidence. Closing takes two people: the requester's Approve and Reject are off, and the server enforces it too.
 import {useCallback, useEffect, useRef, useState, type FormEvent} from "react";
 import {api, getKey} from "../lib/api";
-import {CHAIN_NOTE, PRIOS, STAGES, actionBody, actorOf, chainState, closureGate, enc, entryText, fetchAudit, ledgerKey, postAction, seedAccounts, shortTime, slaOf, timeline, voidLabel, voidReasons, words, type Audit, type Inv, type Me} from "../lib/cases";
+import {CHAIN_NOTE, PRIOS, STAGES, actionBody, actorOf, chainState, closureGate, enc, entryText, fetchAudit, ledgerKey, postAction, roleBlock, seedAccounts, shortTime, slaOf, timeline, voidLabel, voidReasons, words, type Audit, type Inv, type Me} from "../lib/cases";
 import {money} from "../lib/alerts";
 import {session, useMe} from "../lib/session";
 import {useStore} from "../lib/store";
@@ -35,11 +35,13 @@ function Actions({inv, me, free, msg, setMsg, onSaved}: {inv: Inv; me: Me; free:
     } catch (e) { setMsg(`${words(action)}: ${fail(e)}`); } finally { setBusy(false); }
   };
   const form = (action: string) => (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); send(action, actionBody(action, new FormData(e.currentTarget))); };
-  const dis = closed || busy;
+  const noRole = roleBlock(me, "work on investigations");
+  const dis = closed || busy || !!noRole;
   return (
     <>
       <p className="small muted">{me ? `Acting as ${me.analyst} (${me.role}).` : getKey() ? "Acting with your analyst key." : "Read only: choose an analyst or supervisor key in the top bar to act."}{" "}
         Every action is recorded in the hash-chained ledger.</p>
+      {noRole && <p className="small muted" id="ws-role">{noRole}</p>}
       <div id="ws-msg" role="status" aria-live="polite">{msg && <p className="msg err" role="alert">{msg}</p>}</div>
       <form className="act" data-act="assign" onSubmit={form("assign")}><label className="field">Assignee
         {people.length ? <select name="assignee" defaultValue={inv.assignee ?? ""}>{people.map((p) => <option key={p.analyst} value={p.analyst}>{p.analyst} ({p.role})</option>)}</select>
@@ -61,17 +63,17 @@ function Actions({inv, me, free, msg, setMsg, onSaved}: {inv: Inv; me: Me; free:
         {closed ? <>
           <p className="small">Closed: requested by <b>{cl.requested_by ?? "?"}</b>, approved by <b>{cl.approved_by ?? "?"}</b> at <span className="mono">{shortTime(cl.decided_at)}</span>.</p>
           <p className="small muted">Reason: {cl.reason ?? ""}</p>
-          <button className="btn" type="button" data-do="reopen" disabled={busy || !canReopen} onClick={() => send("reopen", {action: "reopen"})}>Reopen</button>
+          <button className="btn" type="button" data-do="reopen" disabled={busy || !!noRole || !canReopen} onClick={() => send("reopen", {action: "reopen"})}>Reopen</button>
           <span className="small muted">Reopening needs a supervisor key.</span></>
           : pending ? <>
             <p className="small">Requested by <b>{cl.requested_by}</b> at <span className="mono">{shortTime(cl.requested_at)}</span>.</p>
             <p className="small muted">Reason: {cl.reason ?? ""}</p>
             <div className="row-btns">
-              <button className="btn primary" type="button" data-do="approve_close" disabled={busy || isRequester} onClick={() => send("approve_close", {action: "approve_close"})}>Approve closure</button>
-              <button className="btn" type="button" data-do="reject_close" disabled={busy || isRequester} onClick={() => send("reject_close", {action: "reject_close"})}>Reject closure</button></div>
+              <button className="btn primary" type="button" data-do="approve_close" disabled={busy || !!noRole || isRequester} onClick={() => send("approve_close", {action: "approve_close"})}>Approve closure</button>
+              <button className="btn" type="button" data-do="reject_close" disabled={busy || !!noRole || isRequester} onClick={() => send("reject_close", {action: "reject_close"})}>Reject closure</button></div>
             {isRequester && <p className="small msg err" id="ws-4eyes">You requested this closure, so you cannot decide it: a different analyst or supervisor must approve or reject it.</p>}</>
             : <form className="act" data-act="request_close" onSubmit={form("request_close")}><label className="field">Reason for closing<textarea name="text" rows={2} maxLength={1000} required /></label>
-              <button className="btn" type="submit" disabled={busy}>Request closure</button></form>}
+              <button className="btn" type="submit" disabled={busy || !!noRole}>Request closure</button></form>}
       </div>
     </>
   );

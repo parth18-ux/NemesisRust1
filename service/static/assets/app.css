@@ -50,6 +50,7 @@ code,.mono{font-family:var(--mono);font-size:.923em}
 .main{min-width:0;max-width:1600px;padding:0 24px 32px}
 .page-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-height:56px;padding:12px 0}
 .page-h h1{margin-right:auto}
+.page-act,.refresh{display:flex;align-items:center;gap:8px}
 .chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}
 .chip{display:inline-flex;align-items:center;gap:6px;font:var(--t-label);color:var(--ink-2)}
 .dot{flex:none;width:8px;height:8px;border-radius:999px}
@@ -159,6 +160,9 @@ input::file-selector-button{height:var(--control-h);margin-right:8px;padding:0 1
 .kpis:has(>:nth-child(5)){grid-template-columns:repeat(20,minmax(0,1fr))} /* nine figures: a row of five, then a row of four */
 .kpis:has(>:nth-child(5))>*{grid-column:span 4}
 .kpis:has(>:nth-child(5))>:nth-child(n+6){grid-column:span 5}
+.kpis:has(>:nth-child(11)){grid-template-columns:repeat(30,minmax(0,1fr))} /* eleven: six, then five */
+.kpis:has(>:nth-child(11))>:nth-child(-n+6){grid-column:span 5}
+.kpis:has(>:nth-child(11))>:nth-child(n+7){grid-column:span 6}
 .kpi{display:grid;grid-row:span 3;grid-template:subgrid/minmax(0,1fr) auto;gap:0 12px;padding:12px 16px;border:0;border-radius:0;background:none;box-shadow:1px 0 var(--rule),0 1px var(--rule)}
 .kpi h3{letter-spacing:0;text-transform:none}
 .kpi>:is(h3,.sub){grid-column:1/-1}
@@ -175,11 +179,12 @@ input::file-selector-button{height:var(--control-h);margin-right:8px;padding:0 1
 .table-wrap{overflow:auto;max-height:calc(100vh - var(--top-h) - 32px);border:solid var(--rule);border-width:1px 0;
   mask:linear-gradient(to left,transparent,#000 var(--fade));animation:clipped linear both;animation-timeline:scroll(self inline)} /* fades the clipped edge; nothing to scroll, no fade */
 .card>.table-wrap{margin-inline:-16px}
-#dash-queue :is(th,td){padding-inline:8px}
 .card>.table-wrap :is(th,td):first-child{padding-left:16px}
 .card>.table-wrap :is(th,td):last-child{padding-right:16px}
 table{border-collapse:separate;border-spacing:0;width:100%;font:var(--t-control)}
 th,td{padding:6px 12px;text-align:left;border-bottom:1px solid var(--rule-2);white-space:nowrap;vertical-align:middle}
+:where(#tx-table) :is(th,td){padding-inline:8px}
+:where(#al-table,#dash-queue) :is(th,td){padding-inline:6px}
 tbody th{font-weight:400}
 caption:not(.sr,.sr-only){padding:8px 16px 0;text-align:left}
 thead th{position:sticky;top:0;z-index:2;background:var(--surface);font:var(--t-label);color:var(--ink-2);border-bottom-color:var(--rule)}
@@ -194,6 +199,15 @@ tbody tr.sel>*{background:var(--accent-soft)}
 tbody tr:last-child>*{border-bottom:0}
 td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 td.wrap,td.sc-wrap,td.bh-wrap{white-space:normal;min-width:200px;overflow-wrap:anywhere}
+/* the widest tables: a cell's second item or word goes below, only when the columns have no room for one line */
+@media (min-width:1101px){
+  td.fold{white-space:normal}
+  td.fold :is(.mono,.link-btn){white-space:nowrap}
+  td.fold .p-info{white-space:normal}
+  td.fold .p-info::before{flex:none}
+  td.fold[data-label="Status"]{min-width:140px}
+  td.fold[data-label="Alert"]{min-width:104px}
+}
 td .small{line-height:16px}
 td .pill{margin-block:-2px;vertical-align:1px}
 .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
@@ -202,7 +216,7 @@ td .pill{margin-block:-2px;vertical-align:1px}
 .toolbar select{min-width:112px}
 .toolbar:not([id]) .grow input{text-overflow:ellipsis}
 #al-status{max-width:144px}
-#tx-form{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+#tx-form{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
 .pager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font:var(--t-meta);color:var(--ink-2)}
 .pager .sp{margin-left:auto}
 .tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--rule)}
@@ -224,6 +238,7 @@ td .pill{margin-block:-2px;vertical-align:1px}
 .drawer-f .msg{margin-top:4px}
 #al-rmsg:empty{display:none}
 .kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:4px 12px;margin:0;font:var(--t-control)}
+.kv.wide{grid-template-columns:160px minmax(0,1fr)}
 .kv dt{color:var(--ink-3)}
 .kv dd{margin:0;overflow-wrap:anywhere}
 .form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
@@ -316,6 +331,7 @@ mark.kp{background:var(--warn-soft);color:var(--warn-ink);border-bottom:2px soli
 .bh-group{font:var(--t-panel);text-transform:none;letter-spacing:0;color:var(--ink);padding-top:8px}
 .bh-res{display:grid;gap:8px}
 fieldset.field{border:0;margin:0;padding:0;font-weight:400}
+#tx-more .form{margin-top:8px}
 fieldset.field label{display:flex;gap:8px;align-items:center;font:var(--t-control)}
 details.bh-op summary,.cp-looked summary,.nw-list summary,.air-prov summary{cursor:pointer;font:500 13px/20px var(--sans);color:var(--ink-2)}
 #bh-na li{align-items:flex-start}
@@ -503,9 +519,9 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
 @media (min-width:1200px) and (max-width:1599px){body.copilot-docked :is(.cols-2,.cols-3,.cols-eq,.ai-grid,.ws-grid,.ar-grid,.str-grid){grid-template-columns:minmax(0,1fr)}}
 @media (max-width:1279px){.who label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.nw-main{grid-template-columns:216px minmax(0,1fr)}.nw-panel{grid-column:1/-1;max-height:none}}
 @media (max-width:1599px){body.copilot-docked .nw-main{grid-template-columns:216px minmax(0,1fr)}body.copilot-docked .nw-panel{grid-column:1/-1;max-height:none}}
-/* six alert filters: three a row where one row has no room */
-@media (min-width:621px) and (max-width:1100px){.toolbar:not([id]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}#al-status{max-width:none}}
-@media (min-width:1200px) and (max-width:1719px){body.copilot-docked .toolbar:not([id]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}body.copilot-docked #al-status{max-width:none}}
+/* the alert filters and Clear: three rows of three cells where one row has no room, the search in two */
+@media (min-width:621px) and (max-width:1100px){.toolbar:not([id]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.toolbar:not([id])>.grow{grid-column:span 2}#al-status{max-width:none}}
+@media (min-width:1200px) and (max-width:1719px){body.copilot-docked .toolbar:not([id]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}body.copilot-docked .toolbar:not([id])>.grow{grid-column:span 2}body.copilot-docked #al-status{max-width:none}}
 /* no room for one row: title and Sources first, the status lights below */
 @media (max-width:900px){.page-h{gap:4px 12px}.page-h h1{flex:1}.chips{order:1;width:100%}}
 @media (min-width:1200px) and (max-width:1719px){body.copilot-docked .page-h{gap:4px 12px}body.copilot-docked .page-h h1{flex:1}body.copilot-docked .chips{order:1;width:100%}}
@@ -519,10 +535,11 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
   .side.open{display:flex}
   .sources-panel{grid-column:1}
 }
+@media (max-width:1279px){#tx-form{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-width:860px){
-  #tx-form{grid-template-columns:repeat(4,minmax(0,1fr))}
   .kpis:has(>:nth-child(5)){grid-template-columns:repeat(3,minmax(0,1fr))}
   .kpis:has(>:nth-child(5))>:nth-child(n){grid-column:auto}
+  .kpis:has(>:nth-child(5))>:nth-child(3n+2):last-child{grid-column:span 2}
   .air-new{grid-template-columns:minmax(0,1fr)}
 }
 /* a bank's own server: the key box, its buttons and whose key it is get a row of their own */
@@ -550,7 +567,8 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
   details.models>div{left:0;right:auto}
   .sources-panel{padding-inline:16px}
   .kpis,.kpis:has(>:nth-child(5)){grid-template-columns:repeat(2,minmax(0,1fr))}
-  .kpis:has(>:nth-child(5))>:nth-child(9):last-child{grid-column:span 2}
+  .kpis:has(>:nth-child(5))>:nth-child(n):last-child{grid-column:auto}
+  .kpis:has(>:nth-child(5))>:nth-child(odd):last-child{grid-column:span 2}
   .kpi .spark{width:40px}
   .toolbar,#tx-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   .toolbar :is(select,#al-status){min-width:0;max-width:none}
@@ -593,7 +611,7 @@ main>*+*,.txd>*+*,.ws>*+*,.ws-col>*+*,.stack>*+*,.rp-page>*+*{margin-top:16px}
 }
 
 @media print{
-  .side,.top,.chips,#sources-toggle,.sources-panel,.copilot,#toast,.no-print,.nr-accept,[data-nr-gen]{display:none!important}
+  .side,.top,.chips,.page-act,.sources-panel,.copilot,#toast,.no-print,.nr-accept,[data-nr-gen]{display:none!important}
   body,.main,main{background:#fff!important;color:#000}
   .shell{display:block}.main{padding:0;max-width:none}
   .rp{max-width:none;gap:8px}

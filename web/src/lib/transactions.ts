@@ -6,7 +6,7 @@ import cascade from "../../../service/models/cascade_config.json";
 import {voidReasons} from "./api";
 
 export const PAGE = 50;
-export const FILTERS = ["account", "bank", "band", "source", "typology", "min_amount", "max_amount", "from", "to"] as const;
+export const FILTERS = ["account", "bank", "band", "source", "typology", "format", "currency", "min_amount", "max_amount", "from", "to"] as const;
 export type Filters = Partial<Record<(typeof FILTERS)[number], string>>;
 export const BANDS = ["allow", "verify", "hold", "block", "shadow_review"];
 export const SOURCES = ["live", "assess", "demo_stream"];
@@ -37,20 +37,29 @@ export function split(k: string): [string, string] {
 export const toInput = (t?: string) => (t ? t.replace(" ", "T") : "");
 export const fromInput = (v: string) => (v ? v.replace("T", " ") : "");
 
-export function readQuery(q: URLSearchParams): {f: Filters; offset: number} {
+export type Sort = {key: string; dir: 1 | -1};
+/** The columns the server sorts by (its `sort` values). */
+export const SORT_COLS = ["time", "amount", "risk"];
+export const NEWEST: Sort = {key: "time", dir: -1};
+/** New, large or risky first on a first click; a second click flips. */
+export const nextSort = (cur: Sort, key: string): Sort => ({key, dir: cur.key === key ? (-cur.dir as 1 | -1) : -1});
+
+export function readQuery(q: URLSearchParams): {f: Filters; sort: Sort; offset: number} {
   const f: Filters = {};
   for (const k of FILTERS) if (q.get(k)) f[k] = q.get(k)!;
-  return {f, offset: Math.max(0, +(q.get("offset") ?? 0) || 0)};
+  const key = q.get("sort") ?? "";
+  return {f, sort: {key: SORT_COLS.includes(key) ? key : "time", dir: q.get("order") === "asc" ? 1 : -1}, offset: Math.max(0, +(q.get("offset") ?? 0) || 0)};
 }
 
-export function listPath(f: Filters, offset: number): string {
-  return "/v2/transactions?" + new URLSearchParams({...f, limit: String(PAGE), offset: String(offset)});
+export function listPath(f: Filters, s: Sort, offset: number): string {
+  return "/v2/transactions?" + new URLSearchParams({...f, sort: s.key, order: s.dir > 0 ? "asc" : "desc", limit: String(PAGE), offset: String(offset)});
 }
 
-/** The hash of a search; the filters and the page offset live in the URL, so a search can be bookmarked and Back works. */
-export function searchHash(f: Filters, offset = 0): string {
+/** The hash of a search; the filters, the sort and the page offset live in the URL, so a search can be shared and Back works. */
+export function searchHash(f: Filters, s: Sort = NEWEST, offset = 0): string {
   const q = new URLSearchParams();
   for (const k of FILTERS) if (f[k]) q.set(k, f[k]!);
+  if (s.key !== NEWEST.key || s.dir !== NEWEST.dir) { q.set("sort", s.key); q.set("order", s.dir > 0 ? "asc" : "desc"); }
   if (offset) q.set("offset", String(offset));
   return "#/transactions" + (q.size ? "?" + q : "");
 }
@@ -65,23 +74,12 @@ export function filtersOf(d: FormData): Filters {
   return f;
 }
 
-export type Sort = {key: string; dir: 1 | -1};
-const BAND_RANK: Record<string, number> = {allow: 0, verify: 1, hold: 2, block: 3};
-const SORT_VAL: Record<string, (t: any) => string | number> = {
-  time: (t) => t.timestamp ?? "", id: (t) => t.id, amount: (t) => t.amount ?? 0, risk: (t) => t.risk ?? 0, band: (t) => BAND_RANK[t.band] ?? -1,
-};
-export const SORT_COLS = Object.keys(SORT_VAL);
-/** Time, amount, risk and band sort high or new first on a first click; the transaction id sorts a to z. A second click flips. */
-export const nextSort = (cur: Sort, key: string): Sort => ({key, dir: cur.key === key ? (-cur.dir as 1 | -1) : key === "id" ? 1 : -1});
-/** The loaded page, reordered. The server has no sort parameter here, so this never claims to order the whole result. */
-export function sortRows<T>(rows: T[], s: Sort): T[] {
-  const v = SORT_VAL[s.key];
-  return [...rows].sort((a, b) => (v(a) < v(b) ? -s.dir : v(a) > v(b) ? s.dir : 0));
-}
-
 export const pager = (offset: number, shown: number, total: number) => ({
   first: total ? offset + 1 : 0, last: offset + shown, page: Math.floor(offset / PAGE) + 1, pages: Math.max(1, Math.ceil(total / PAGE)), hasNext: offset + shown < total,
 });
+
+/** The row's own mark covers the replay; what a demo server was sent through /assess is demonstration data too, as on its alert. */
+export const isDemoTxn = (t: any, demoServer: boolean): boolean => !!t.demo || (demoServer && t.source === "assess");
 
 // ---- detail
 
@@ -90,6 +88,13 @@ export function reasonRows(reasons: any[] | undefined) {
   const rows = (reasons ?? []).map((r) => ({feature: String(r.feature), shown: String(r.display ?? r.value ?? ""), impact: Number(r.impact) || 0}));
   const max = Math.max(1e-9, ...rows.map((r) => Math.abs(r.impact)));
   return rows.map((r) => ({...r, raises: r.impact >= 0, share: Math.abs(r.impact), max}));
+}
+
+/** What the server keeps about a live event beyond the payment; other sources do not carry these, so null reads "not available". */
+export function liveFacts(t: any): Array<[string, string | null]> {
+  const p = t.pramaan;
+  return [["Received", t.received_at ?? null], ["Payment model decision", t.payment_decision ?? null], ["Context band", t.context_band ?? null],
+    ["PRAMAAN identity check", p ? `${words(p.decision)} · risk ${fixed(p.risk_score)}${p.raised ? " · raised the final decision" : ""}` : null]];
 }
 
 /** A ledger entry's void label ("voided (reason)") when an alert_action_void entry names it, else null. */
@@ -143,6 +148,31 @@ export function scoreBody(d: FormData): {body?: ScoreBody; error?: string} {
   if (!(amount > 0) || !Number.isFinite(amount)) return {error: "Amount must be a number above 0."};
   return {body: {timestamp: s("timestamp").replace("T", " "), from_bank: s("from_bank"), from_account: s("from_account"), to_bank: s("to_bank"), to_account: s("to_account"),
     amount_paid: amount, payment_currency: s("payment_currency"), payment_format: s("payment_format")}};
+}
+
+export const MESSAGE_MAX = 5000; // AssessIn.message
+/** Session signals POST /v2/assess takes (SessionIn in inputs.rs): yes or no, then numbers of 0 or more. */
+export const SESSION_FLAGS: Array<[string, string]> = [["remote_access_app", "Remote access app running"], ["screen_share", "Screen being shared"], ["on_call", "On a phone call"],
+  ["video_call", "On a video call"], ["payee_pasted", "Payee details pasted in"], ["typing_anomaly", "Typing does not match the customer"]];
+export const SESSION_NUMBERS: Array<[string, string]> = [["call_minutes", "Call length (minutes)"], ["hesitation_s", "Hesitation before confirming (seconds)"],
+  ["app_hidden_s", "Bank app in the background (seconds)"], ["sim_swap_hours", "Hours since the last SIM swap"]];
+/** The optional part of an assess body: message, consent and session, each only when given; or what is wrong. */
+export function assessSignals(d: FormData): {body?: Record<string, unknown>; error?: string} {
+  const s = (k: string) => String(d.get(k) ?? "").trim();
+  const body: Record<string, unknown> = {}, session: Record<string, unknown> = {};
+  const message = s("message");
+  if (message.length > MESSAGE_MAX) return {error: `The message can have at most ${num(MESSAGE_MAX)} characters.`};
+  if (message && !d.get("consent")) return {error: "The server ignores a message without the payer's consent: tick the consent or clear the message."};
+  if (message) { body.message = message; body.consent = true; }
+  for (const [k] of SESSION_FLAGS) if (d.get(k)) session[k] = true;
+  for (const [k, label] of SESSION_NUMBERS) {
+    if (!s(k)) continue;
+    const n = Number(s(k));
+    if (!(n >= 0) || !Number.isFinite(n)) return {error: `${label} must be a number of 0 or more.`};
+    session[k] = n;
+  }
+  if (Object.keys(session).length) body.session = session;
+  return {body};
 }
 
 /** The form's default time: now, UTC, to the minute, in the format the engine reads. */
