@@ -92,9 +92,9 @@ jobs:
 
       - name: Tests
         run: |
-          cargo test --release --workspace 2>&1 | tee test.log
+          cargo test --release --workspace --no-fail-fast 2>&1 | tee test.log
           if grep -q "redis-server not installed" test.log; then echo "Redis tests were skipped"; exit 1; fi
-        shell: bash -o pipefail {0}
+        shell: bash -eo pipefail {0} # -e: without it the step passed although a test failed
 
       # The root crate depends on every other, so its list holds all crates of the server.
       # After the tests: one of them reads every .json file in the tree.
