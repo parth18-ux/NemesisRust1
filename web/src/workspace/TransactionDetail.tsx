@@ -10,25 +10,13 @@ import {Band, NetLink} from "./AlertDrawer";
 import {Evidence} from "./Evidence";
 import {ErrorState, Loading} from "../components/States";
 import {How} from "../components/Answer";
+import {Scale} from "../components/Scale";
 import {MoneyMap} from "./MoneyMap";
 
 const enc = encodeURIComponent;
 const fail = (e: unknown) => (e instanceof ApiError ? e.explain : String((e as Error)?.message ?? e));
 const Demo = () => <span className="pill p-demo plain" title="Demonstration data">Demo</span>;
 const None = ({what = "none"}: {what?: string}) => <span className="muted">{what}</span>;
-
-/** The score on the 0 to 1 line, with the three thresholds the model uses. */
-function Scale({score, th}: {score: unknown; th: any}) {
-  const W = 600, at = (v: number) => 10 + Math.min(1, Math.max(0, v)) * (W - 20), n = (v: unknown) => typeof v === "number" && Number.isFinite(v);
-  const marks = (["verify", "hold", "block"] as const).filter((k) => n(th[k]));
-  if (!n(score) || !marks.length) return <p className="small muted">The score or its thresholds are not available.</p>;
-  const stops = [0, ...marks.map((k) => th[k] as number), 1], bands = ["allow", ...marks];
-  return (
-    <svg className="scale" viewBox={`0 0 ${W} 64`} role="img" aria-label={`Risk ${fixed(score as number, 4)} on a scale of 0 to 1; ${marks.map((k) => `${k} from ${fixed(th[k], 3)}`).join(", ")}`}>
-      {bands.map((b, i) => <rect key={b} className={`b-${b}`} x={at(stops[i])} y="28" width={Math.max(0, at(stops[i + 1]) - at(stops[i]) - 2)} height="8" />)}
-      {marks.map((k) => <text key={k} x={at(th[k])} y="54">{k}</text>)}
-      <path className="scale-at" d={`M${at(score as number)} 26l-7-12h14z`} /></svg>);
-}
 
 export function TransactionDetail({id}: {id: string}) {
   const [d, setD] = useState<any>(null);
@@ -65,7 +53,7 @@ export function TransactionDetail({id}: {id: string}) {
         </div>
         <div className="answer-side risk-box"><h3>Risk score</h3>
           <p className="td-risk"><b className="num">{fixed(rk.score, 4)}</b> <Band band={rk.band} /></p>
-          <Scale score={rk.score} th={th} />
+          <Scale score={rk.score} marks={[["verify", th.verify], ["hold", th.hold], ["block", th.block]]} />
           <p className="small muted">Model thresholds: verify {fixed(th.verify, 3)} · hold {fixed(th.hold, 3)} · block {fixed(th.block, 3)}. The band is the final decision (model plus context
             and motif rules), so it can sit above the band of the model risk alone.</p>
           <p className="src cap">Source: {rk.source ?? "GET /api/v2/transactions"}</p></div>

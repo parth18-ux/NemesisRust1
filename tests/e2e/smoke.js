@@ -1996,6 +1996,19 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await genDraft();
     assert(await page.locator(".nr-out .nr-st").count() >= 10, "statements");
   });
+  await check("assistant: the page opens on the draft as a text with its records beside it, and without a case it says what to do", async () => {
+    await page.goto(BASE + `/app?as=1#/assistant/${caseId}`);
+    await page.waitForSelector(".nr-out .nr-st[data-st]"); // no button pressed
+    const at = await page.evaluate(() => [...document.querySelectorAll(".nr-out .nr-st[data-st]")].map((l) => { const t = l.querySelector(".nr-text").getBoundingClientRect(), m = l.querySelector(".nr-m").getBoundingClientRect();
+      return [document.querySelector(".nr-page").clientWidth >= 640 ? m.left >= t.right : m.top >= t.bottom - 1, l.querySelectorAll(".nr-m .src-link").length]; }));
+    assert(at.length >= 10 && at.every(([ok, n]) => ok && n > 0), JSON.stringify(at));
+    await page.route(/\/api\/v2\/investigations\?/, (rt) => rt.fulfill({status: 200, contentType: "application/json", body: '{"investigations":[],"total":0}'}));
+    try {
+      await page.goto(BASE + "/app?as=2#/assistant");
+      await page.waitForSelector(".as-none");
+      assert(await page.locator('.as-none a[href="#/alerts"]').count() === 1 && await page.locator("#as-pick, [data-nr-gen]").count() === 0, "empty page");
+    } finally { await page.unroute(/\/api\/v2\/investigations\?/); }
+  });
 
   const report = async () => { await page.goto(BASE + `/app?r=${Date.now()}#/reports/` + caseId); await page.waitForSelector("#rp-verify", {timeout: 20000}); };
   await check("investigations and reports: an entry an alert_action_void names is labelled voided", async () => {
@@ -2045,6 +2058,21 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     reportVerified = {chain: audit.chain_valid, packs: packs.length};
     assert(await page.locator(`.rp tr:has-text("${acceptedSeq}")`).count() >= 1, "accepted comment in the audit history");
     assert(await page.locator('.rp [data-ev-dl="str"]').count() === packs.length, "STR draft link per alert");
+  });
+
+  await check("reports: the signature state is the first thing read, on the list and on the document", async () => {
+    const top = await page.evaluate(() => { const y = (s) => document.querySelector(s).getBoundingClientRect().top; return [y("#rp-verdict"), y("#rp1")]; });
+    assert(top[0] < top[1], "the state stands above the sections " + top);
+    const v = await page.textContent("#rp-verdict"), ok = await page.locator('[data-pack][data-valid="true"]').count();
+    assert(v.startsWith(reportVerified.chain && ok === reportVerified.packs ? "Signatures verified" : "Not fully verified") && v.includes(`${ok} of ${reportVerified.packs} evidence pack`), v);
+    for (const [valid, words] of [[true, "The chain holds"], [null, "Check not finished"], [false, "The chain is broken"]]) {
+      await page.route("**/api/v2/audit", async (rt) => { const res = await rt.fetch(), j = await res.json(); await rt.fulfill({response: res, json: {...j, chain_valid: valid}}); });
+      try {
+        await page.goto(BASE + `/app?chain=${valid}#/reports`);
+        await page.waitForSelector("#rp-state .answer-v");
+        assert((await page.textContent("#rp-state .answer-v")) === words, `${valid}: ` + await page.textContent("#rp-state"));
+      } finally { await page.unroute("**/api/v2/audit"); }
+    }
   });
 
   await check("reports: a failed verify or audit call shows Not verified with the reason", async () => {
@@ -2170,6 +2198,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert((await page.locator("[data-kp]").count()) === r.key_phrases.length, "phrase chips");
     const t = await page.textContent(".sc-res");
     for (const x of [r.workflow.label, ...r.tactics.map((y) => y.label), ...r.hard_signals.map((y) => y.label), scamModel.meta.trained_on, "no version string", "0101:W7V01"]) assert(t.includes(x), "missing: " + x);
+  });
+  await check("scam: the message and its verdict are read together, and the scale marks the server's risk", async () => {
+    const r = await page.evaluate(() => { const b = (s) => { const x = document.querySelector(s).getBoundingClientRect(); return [x.left, x.top, x.right, x.bottom]; };
+      return {msg: b(".sc-desk > :first-child"), v: b(".sc-verdict"), wide: innerWidth > 900, risk: Number(document.querySelector("#sc-risk").textContent), scale: document.querySelector(".sc-verdict svg.scale")?.getAttribute("aria-label") || ""}; });
+    assert(r.wide ? r.v[0] >= r.msg[2] && r.v[1] < r.msg[3] : r.v[1] >= r.msg[3], "layout " + JSON.stringify(r));
+    assert(Number.isFinite(r.risk) && r.scale.includes(String(r.risk)), "scale: " + JSON.stringify(r));
   });
   await check("scam: the two demo payments after a scored message show the decision and decision_before_lure", async () => {
     for (const [btn, to] of [["#sc-pay-new", null], ["#sc-pay-upi", "upi"]]) {
@@ -2328,6 +2362,20 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForFunction(() => document.querySelectorAll("[data-typing]").length === 2, null, {timeout: 15000});
     const kinds = await page.locator("[data-typing]").evaluateAll((l) => l.map((x) => x.dataset.typing));
     assert(kinds[0] === "match" && kinds[1] === "anomaly", "synthetic owner/impostor: " + kinds);
+  });
+  await check("behaviour: the typing rhythm is drawn from the samples against the enrolled range, live while typing", async () => {
+    const art = page.locator(".bh-art svg");
+    const said = await art.getAttribute("aria-label"), pairs = Number(said.match(/over (\d+) letter pairs/)[1]);
+    assert(said.includes("3 enrolled sample(s)") && pairs > 20 && await art.locator(".band").count() === pairs, said);
+    assert(await art.locator(".line").count() === 2 && await art.locator(".line.l-anomaly").count() === 1, "an owner line and an impostor line");
+    const [own, imp] = [...said.matchAll(/(\d+) of \d+ pairs inside/g)].map((m) => Number(m[1]));
+    assert(own > imp, `owner ${own} inside, impostor ${imp}`);
+    assert(await page.locator(".bh-art [style]").count() === 0, "style attributes");
+    await page.click("#bh-reset");
+    assert(await art.locator(".line, .band").count() === 0 && (await art.textContent()).includes("Your rhythm is drawn here"), "a new profile is empty");
+    await page.locator("#bh-type").pressSequentially("the quick", {delay: 40});
+    assert(await art.locator(".line").count() === 1 && await art.locator(".line circle").count() >= 4, "the line grows while typing");
+    await page.click("#bh-reset");
   });
   await check("behaviour: PRAMAAN, identity and duress show the endpoints' outcomes", async () => {
     await page.click('[data-preset="swap"]');

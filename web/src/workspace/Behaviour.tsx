@@ -10,6 +10,8 @@ import * as b from "../lib/behaviour";
 import {Src} from "../components/Src";
 import sampleApplications from "../../../service/models/sample_applications.json";
 import {ErrorState, Loading} from "../components/States";
+import {How} from "../components/Answer";
+import {useMedia} from "../components/Ring";
 
 const tabId = Math.random().toString(36).slice(2, 8);
 const enc = encodeURIComponent;
@@ -22,17 +24,44 @@ const Field = ({label, children}: {label: string; children: ReactNode}) => <labe
 
 // ---- keystroke check
 
+type Shown = {name: string; sample: b.Sample; r?: b.TypingResult};
+
 function TypingResult({r, what}: {r: b.TypingResult; what: string}) {
   const kind = b.typingKind(r);
   return (
     <div className="bh-res" data-typing={kind}>
+      <p className="verdict">{kind === "anomaly" ? "Not the same hand" : kind === "match" ? "The same hand" : "Not enough samples yet"}</p>
       <p>{what}: {kind === "anomaly" ? <span className="pill p-bad">typing unlike the profile</span> : kind === "match" ? <span className="pill p-ok">typing like the profile</span> : <span className="pill">profile not ready</span>}</p>
-      <dl className="kv"><dt>Method</dt><dd>{r.method ?? "n/a"}</dd><dt>Score</dt><dd className="mono">{b.score3(r.score)}</dd>
-        <dt>Threshold</dt><dd className="mono">{b.na(r.threshold)}</dd><dt>Median z</dt><dd className="mono">{b.na(r.median_z)}</dd>
-        <dt>Shared pairs</dt><dd className="mono">{b.na(r.pairs)}</dd>{r.note && <><dt>Note</dt><dd>{r.note}</dd></>}</dl>
-      <p className="small muted">A supporting signal only: the backend uses it as the session's typing_anomaly and never holds a payment on it alone.</p>
+      <dl className="kv"><dt>Score</dt><dd className="mono">{b.score3(r.score)}</dd>
+        <dt>Threshold</dt><dd className="mono">{b.na(r.threshold)}</dd></dl>
+      <How label="Method and measures"><dl className="kv"><dt>Method</dt><dd>{r.method ?? "n/a"}</dd><dt>Median z</dt><dd className="mono">{b.na(r.median_z)}</dd>
+        <dt>Shared pairs</dt><dd className="mono">{b.na(r.pairs)}</dd>{r.note && <><dt>Note</dt><dd>{r.note}</dd></>}</dl></How>
     </div>
   );
+}
+
+const LINE: Record<string, string> = {match: "l-match", anomaly: "l-anomaly"};
+/** The typing rhythm: one step for each letter pair of the sentence, its height the time between the two keys. */
+function RhythmArt({enrolled, shown}: {enrolled: b.Sample[]; shown: Shown[]}) {
+  const phone = useMedia("(max-width:700px)");
+  const R = b.rhythm(enrolled, shown.map((x) => x.sample));
+  const W = phone ? 360 : 900, H = phone ? 220 : 300, L = phone ? 30 : 44, foot = 26;
+  const top = Math.max(200, Math.ceil((R?.max ?? 0) / 100) * 100), n = R?.pairs.length || b.PAIRS.length;
+  const x = (i: number) => L + ((i + 0.5) * (W - L - 6)) / n, y = (v: number) => H - foot - (v / top) * (H - foot - 14);
+  const path = (l: Array<number | null>) => { let pen = false; return l.map((v, i) => { if (v === null) { pen = false; return ""; } const c = `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; pen = true; return c; }).join(""); };
+  const said = R ? `Typing rhythm over ${n} letter pairs, from 0 to ${top} milliseconds. ${enrolled.length} enrolled sample(s).${shown.map((s, i) => ` ${s.name}: ${R.inside[i][1] ? `${R.inside[i][0]} of ${R.inside[i][1]} pairs inside the enrolled range.` : `${Object.keys(s.sample).length} pairs.`}`).join("")}` : "";
+  return (
+    <figure className="bh-art">
+      <svg viewBox={`0 0 ${W} ${H}`} role={R ? "img" : undefined} aria-hidden={!R || undefined} aria-label={R ? said : undefined}>
+        {[0, top / 2, top].map((v) => <g key={v} className="axis"><path d={`M${L} ${y(v)}H${W}`} /><text x={L - 6} y={y(v) + 4} textAnchor="end">{v}</text></g>)}
+        {R?.band.map((r, i) => r && <path key={R.pairs[i]} className="band" strokeWidth={Math.max(3, (W - L) / n - 4)} d={`M${x(i)} ${(y(r.lo) + 1).toFixed(1)}V${(y(r.hi) - 1).toFixed(1)}`} />)}
+        {R?.lines.map((l, k) => <g key={k} className={`line ${LINE[shown[k].r ? b.typingKind(shown[k].r!) : ""] ?? ""}`}><path d={path(l)} />{l.map((v, i) => v !== null && <circle key={i} cx={x(i)} cy={y(v)} r={phone ? 1.8 : 3} />)}</g>)}
+        {R?.pairs.map((p, i) => (!phone || i % 5 === 0) && <text key={p} x={x(i)} y={H - 6} textAnchor="middle">{p}</text>)}
+        {!R && <text className="hint" x={(W + L) / 2} y={H / 2} textAnchor="middle">Your rhythm is drawn here while you type</text>}
+      </svg>
+      <figcaption className="small muted">Milliseconds between two letters of the sentence, measured in this browser.{enrolled.length > 0 && <> <span className="lg"><i className="key band" /> range of the {enrolled.length} enrolled sample{enrolled.length === 1 ? "" : "s"}</span></>}
+        {shown.map((s, i) => <Fragment key={s.name}> <span className="lg"><i className={`key ${LINE[s.r ? b.typingKind(s.r) : ""] ?? ""}`} /> {s.name}{R && R.inside[i][1] > 0 && `: ${R.inside[i][0]} of ${R.inside[i][1]} pairs inside the range`}</span></Fragment>)}</figcaption>
+    </figure>);
 }
 
 function Typing() {
@@ -44,19 +73,21 @@ function Typing() {
   const [sessions, setSessions] = useState(0);
   const [out, setOut] = useState<ReactNode>(null);
   const [busy, setBusy] = useState(false);
-  const use = (a: string) => { acct.current = a; setAccount(a); };
+  const [enrolled, setEnrolled] = useState<b.Sample[]>([]), [shown, setShown] = useState<Shown[]>([]);
+  const use = (a: string) => { acct.current = a; setAccount(a); setEnrolled([]); setShown([]); };
   const clear = () => { events.current = []; if (box.current) box.current.value = ""; };
+  const live = () => { const sample = b.digraphsOf(events.current); setShown(Object.keys(sample).length ? [{name: "This sample", sample}] : []); };
 
-  const enrol = async (dg: Record<string, number>, what: string) => {
+  const enrol = async (dg: b.Sample, what: string) => {
     try {
       const r = await api("/v2/behaviour/enrol", {method: "POST", body: {account: acct.current, digraphs: dg}});
-      setSessions(r.sessions);
+      setSessions(r.sessions); setEnrolled((l) => [...l, dg]); setShown([]);
       setStatus(b.enrolStatus(acct.current, r));
       setOut(<p className="msg ok small">{what}: enrolled ({Object.keys(dg).length} letter pairs).</p>);
       return r;
     } catch (e) { setOut(<Err text={b.failText(e)} />); return null; }
   };
-  const check = (dg: Record<string, number>) => api("/v2/behaviour/check", {method: "POST", body: {account: acct.current, digraphs: dg}});
+  const check = (dg: b.Sample) => api("/v2/behaviour/check", {method: "POST", body: {account: acct.current, digraphs: dg}});
   const typed = () => {
     const s = b.typedSample(events.current);
     if ("error" in s) { setOut(<Err text={s.error} />); return null; }
@@ -67,39 +98,48 @@ function Typing() {
   const onCheck = () => guard(async () => {
     const dg = typed();
     if (!dg) return;
-    try { setOut(<TypingResult r={await check(dg)} what="Your typing" />); clear(); } catch (e) { setOut(<Err text={b.failText(e)} />); }
+    try { const r = await check(dg); setOut(<TypingResult r={r} what="Your typing" />); setShown([{name: "Your sample", sample: dg, r}]); clear(); } catch (e) { setOut(<Err text={b.failText(e)} />); }
   });
   const onSynth = () => guard(async () => {
-    use(`demo-synthetic-${tabId}-${Date.now() % 100000}`);
+    use(`demo-synthetic-${tabId}-${Date.now() % 100000}`); clear();
     for (let i = 0; i < b.ENROL_NEEDED; i++) if (!(await enrol(b.synthetic("owner", 11 + i), `Synthetic owner session ${i + 1}`))) return;
     try {
-      const own = await check(b.synthetic("owner", 99)), imp = await check(b.synthetic("impostor", 7));
+      const so = b.synthetic("owner", 99), si = b.synthetic("impostor", 7), own = await check(so), imp = await check(si);
       setOut(<div className="grid cols-eq"><TypingResult r={own} what="Synthetic owner sample" /><TypingResult r={imp} what="Synthetic impostor sample" /></div>);
+      setShown([{name: "Synthetic owner", sample: so, r: own}, {name: "Synthetic impostor", sample: si, r: imp}]);
       setStatus(`Synthetic profile ${acct.current}: ${b.ENROL_NEEDED} sessions enrolled, then one owner-like and one impostor-like sample checked.`);
     } catch (e) { setOut(<Err text={b.failText(e)} />); }
   });
   const onReset = () => { const a = `demo-typing-${tabId}-${Date.now() % 100000}`; use(a); clear(); setSessions(0); setStatus(`New empty profile ${a}.`); setOut(null); };
 
   return (
-    <Card id="bh-k" title="Keystroke check">
-      <p className="small">Type the sentence below. Only key-down times of letters are captured (no text is sent): the browser sends the mean time between each pair of
-        consecutive letters. Enrol three samples, then check a fourth. Or run the synthetic demonstration.</p>
-      <p className="mono small">{b.PHRASE}</p>
-      <label className="field" htmlFor="bh-type">Type here</label>
-      <textarea id="bh-type" ref={box} rows={2} autoComplete="off" autoCapitalize="off" spellCheck={false}
-        onKeyDown={(e) => { if (e.key.length === 1) events.current.push([e.key.toLowerCase(), performance.now()]); }}
-        onInput={(e) => { if (!e.currentTarget.value) events.current = []; }} />
-      <div className="row-btns mt">
-        <button className="btn" id="bh-enrol" type="button" disabled={busy} onClick={onEnrol}>Enrol this sample</button>
-        <button className="btn primary" id="bh-check" type="button" disabled={busy} onClick={onCheck}>Check this sample</button>
-        <button className="btn" id="bh-synth" type="button" disabled={busy} onClick={onSynth}>Run synthetic demo</button>
-        <button className="btn" id="bh-reset" type="button" onClick={onReset}>New profile</button>
+    <section className="bh-desk" aria-labelledby="bh-k-h">
+      <div className="bh-type">
+        <p><Consent /></p>
+        <h2 id="bh-k-h">Is it the same person typing?</h2>
+        <p>Type this sentence three times to enrol, then a fourth time to check. Or run the synthetic demonstration.</p>
+        <p className="bh-phrase">{b.PHRASE}</p>
+        <label className="field" htmlFor="bh-type">Type here</label>
+        <textarea id="bh-type" ref={box} rows={2} autoComplete="off" autoCapitalize="off" spellCheck={false}
+          onKeyDown={(e) => { if (e.key.length === 1) { events.current.push([e.key.toLowerCase(), performance.now()]); live(); } }}
+          onInput={(e) => { if (!e.currentTarget.value) { events.current = []; live(); } }} />
+        <div className="row-btns">
+          <button className="btn" id="bh-enrol" type="button" disabled={busy} onClick={onEnrol}>Enrol this sample</button>
+          <button className="btn primary" id="bh-check" type="button" disabled={busy} onClick={onCheck}>Check this sample</button>
+          <button className="btn" id="bh-synth" type="button" disabled={busy} onClick={onSynth}>Run synthetic demo</button>
+          <button className="btn" id="bh-reset" type="button" onClick={onReset}>New profile</button>
+        </div>
+        <progress className="bh-prog" max={b.ENROL_NEEDED} value={Math.min(sessions, b.ENROL_NEEDED)} aria-label={`Enrolment sessions: ${sessions} of ${b.ENROL_NEEDED} needed`} />
+        <p className="small muted" id="bh-tstat" role="status">{status}</p>
+        <How label="What is sent"><p>Only key-down times of letters are captured (no text is sent): the browser sends the mean time between each pair of consecutive letters.</p></How>
       </div>
-      <p className="small muted" id="bh-tstat" role="status">{status}</p>
-      <progress className="bh-prog" max={b.ENROL_NEEDED} value={Math.min(sessions, b.ENROL_NEEDED)} aria-label={`Enrolment sessions: ${sessions} of ${b.ENROL_NEEDED} needed`} />
-      <div id="bh-tout" aria-live="polite">{out}</div>
-      <p className="src">POST /api/v2/behaviour/enrol and /check.</p>
-    </Card>
+      <div className="bh-see">
+        <RhythmArt enrolled={enrolled} shown={shown} />
+        <div id="bh-tout" aria-live="polite">{out}</div>
+        <p className="small muted">A supporting signal only: the backend uses it as the session's typing_anomaly and never holds a payment on it alone.</p>
+        <p className="src cap">Source: POST /api/v2/behaviour/enrol and /check</p>
+      </div>
+    </section>
   );
 }
 
@@ -146,7 +186,7 @@ function Duress() {
         <div className="row-btns"><button className="btn primary" type="submit">Confirm payment</button></div>
       </form>
       <div id="bh-dout" aria-live="polite">{out}</div>
-      <p className="src">POST /api/v2/duress/register, POST /api/v2/payments/confirm.</p>
+      <p className="src cap">Source: POST /api/v2/duress/register, POST /api/v2/payments/confirm</p>
     </Card>
   );
 }
@@ -174,7 +214,7 @@ function Identity() {
         <Field label="SIM swap (hours ago, blank if none)"><input type="text" name="sim" value={f.sim} inputMode="decimal" onChange={set("sim")} /></Field>
         <div className="row-btns full"><button className="btn primary" type="submit">Check identity</button></div>
       </form>
-      <div id="bh-iout" aria-live="polite">{out}</div><p className="src">POST /api/v2/identity/check.</p>
+      <div id="bh-iout" aria-live="polite">{out}</div><p className="src cap">Source: POST /api/v2/identity/check</p>
     </Card>
   );
 }
@@ -242,7 +282,7 @@ function Pramaan() {
       <h3 className="mt">Outcomes in this tab</h3>
       <ul className="log" id="bh-plog">{log.length ? log.map((x, i) => <li key={i}><span className="mono small">{x.at}</span> {x.what}: <Dec d={x.r.decision} /> {x.r.challenge_type ? b.words(x.r.challenge_type) : ""} <span className="small muted">{x.r.rule ?? ""}</span></li>)
         : <li className="muted">None yet. The server keeps no PRAMAAN decision history to list.</li>}</ul>
-      <p className="src">POST /api/v2/authenticate, POST /api/v2/challenge/verify.</p>
+      <p className="src cap">Source: POST /api/v2/authenticate, POST /api/v2/challenge/verify</p>
     </Card>
   );
 }
@@ -287,7 +327,7 @@ function Onboarding() {
         <div className="row-btns full"><button className="btn primary" type="submit">Score application</button></div>
       </form>
       <div id="bh-oout" aria-live="polite">{out}</div>
-      <p className="src">POST /api/v2/onboard. Sample applications: service/models/sample_applications.json.</p>
+      <p className="src cap">Source: POST /api/v2/onboard. Sample applications: service/models/sample_applications.json</p>
     </Card>
   );
 }
@@ -350,7 +390,8 @@ function Sessions() {
               <td className="bh-wrap">{r.cues.length ? r.cues.map((c) => <span key={c}><span className="pill plain">{b.words(c)}</span> </span>) : <span className="muted">none</span>}</td>
               <td className="r mono">{String(r.coercion)}</td><td>{r.identity ? <Dec d={r.identity} /> : <span className="muted">n/a</span>}</td>
               <td>{r.decision}{r.forced && <span className="small muted"> (verify forced)</span>}</td></tr>)}</tbody></table></div>
-          <p className="src">{state.total} stored alert(s) with session signals, newest 25 shown. Read from GET /api/v2/alerts; the signals were sent by the channel with POST /api/v2/assess (session object).</p></>
+          <p className="small muted">{state.total} stored alert(s) with session signals, newest 25 shown. The channel sent the signals with the payment.</p>
+          <p className="src cap">Source: GET /api/v2/alerts; the signals were sent with POST /api/v2/assess (session object)</p></>
         : <p className="empty">No stored alert carries session signals. They arrive only when a channel sends the session object (call, screen share, remote app, pasted payee, SIM swap, typing) with POST /api/v2/assess.</p>}</div>
     </section>
   );
@@ -361,10 +402,9 @@ export default function Behaviour() {
     <>
       <div className="banner demo" role="note"><Consent /> Everything on this page is a demonstration that you start yourself. Typing timings, device ids and PINs entered here are sent only to this
         RuseTect server and kept in its memory (lost on restart); no real customer data is shown. PINs are never displayed back. The duress demo shows both the customer view and the operator-only record.</div>
-      <h2 className="bh-group">Enrol and check</h2>
-      <div className="grid cols-eq"><Typing /><Duress /></div>
-      <h2 className="bh-group">Access</h2>
-      <div className="grid cols-eq"><div className="stack"><Onboarding /><Identity /></div><Pramaan /></div>
+      <Typing />
+      <h2 className="bh-group">Other checks to try</h2>
+      <div className="grid cols-eq"><div className="stack"><Pramaan /><Identity /></div><div className="stack"><Duress /><Onboarding /></div></div>
       <div className="mt"><Figures /></div>
       <Sessions />
       <section className="card mt" aria-labelledby="bh-u-h"><div className="card-h"><h2 id="bh-u-h">Not available</h2></div>

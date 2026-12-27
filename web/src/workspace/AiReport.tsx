@@ -236,12 +236,13 @@ export function AiReport({caseId, id}: {caseId: string; id: string}) {
         <button className="btn" type="button" id="air-print" onClick={() => window.print()}>Print or save as PDF</button></div>
       {r.banner && <p className="banner demo air-banner" id="air-banner" role="note"><b>{r.banner}</b><span>Written by an AI model. Check every statement against its sources before you rely on it.</span></p>}
       <header className="rp-head">
-        <p className="rp-kicker">RuseTect AI report</p>
-        <h2 id="air-title">{kindOf(r.kind)} · <span className="mono">{r.case_id}</span></h2>
+        <div><p className="rp-kicker">RuseTect AI report · <span className="mono">{r.case_id}</span></p>
+          <h2 id="air-title">{kindOf(r.kind)}</h2></div>
+        <div className={`rp-seal ${r.status === "approved" ? "ok" : "warn"}`}><p className="verdict">{r.status === "approved" ? "Approved" : "Not approved yet"}</p>
         <p><Status s={r.status} /></p>
         <dl className="kv air-dl"><dt>Drafted by</dt><dd>{r.created_by} with AI · {shortTime(r.created_at)}</dd><dt>Last changed</dt><dd>{shortTime(r.updated_at)}</dd>
           {r.editors.length > 0 && <><dt>Edited by</dt><dd>{r.editors.join(", ")}</dd></>}
-          <dt>Approved by</dt><dd>{r.approved_by ? <>{r.approved_by} · {shortTime(r.approved_at)} (nothing was filed or sent)</> : "nobody yet"}</dd></dl>
+          <dt>Approved by</dt><dd>{r.approved_by ? <>{r.approved_by} · {shortTime(r.approved_at)} (nothing was filed or sent)</> : "nobody yet"}</dd></dl></div>
       </header>
 
       <section className="rp-s no-print air-act" aria-labelledby="air-next"><h3 id="air-next">Review</h3>

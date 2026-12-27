@@ -1,7 +1,7 @@
 import {describe, it, expect} from "vitest";
 import {ApiError} from "../src/lib/api";
 import {customerView, digraphsOf, duressRecord, failText, formOf, identityBody, onboardBody, onboardProblem, pillOf, pramaanBody, pramaanProblem, PRESETS, sessionRows,
-  synthetic, typedSample, typingKind, enrolStatus} from "../src/lib/behaviour";
+  rhythm, synthetic, typedSample, typingKind, enrolStatus} from "../src/lib/behaviour";
 import {simulation, typingTest} from "../src/lib/behaviourFacts";
 
 describe("typing capture", () => {
@@ -13,6 +13,14 @@ describe("typing capture", () => {
     expect(typedSample([["a", 0], ["b", 100]])).toEqual({error: "Type the sentence first: 1 letter pairs captured, at least 5 are needed."});
     const ev: Array<[string, number]> = "abcdefg".split("").map((k, i) => [k, i * 100]);
     expect("digraphs" in typedSample(ev)).toBe(true);
+  });
+  it("draws the enrolled range and counts how much of a sample is inside it", () => {
+    const r = rhythm([{th: 100, he: 90}, {th: 140, he: 110}], [{th: 120, he: 300, qu: 80}])!;
+    expect(r.pairs).toEqual(["th", "he", "qu"]);
+    expect(r.band).toEqual([{lo: 100, hi: 140}, {lo: 90, hi: 110}, null]);
+    expect(r.inside).toEqual([[1, 2]]);
+    expect(r.max).toBe(300);
+    expect(rhythm([], [{zz: 100}])).toBeNull();
   });
   it("synthetic owner and impostor differ and are repeatable", () => {
     const o1 = synthetic("owner", 11), o2 = synthetic("owner", 11), imp = synthetic("impostor", 7);
