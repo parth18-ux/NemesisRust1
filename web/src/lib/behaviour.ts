@@ -48,6 +48,20 @@ export function synthetic(kind: "owner" | "impostor", seed: number): Record<stri
   return out;
 }
 
+/** The letter pairs of the sentence, in the order they are typed; pairs across a space come only from the synthetic samples. */
+export const PAIRS = (() => { const w = PHRASE.replace(/ /g, ""); return [...new Set(Array.from({length: w.length - 1}, (_, i) => w.slice(i, i + 2)))]; })();
+export type Sample = Record<string, number>;
+export type Rhythm = {pairs: string[]; band: Array<{lo: number; hi: number} | null>; lines: Array<Array<number | null>>; max: number; inside: Array<[number, number]>};
+/** What the browser measured, for the drawing: the enrolled range of each letter pair, and each sample against it. No verdict: that is the server's. */
+export function rhythm(enrolled: Sample[], samples: Sample[]): Rhythm | null {
+  const pairs = PAIRS.filter((p) => [...enrolled, ...samples].some((s) => s[p] !== undefined));
+  if (!pairs.length) return null;
+  const band = pairs.map((p) => { const v = enrolled.map((s) => s[p]).filter((x) => x !== undefined); return v.length ? {lo: Math.min(...v), hi: Math.max(...v)} : null; });
+  const lines = samples.map((s) => pairs.map((p) => s[p] ?? null));
+  const inside = lines.map((l): [number, number] => { const both = l.flatMap((v, i) => (v !== null && band[i] ? [v >= band[i]!.lo && v <= band[i]!.hi] : [])); return [both.filter(Boolean).length, both.length]; });
+  return {pairs, band, lines, inside, max: Math.max(...band.flatMap((x) => (x ? [x.hi] : [])), ...lines.flatMap((l) => l.filter((v): v is number => v !== null)))};
+}
+
 export type TypingResult = {ready?: boolean; anomaly?: boolean; score?: number | null; method?: string; threshold?: unknown; median_z?: unknown; pairs?: unknown; note?: string};
 export type TypingKind = "anomaly" | "match" | "not_ready";
 export const typingKind = (r: TypingResult): TypingKind => (r.anomaly ? "anomaly" : r.ready ? "match" : "not_ready");

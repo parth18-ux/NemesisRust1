@@ -21,8 +21,12 @@ const results = [];
 async function check(name, fn) {
   if (process.env.ONLY && !name.includes(process.env.ONLY)) return; // ONLY=<text>: run just the checks whose name has it
   const t0 = Date.now();
-  try { await fn(); results.push(["PASS", name, `${Date.now() - t0} ms`]); } catch (e) { results.push(["FAIL", name, e.message.split("\n")[0]]); }
+  try { await fn(); results.push(["PASS", name, `${Date.now() - t0} ms`]); } catch (e) { results.push(["FAIL", name, `${e.message.split("\n")[0]} ${where(e)}`]); }
 }
+// where a check stopped: the line of this file, the page's address and the last requests that got no answer
+let at = () => "";
+const refused = [];
+const where = (e) => `[line ${/smoke\.js:(\d+)/.exec(e.stack)?.[1] ?? "?"}, ${at()}${refused.length ? `, no answer: ${refused.slice(-3).join(", ")}` : ""}]`;
 function assert(c, msg) { if (!c) throw new Error(msg); }
 
 (async () => {
@@ -34,6 +38,8 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
   // CSP violations are recorded in the page (the browser also logs them to the console as errors)
   await ctx.addInitScript(() => { window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`)); });
   const page = await ctx.newPage();
+  at = () => page.url();
+  page.on("requestfailed", (r) => refused.push(`${r.url()} ${r.failure()?.errorText}`));
   // the selects of a list are folded behind its Filters button: open it first, as a person does
   for (const act of ["selectOption", "fill"]) {
     const plain = page[act].bind(page);
@@ -114,6 +120,11 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const target = (await src.getAttribute("href")).slice(1);
     assert(await page.locator(`.sources li#${target} code`).textContent() === "results/model_comparison_tabular.json", "sources panel entry");
     assert(await page.locator("#rehearsals .card").count() === 3, "three rehearsal cards");
+    const bars = await page.locator(".rep-bars g").evaluateAll((l) => l.map((g) => [g.querySelector("text").textContent, g.querySelector(".n").textContent, g.querySelector("rect").getBoundingClientRect().width]));
+    const rows = await page.locator("#models tbody tr").evaluateAll((l) => l.map((x) => [x.cells[0].textContent, x.cells[1].textContent]));
+    assert(bars.length === rows.length && bars.every((b, i) => b[0].replace(" *", "") === rows[i][0] && b[1] === rows[i][1] && (!i || b[2] <= bars[i - 1][2])), "the picture shows the table's figures: " + JSON.stringify(bars[0]));
+    const cut = await page.locator(".rep-bars svg").evaluate((s) => [...s.querySelectorAll("text")].filter((t) => { const b = t.getBBox(), v = s.viewBox.baseVal; return b.x < 0 || b.x + b.width > v.width; }).map((t) => t.textContent));
+    assert(!cut.length, "chart labels cut off: " + cut.join(", "));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(overflow <= 0, `page scrolls sideways by ${overflow}px`);
   });
@@ -250,6 +261,35 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator("#ops-health tbody tr").count() >= 1, "models_sha256 rows");
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert(over <= 0, `page scrolls sideways by ${over}px`);
+  });
+
+  await check("operations: one status line first, then what needs a look, each leading to its details", async () => {
+    const h = await (await page.request.get(BASE + "/api/health")).json();
+    await page.goto(BASE + "/app?now=1#/pilot");
+    await page.waitForSelector("#ops-now .answer-v");
+    const line = () => page.textContent("#ops-now .answer-v"), at = () => page.locator("[data-trouble]").evaluateAll((l) => l.map((x) => x.dataset.trouble));
+    assert(h.ready && !h.durable && (await line()) === "Running, with things to check" && (await at()).includes("pl-latency"), "memory store named: " + await at());
+    await page.locator('[data-trouble="ops-health"] button').click();
+    assert(await page.evaluate(() => document.activeElement.id) === "ops-health", "Details moves to the part");
+    const good = {...h, ready: true, durable: true, drift: "ok", store: {kind: "redis", reachable: true}, signing: {...h.signing, ephemeral: false}, audit: {stored: true, unsaved: 0}};
+    let body = good;
+    const mock = (rt) => (body ? rt.fulfill({json: body}) : rt.fulfill({status: 500, json: {detail: "health down"}}));
+    const fed = async (rt) => { const res = await rt.fetch(), j = await res.json(); await rt.fulfill({response: res, json: rt.request().url().includes("drift") ? {...j, warming_up: false} : {...j, events: [{event_id: "e", latency_ms: 1, received_at: "2026-01-01T00:00:00Z"}]}}); };
+    await page.route("**/api/health", mock);
+    await page.route(/\/api\/v2\/(live|drift)$/, fed);
+    try {
+      const again = async (want) => { await page.click("[data-refresh] button"); await page.waitForFunction((w) => document.querySelector("#ops-now .answer-v")?.textContent === w, want); };
+      await again("Running as planned");
+      assert((await at()).length === 0, "nothing to check");
+      await page.unroute(/\/api\/v2\/(live|drift)$/, fed);
+      body = {...good, audit: {stored: true, unsaved: 2}}; await again("Running, with things to check");
+      await page.locator('[data-trouble="pl-audit"] button').click();
+      assert(await page.evaluate(() => document.activeElement.id) === "pl-audit", "Details moves to the audit log");
+      body = {...good, ready: false}; await again("Not ready");
+      body = null; await again("Status not available");
+      assert((await page.textContent("#ops-now")).includes("health could not be read"), "the failure is named");
+    } finally { await page.unroute("**/api/health", mock); await page.unroute(/\/api\/v2\/(live|drift)$/, fed); }
+    errors.splice(0, errors.length, ...errors.filter((e) => !/status of 500/.test(e))); // the answer made to fail above
   });
 
   await check("operations: the restore's audit counts are shown, with an alert when entries were lost", async () => {
@@ -785,9 +825,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     const id = (await anyAlert("&status=open")).at(-1).alert_id;
     await page.goto(BASE + "/app?stale=1#/alerts/" + id);
     await page.waitForSelector(`#who-key option[value="${a.key}"]`, {state: "attached"});
-    await page.selectOption("#who-key", a.key);
     await page.waitForSelector(`#al-drawer h2:has-text("${id}")`);
-    await page.waitForFunction(() => /^as /.test(document.querySelector("#al-triage span.small")?.textContent ?? ""));
+    // the tab may already hold either key: change to the other analyst, then to this one
+    for (const k of [b, a]) {
+      await page.evaluate(() => { document.querySelector("#main").dataset.old = "1"; });
+      await page.selectOption("#who-key", k.key);
+      const on = await (await page.waitForFunction((as) => document.querySelector("#al-triage span.small")?.textContent.startsWith(as) && (document.querySelector("#main").dataset.old ? "old" : "new"), "as " + k.analyst)).jsonValue();
+      if (k === a) assert(on === "new", "the new analyst's name shows only on the section loaded for them");
+      await page.waitForSelector("#main:not([data-old]) #al-triage span.small");
+    }
     const other = await page.request.post(BASE + `/api/v2/alerts/${id}/review`, {headers: {"X-Analyst-Key": b.key, "X-Nonce": "smoke-stale-" + Date.now()}, data: {action: "hold"}});
     assert(other.ok(), "the other analyst's decision: " + other.status());
     const off = (r) => r.abort(), n0 = errors.length;
@@ -1521,6 +1567,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForSelector("#ai-state");
     assert((await page.textContent("#ai-state")).includes("AI is not configured."), "not configured");
     assert((await page.textContent("#ai-state")).includes("environment variables"), "keys are env variables");
+    assert((await page.textContent("#ai-state .answer-v")) === "Not configured" && (await page.textContent("#ai-state")).includes("Needs AI, so off now"), "the state is the page's answer");
     assert(await page.locator('#main input[type=password], #main input[name*=key i]').count() === 0, "no key input");
     assert((await page.locator('tr[data-provider="anthropic"]').textContent()).includes("not configured"), "provider row");
     assert(await page.locator("#main table").count() >= 2 && (await page.locator("#ai-cap-h").count()) === 1, "capability matrix");
@@ -1996,6 +2043,19 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await genDraft();
     assert(await page.locator(".nr-out .nr-st").count() >= 10, "statements");
   });
+  await check("assistant: the page opens on the draft as a text with its records beside it, and without a case it says what to do", async () => {
+    await page.goto(BASE + `/app?as=1#/assistant/${caseId}`);
+    await page.waitForSelector(".nr-out .nr-st[data-st]"); // no button pressed
+    const at = await page.evaluate(() => [...document.querySelectorAll(".nr-out .nr-st[data-st]")].map((l) => { const t = l.querySelector(".nr-text").getBoundingClientRect(), m = l.querySelector(".nr-m").getBoundingClientRect();
+      return [document.querySelector(".nr-page").clientWidth >= 640 ? m.left >= t.right : m.top >= t.bottom - 1, l.querySelectorAll(".nr-m .src-link").length]; }));
+    assert(at.length >= 10 && at.every(([ok, n]) => ok && n > 0), JSON.stringify(at));
+    await page.route(/\/api\/v2\/investigations\?/, (rt) => rt.fulfill({status: 200, contentType: "application/json", body: '{"investigations":[],"total":0}'}));
+    try {
+      await page.goto(BASE + "/app?as=2#/assistant");
+      await page.waitForSelector(".as-none");
+      assert(await page.locator('.as-none a[href="#/alerts"]').count() === 1 && await page.locator("#as-pick, [data-nr-gen]").count() === 0, "empty page");
+    } finally { await page.unroute(/\/api\/v2\/investigations\?/); }
+  });
 
   const report = async () => { await page.goto(BASE + `/app?r=${Date.now()}#/reports/` + caseId); await page.waitForSelector("#rp-verify", {timeout: 20000}); };
   await check("investigations and reports: an entry an alert_action_void names is labelled voided", async () => {
@@ -2045,6 +2105,21 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     reportVerified = {chain: audit.chain_valid, packs: packs.length};
     assert(await page.locator(`.rp tr:has-text("${acceptedSeq}")`).count() >= 1, "accepted comment in the audit history");
     assert(await page.locator('.rp [data-ev-dl="str"]').count() === packs.length, "STR draft link per alert");
+  });
+
+  await check("reports: the signature state is the first thing read, on the list and on the document", async () => {
+    const top = await page.evaluate(() => { const y = (s) => document.querySelector(s).getBoundingClientRect().top; return [y("#rp-verdict"), y("#rp1")]; });
+    assert(top[0] < top[1], "the state stands above the sections " + top);
+    const v = await page.textContent("#rp-verdict"), ok = await page.locator('[data-pack][data-valid="true"]').count();
+    assert(v.startsWith(reportVerified.chain && ok === reportVerified.packs ? "Signatures verified" : "Not fully verified") && v.includes(`${ok} of ${reportVerified.packs} evidence pack`), v);
+    for (const [valid, words] of [[true, "The chain holds"], [null, "Check not finished"], [false, "The chain is broken"], ["wiped", "The chain is broken"]]) {
+      await page.route("**/api/v2/audit", async (rt) => { const res = await rt.fetch(), j = await res.json(); await rt.fulfill({response: res, json: valid === "wiped" ? {...j, chain_valid: false, total: 0, entries: []} : {...j, chain_valid: valid}}); });
+      try {
+        await page.goto(BASE + `/app?chain=${valid}#/reports`);
+        await page.waitForSelector("#rp-state .answer-v");
+        assert((await page.textContent("#rp-state .answer-v")) === words, `${valid}: ` + await page.textContent("#rp-state"));
+      } finally { await page.unroute("**/api/v2/audit"); }
+    }
   });
 
   await check("reports: a failed verify or audit call shows Not verified with the reason", async () => {
@@ -2170,6 +2245,12 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert((await page.locator("[data-kp]").count()) === r.key_phrases.length, "phrase chips");
     const t = await page.textContent(".sc-res");
     for (const x of [r.workflow.label, ...r.tactics.map((y) => y.label), ...r.hard_signals.map((y) => y.label), scamModel.meta.trained_on, "no version string", "0101:W7V01"]) assert(t.includes(x), "missing: " + x);
+  });
+  await check("scam: the message and its verdict are read together, and the scale marks the server's risk", async () => {
+    const r = await page.evaluate(() => { const b = (s) => { const x = document.querySelector(s).getBoundingClientRect(); return [x.left, x.top, x.right, x.bottom]; };
+      return {msg: b(".sc-desk > :first-child"), v: b(".sc-verdict"), wide: innerWidth > 900, risk: Number(document.querySelector("#sc-risk").textContent), scale: document.querySelector(".sc-verdict svg.scale")?.getAttribute("aria-label") || ""}; });
+    assert(r.wide ? r.v[0] >= r.msg[2] && r.v[1] < r.msg[3] : r.v[1] >= r.msg[3], "layout " + JSON.stringify(r));
+    assert(Number.isFinite(r.risk) && r.scale.includes(String(r.risk)), "scale: " + JSON.stringify(r));
   });
   await check("scam: the two demo payments after a scored message show the decision and decision_before_lure", async () => {
     for (const [btn, to] of [["#sc-pay-new", null], ["#sc-pay-upi", "upi"]]) {
@@ -2328,6 +2409,20 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.waitForFunction(() => document.querySelectorAll("[data-typing]").length === 2, null, {timeout: 15000});
     const kinds = await page.locator("[data-typing]").evaluateAll((l) => l.map((x) => x.dataset.typing));
     assert(kinds[0] === "match" && kinds[1] === "anomaly", "synthetic owner/impostor: " + kinds);
+  });
+  await check("behaviour: the typing rhythm is drawn from the samples against the enrolled range, live while typing", async () => {
+    const art = page.locator(".bh-art svg");
+    const said = await art.getAttribute("aria-label"), pairs = Number(said.match(/over (\d+) letter pairs/)[1]);
+    assert(said.includes("3 enrolled sample(s)") && pairs > 20 && await art.locator(".band").count() === pairs, said);
+    assert(await art.locator(".line").count() === 2 && await art.locator(".line.l-anomaly").count() === 1, "an owner line and an impostor line");
+    const [own, imp] = [...said.matchAll(/(\d+) of \d+ pairs inside/g)].map((m) => Number(m[1]));
+    assert(own > imp, `owner ${own} inside, impostor ${imp}`);
+    assert(await page.locator(".bh-art [style]").count() === 0, "style attributes");
+    await page.click("#bh-reset");
+    assert(await art.locator(".line, .band").count() === 0 && (await art.textContent()).includes("Your rhythm is drawn here"), "a new profile is empty");
+    await page.locator("#bh-type").pressSequentially("the quick", {delay: 40});
+    assert(await art.locator(".line").count() === 1 && await art.locator(".line circle").count() >= 4, "the line grows while typing");
+    await page.click("#bh-reset");
   });
   await check("behaviour: PRAMAAN, identity and duress show the endpoints' outcomes", async () => {
     await page.click('[data-preset="swap"]');

@@ -4,6 +4,7 @@
 // `/app#/section` hash deep links. Styled by assets/tokens.css (with shared.css) and assets/app.css.
 import {useCallback, useEffect, useRef, useState} from "react";
 import {useRoute} from "../lib/router";
+import {flushSync} from "react-dom";
 import {session, loadSession} from "../lib/session";
 import {useStore} from "../lib/store";
 import {toast, toastText} from "../lib/toast";
@@ -22,7 +23,7 @@ function Who({onChange}: {onChange: () => void}) {
   const s = useStore(session);
   const [key, setK] = useState(getKey());
   const input = useRef<HTMLInputElement>(null);
-  const apply = async (k: string) => { setKey(k); setK(k); if (input.current) input.current.value = ''; await loadSession(); onChange(); };
+  const apply = async (k: string) => { setKey(k); setK(k); if (input.current) input.current.value = ''; await loadSession(); flushSync(onChange); }; // at once: never the new name on the old section, where a click would be lost
   if (s.isDemo) {
     return (
       <div className="who" id="who"><label htmlFor="who-key">Acting as</label>

@@ -5,9 +5,10 @@ import {useCallback, useEffect, useState, type ReactNode} from "react";
 import {api, ApiError} from "../lib/api";
 import {toast} from "../lib/toast";
 import {fmt} from "../lib/facts";
-import {auditState, driftRows, exceptionState, latencyStats, modelHashes, restoreGap} from "../lib/ops";
+import {auditState, driftRows, exceptionState, latencyStats, modelHashes, restoreGap, troubles, UNSCORED_MAX} from "../lib/ops";
 import * as o from "../lib/opsFacts";
 import {money, txnHref} from "../lib/transactions";
+import {How} from "../components/Answer";
 import {Refresh} from "../components/Refresh";
 import {Src} from "../components/Src";
 import {ErrorState, Loading, Reload} from "../components/States";
@@ -23,11 +24,39 @@ const Status = ({s}: {s?: string | null}) => <span className={`pill ${PILL[s ?? 
 const Yes = ({v, no = "no"}: {v: boolean; no?: string}) => <span className={`pill ${v ? "p-ok" : "p-bad"}`}>{v ? "yes" : no}</span>;
 const Err = ({r}: {r: Res}) => (r && !r.ok ? <ErrorState what="This signal could not be loaded." text={r.e} /> : null);
 const Card = ({id, title, aside, children}: {id: string; title: string; aside?: ReactNode; children: ReactNode}) => (
-  <article className="card" id={id}><div className="card-h"><h2>{title}</h2>{aside}</div>{children}</article>);
+  <article className="part" id={id} tabIndex={-1}><div className="card-h"><h2>{title}</h2>{aside}</div>{children}</article>);
 const Row = ({label, children}: {label: string; children: ReactNode}) => <li>{label}<b>{children}</b></li>;
 const copy = async (text: string, what: string) => {
   try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { toast(`Could not copy ${what}`); }
 };
+
+/** The page's one answer: is the pilot running, and what needs a look. Each line leads to the part of the page with the details. */
+export function Now({health, drift, live, day, unscored}: {health: Res; drift: Res; live: Res; day: Res; unscored: Res}) {
+  const h = health?.ok ? health.v : null, r = o.restored;
+  const gap = restoreGap({appBefore: r.appBefore.v, appAfter: r.appAfter.v, evBefore: r.evBefore.v, evAfter: r.evAfter.v, packUnchanged: r.packUnchanged.v});
+  const late = o.exceptions.v.filter((e) => exceptionState(e.expires, new Date()).state === "expired");
+  const list = troubles({health: h, warming: drift?.ok && drift.v.warming_up === true, quiet: live?.ok && !live.v.events?.length, unscored: unscored?.ok ? unscored.v.events?.length ?? 0 : 0,
+    failed: ([[health, "The server's health could not be read", "pl-latency"], [drift, "The drift status could not be read", "pl-drift"], [live, "The live feed could not be read", "pl-latency"],
+      [day, "The alert volume could not be read", "pl-volume"], [unscored, "The list of payments without a decision could not be read", "pl-unscored"]] as Array<[Res, string, string]>)
+      .flatMap(([x, what, at]) => (x && !x.ok ? [{what, why: x.e, at}] : [])),
+    checks: [{ok: r.pass.v && gap.preserved, what: "The restore rehearsal lost records", why: "See the last committed result.", at: "ops-restore"},
+      {ok: o.rolledBack.status.v === "passed", what: "The model rollback rehearsal did not pass", why: "See the last committed result.", at: "ops-rollback"},
+      {ok: o.loadTest.met.v, what: "The load test missed its target", why: "See the last committed result.", at: "ops-load"},
+      {ok: !late.length, what: "A dependency audit exception has expired", why: late.map((e) => e.advisory).join(", "), at: "ops-audit"}]});
+  const go = (id: string) => { const el = document.getElementById(id); el?.scrollIntoView({block: "start"}); el?.focus({preventScroll: true}); };
+  return (
+    <section className="answer" id="ops-now" aria-labelledby="ops-now-h">
+      <div className="answer-main"><h2 className="answer-k" id="ops-now-h">The pilot on this server</h2>
+        <p className="answer-v"><b className="words">{!h ? "Status not available" : !h.ready ? "Not ready" : list.length ? "Running, with things to check" : "Running as planned"}</b></p>
+        <p className="answer-n">Shadow pilot: RuseTect scores a copy of the payment stream and changes no payment. These signals say whether the pilot runs as planned, not whether it is right: accuracy on a bank's real payments is not yet measured.</p></div>
+      <div className="answer-side"><h3 className="answer-k">{list.length ? `To check now: ${list.length}` : "To check now"}</h3>
+        {list.length ? <ul className="ops-list">{list.map((t) => <li key={t.what + t.why} data-trouble={t.at}><span className={`dot ${t.state}`} aria-hidden="true" />
+          <div><b>{t.what}</b> <span className="sr">({t.state === "bad" ? "problem" : "warning"})</span><p>{t.why}</p></div>
+          <button className="btn quiet" type="button" aria-label={`Details: ${t.what}`} onClick={() => go(t.at)}>Details</button></li>)}</ul>
+          : <p className="muted">{h ? "Nothing. The server's health, its signals and the last rehearsals were checked." : "The signals did not arrive."}</p>}</div>
+    </section>
+  );
+}
 
 /** The shadow list: events whose rail or currency the payment model never saw, stored without a score or a decision. */
 export function Unscored({r}: {r: Res}) {
@@ -35,7 +64,7 @@ export function Unscored({r}: {r: Res}) {
   return (
     <Card id="pl-unscored" title="Payments not scored" aside={r?.ok ? <span className="pill">{num(rows.length)} listed</span> : undefined}>
       <Err r={r} />
-      <p className="small">The payment model was not trained on the rail or currency of these payments, so RuseTect gives no decision on them: they are neither allowed nor held, and open no alert. The bank's own checks apply.</p>
+      <p className="small">The payment model was not trained on the rail or currency of these payments, so RuseTect gives no decision on them: they are neither allowed nor held, and open no alert. The bank's own checks apply. At most the latest {UNSCORED_MAX} are listed.</p>
       {r?.ok && (rows.length ? <div className="table-wrap"><table>
         <caption className="sr">Payments stored without a score, newest first</caption>
         <thead><tr><th scope="col">Received (UTC)</th><th scope="col">Event</th><th scope="col">Payer</th><th scope="col">Payee</th><th scope="col" className="r">Amount</th><th scope="col">Why</th></tr></thead>
@@ -44,7 +73,7 @@ export function Unscored({r}: {r: Res}) {
           <td className="mono">{e.payment?.from_bank}:{e.payment?.from_account}</td><td className="mono">{e.payment?.to_bank}:{e.payment?.to_account}</td>
           <td className="num r">{money(e.payment?.amount_paid, e.payment?.payment_currency)}</td><td className="wrap">{e.unscored}</td></tr>)}</tbody>
       </table></div> : <p className="empty">No payment is waiting without a decision.</p>)}
-      <p className="src">Source: GET /api/v2/live?action=shadow_review (the latest 200 of these events).</p>
+      <p className="src cap">Source: GET /api/v2/live?action=shadow_review (the latest 200 of these events)</p>
     </Card>
   );
 }
@@ -67,7 +96,7 @@ export function Live({health, drift, live, day, unscored}: {health: Res; drift: 
         <div className="card kpi"><h3>Store</h3><div className="v">{h?.store?.kind ?? "n/a"}</div><div className="sub">{h ? (h.durable ? "durable" : "not durable") : ""}</div></div>
         <div className="card kpi"><h3>Drift</h3><div className="v">{h?.drift ?? d?.status ?? "n/a"}</div><div className="sub">{d?.reasons?.length ? `${d.reasons.length} reason(s) below` : "no reason reported"}</div></div>
         <div className="card kpi"><h3>Signing</h3><div className="v">{h?.signing?.alg ?? "n/a"}</div><div className="sub">key {h?.signing?.key_id ?? "n/a"}{h?.signing?.ephemeral ? " (ephemeral)" : ""}</div></div>
-        <div className="card kpi" id="pl-audit"><h3>Audit log kept in</h3><div className="v">{log.kept}</div><div className="sub">{log.unsaved}</div></div>
+        <div className="card kpi" id="pl-audit" tabIndex={-1}><h3>Audit log kept in</h3><div className="v">{log.kept}</div><div className="sub">{log.unsaved}</div></div>
       </div>
       <div className="grid cols-2">
         <Card id="pl-drift" title="Drift" aside={d ? <><Status s={d.status} />{d.warming_up && <span className="pill plain">warming up</span>}</> : undefined}>
@@ -85,10 +114,11 @@ export function Live({health, drift, live, day, unscored}: {health: Res; drift: 
                 <tbody>{Object.entries<any>(d.bands ?? {}).map(([b, v]) => <tr key={b}><td>{b}</td><td className="num r">{pct(v.rate)}</td><td className="num r">{pct(v.reference)}</td>
                   <td className="num r">{v.ratio === null ? "n/a" : fixed(v.ratio, 2) + "x"}</td><td>{v.checked ? <Status s={v.status} /> : <span className="muted">not checked</span>}</td></tr>)}</tbody>
               </table></div></div>
-            <p className="src">Source: GET /api/v2/drift, {d.scope ?? ""}; window {num(d.window?.size)} of {num(d.window?.capacity)} payments (minimum {num(d.window?.min_size)});
+            <How><p>{d.scope ?? ""}; window {num(d.window?.size)} of {num(d.window?.capacity)} payments (minimum {num(d.window?.min_size)});
               PSI warn {t.psi_warn}, alert {t.psi_alert}; band ratio warn {t.rate_ratio_warn}x, alert {t.rate_ratio_alert}x; reference {d.reference ?? ""} (sha256 {String(d.reference_sha256 ?? "").slice(0, 12)});
               traffic {d.traffic === "demo_stream" ? "demo replay (no real traffic past warm-up yet)" : "live and API"}; {d.status_since ? `${d.status} since ${d.status_since} (was ${d.previous_status})` : "no status change yet"}.</p>
-            <p className="src">Against the shipped synthetic reference a bank's traffic alerts from day one: rebuild it from your own validation period (<a href="https://github.com/parth18-ux/NemesisRust1/blob/main/docs/PILOT_ONBOARDING.md#9-rebuild-the-drift-reference-from-your-own-validation-period">PILOT_ONBOARDING.md section 9</a>).</p>
+            <p>Against the shipped synthetic reference a bank's traffic alerts from day one: rebuild it from your own validation period (<a href="https://github.com/parth18-ux/NemesisRust1/blob/main/docs/PILOT_ONBOARDING.md#9-rebuild-the-drift-reference-from-your-own-validation-period">PILOT_ONBOARDING.md section 9</a>).</p></How>
+            <p className="src cap">Source: GET /api/v2/drift</p>
           </>}
         </Card>
         <div className="stack">
@@ -103,7 +133,8 @@ export function Live({health, drift, live, day, unscored}: {health: Res; drift: 
               {h && <Row label="Auth">{h.auth ?? "n/a"}</Row>}
             </ul>
             {live?.ok && !live.v.events?.length && <p className="empty">No live decision yet: payments arrive through the signed webhook (POST /api/v2/events/payment).</p>}
-            <p className="src">Source: GET /api/v2/live (the latest 50 webhook events, without those the payment model did not score; server time per payment, not the sender's round trip; needs an analyst key) and GET /api/health.</p>
+            <How><p>The latest 50 webhook events, without those the payment model did not score. Server time per payment, not the sender's round trip. Needs an analyst key.</p></How>
+            <p className="src cap">Source: GET /api/v2/live and GET /api/health</p>
           </Card>
           <Card id="pl-volume" title="Alert volume per day">
             <Err r={day} />
@@ -115,7 +146,8 @@ export function Live({health, drift, live, day, unscored}: {health: Res; drift: 
                 <tbody>{series.map((p: any) => <tr key={p.t}><td className="mono">{String(p.t).slice(0, 10)}</td><td className="num r">{num(p.total)}</td>
                   <td className="num r">{num((p.verify || 0) + (p.hold || 0) + (p.block || 0))}</td><td className="num r">{num(p.verify || 0)}</td><td className="num r">{num(p.hold || 0)}</td><td className="num r">{num(p.block || 0)}</td><td className="num r">{num(p.shadow_review || 0)}</td></tr>)}</tbody>
               </table></div> : <p className="empty">No stored decisions yet.</p>}
-              <p className="src">Source: GET /api/v2/dashboard?bucket=day ({day.v.activity?.source ?? "stored decisions"}). {day.v.window?.note ?? ""}</p>
+              <How><p>{day.v.activity?.source ?? "stored decisions"}. {day.v.window?.note ?? ""}</p></How>
+              <p className="src cap">Source: GET /api/v2/dashboard?bucket=day</p>
             </>}
           </Card>
         </div>
@@ -127,13 +159,13 @@ export function Live({health, drift, live, day, unscored}: {health: Res; drift: 
             <dt>service</dt><dd>{h.service}</dd><dt>version</dt><dd>{h.version}</dd><dt>commit</dt><dd className="mono">{h.commit ?? "n/a"}</dd>
             <dt>ruleset</dt><dd>{h.ruleset ?? "n/a"}</dd><dt>store</dt><dd>{h.store?.kind ?? "n/a"}</dd><dt>auth</dt><dd>{h.auth}</dd>
           </dl>
-          <div className="table-wrap"><table>
+          <How label="Served model files and their sha256"><div className="table-wrap"><table>
             <caption className="sr">sha256 of each model file this server serves</caption>
             <thead><tr><th scope="col">Model file</th><th scope="col">sha256</th><th scope="col"><span className="sr">Copy</span></th></tr></thead>
             <tbody>{modelHashes(h.models_sha256).map((m) => <tr key={m.file}><td className="mono">{m.name}</td><td className="mono"><span title={m.sha}>{m.sha.slice(0, 12)}…{m.sha.slice(-4)}</span></td>
               <td><button type="button" className="btn" onClick={() => copy(m.sha, `${m.name} hash`)} aria-label={`Copy the sha256 of ${m.file}`}>Copy</button></td></tr>)}</tbody>
-          </table></div>
-          <p className="src">Source: GET /api/health (models_sha256, per file).</p>
+          </table></div></How>
+          <p className="src cap">Source: GET /api/health (models_sha256, per file)</p>
         </>}
       </Card>
     </>
@@ -264,11 +296,9 @@ export default function Operations() {
   const loading = !res.health;
   return (
     <>
-      <div className="banner" role="note">Shadow pilot: RuseTect scores a copy of the payment stream and changes no payment. Accuracy on a bank's real payments is not yet measured;
-        these signals say whether the pilot is running as planned, not whether it is right.</div>
       <Refresh at={at} busy={busy} onRefresh={load} />
-      <Reload.Provider value={load}>{loading ? <Loading label="Loading live signals…" rows={6} /> : <Live {...res} />}</Reload.Provider>
-      <h2 className="sect-h">Rehearsals and tests, from the committed results</h2>
+      <Reload.Provider value={load}>{loading ? <Loading label="Loading live signals…" rows={6} /> : <><Now {...res} /><Live {...res} /></>}</Reload.Provider>
+      <h2 className="bh-group">Rehearsals and tests, from the committed results</h2>
       <div className="grid cols-2">
         <div className="stack"><Restore /><LoadTest /><LivePath /></div><div className="stack"><Rollback /><Rehearsal /></div>
       </div>

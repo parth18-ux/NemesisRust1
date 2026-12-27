@@ -14,7 +14,7 @@ import {ErrorState} from "../components/States";
 /** The network snapshot: the same graph module and styles as the Network section, depth 1 around each account above. */
 function Snapshot({seeds}: {seeds: Array<{bank: string; account: string}>}) {
   const box = useRef<HTMLDivElement>(null);
-  const [msg, setMsg] = useState("Network snapshot from GET /api/v2/graph (depth 1 around each account above).");
+  const [msg, setMsg] = useState("Network snapshot, one step around each account above.");
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -24,7 +24,7 @@ function Snapshot({seeds}: {seeds: Array<{bank: string; account: string}>}) {
       cy = cytoscape({container: el, style: cyStyle(), elements: g.els, minZoom: 0.2, maxZoom: 3, boxSelectionEnabled: false});
       arrange(cy, undefined);
       cy.on("tap", "node.account", (e: any) => { location.hash = hashOf({account: e.target.id().split(":").slice(2).join(":"), bank: e.target.id().split(":")[1], depth: 1, from: "", to: ""}); });
-      setMsg(`Network snapshot from GET /api/v2/graph: ${g.accounts} account(s), ${g.payments} payment(s), depth 1 around each account above.${g.failed ? ` ${g.failed} account(s) could not be loaded.` : ""}`);
+      setMsg(`Network snapshot: ${g.accounts} account(s), ${g.payments} payment(s), one step around each account above.${g.failed ? ` ${g.failed} account(s) could not be loaded.` : ""}`);
     }).catch((e) => { if (live) setMsg(`Network snapshot unavailable: ${reason(e)}`); });
     return () => { live = false; cy?.destroy(); };
   }, [seeds]);
@@ -65,10 +65,12 @@ export default function CaseReport({id}: {id: string}) {
         <span className="sp" /><button className="btn" type="button" id="rp-json" onClick={() => saveJson(`report-${String(inv.case_id).replace(/[^\w.-]/g, "_")}.json`, reportData(R, ledger, chain, verdicts))}>Download JSON</button>
         <button className="btn primary" type="button" id="rp-print" onClick={() => window.print()}>Print or save as PDF</button></div>
       <header className="rp-head">
-        <p className="rp-kicker">RuseTect investigation report · for analyst and compliance review</p>
-        <h2 id="rp-title"><span className="mono">{inv.case_id}</span> · {inv.title}</h2>
-        <p className="small">Rendered {stamp(R.renderedAt)} from the stored case data. Nothing in this report blocked or changed a decision.</p>
-        <p className={`rp-verdict ${allOk ? "ok" : "bad"}`} id="rp-verdict">{allOk ? "Pack signatures accepted by the server; ledger entries appended since the last check verified." : "Not fully verified at render time: see Verification."}</p>
+        <div><p className="rp-kicker">RuseTect investigation report · <span className="mono">{inv.case_id}</span></p>
+          <h2 id="rp-title">{inv.title}</h2>
+          <p className="small muted">For analyst and compliance review. Rendered {stamp(R.renderedAt)} from the stored case data. Nothing in this report blocked or changed a decision.</p></div>
+        <div className={`rp-seal ${allOk ? "ok" : "bad"}`} id="rp-verdict"><p className="verdict">{allOk ? "Signatures verified" : "Not fully verified"}</p>
+          <p>{verdicts.filter((v) => v.ok).length} of {verdicts.length} evidence pack{verdicts.length === 1 ? "" : "s"} accepted by the server. Audit chain {chain.ok ? "valid" : "not verified"}.</p>
+          <p className="small">Checked when this page opened. Details are in section 10, Verification.</p></div>
       </header>
 
       <section className="rp-s" aria-labelledby="rp1"><h3 id="rp1">1. Case details</h3>
@@ -106,7 +108,7 @@ export default function CaseReport({id}: {id: string}) {
               <td className="small">{(x?.explanations?.model_reasons || []).map((r: any) => `${r.feature} = ${r.display}`).join("; ") || "none stored"}</td>
               <td className="small">{(x?.explanations?.motif_reasons || []).map((r: any) => r.display).join("; ") || "none"}</td>
               <td className="small">{(c.reasons || []).join("; ") || "none"}{c.ruleset ? ` (${c.ruleset})` : ""}</td></tr>); })}</tbody></table></div>
-        <p className="src">Risk is the cascade's served score, not a fraud probability; rules come from the evidence pack.</p></section>
+        <p className="small muted">Risk is the cascade's served score, not a fraud probability; rules come from the evidence pack.</p></section>
 
       <section className="rp-s" aria-labelledby="rp6"><h3 id="rp6">6. Evidence provenance</h3>
         <div className="table-wrap"><table aria-label="Evidence provenance"><thead><tr><th scope="col">Alert</th><th scope="col">Pack hash (SHA-256)</th><th scope="col">Signing key</th><th scope="col">Ledger seqs</th></tr></thead>
@@ -131,15 +133,16 @@ export default function CaseReport({id}: {id: string}) {
             <tr key={e.hash}><td className="r num">{e.seq}</td><td className="mono small">{stamp(e.at)}</td>
               <td>{entryText(e)} <span className="small muted mono">{e.case_id || e.alert_id || ""}</span>{voidLabel(voided, e) && <> <b>{voidLabel(voided, e)}</b></>}</td>
               <td>{actorOf(e) || "system"}</td><td className="mono small hash">{e.hash}</td></tr>))}</tbody></table></div>
-        <p className="src">Entries of this case and its alerts, and deletes of its files, from GET /api/v2/investigations/{"{id}"}. Comment texts enter the ledger as SHA-256 hashes.</p></section>
+        <p className="small muted">Entries of this case and its alerts, and deletes of its files. Comment texts enter the ledger as SHA-256 hashes.</p></section>
 
       <section className="rp-s rp-verify" aria-labelledby="rp10" id="rp-verify"><h3 id="rp10">10. Verification (checked at render time)</h3>
         <p className={`rp-v ${chain.ok ? "ok" : "bad"}`} data-chain={String(chain.ok)}><b>{chain.ok ? "Chain valid" : "Not verified"}</b> · {chain.text}</p>
         <ul className="rp-list">{alerts.map((a, i) => (
           <li key={a.alert_id} className={`rp-v ${verdicts[i].ok ? "ok" : "bad"}`} data-pack={a.alert_id} data-valid={String(verdicts[i].ok)}><b>{verdicts[i].ok ? "Verified" : "Not verified"}</b>
             {" "}· <span className="mono">{a.alert_id}</span> · {verdicts[i].text}</li>))}</ul>
-        <p className="src">The signature check covers the pack hash and alert id the server signed. The server signs a pack when it is read, so this proves the pack
+        <p className="small muted">The signature check covers the pack hash and alert id the server signed. The server signs a pack when it is read, so this proves the pack
           came from this instance's key; it does not recompute the pack hash independently.</p></section>
+      <p className="src cap">Source: GET /api/v2/investigations/{"{id}"}, its transactions, evidence and narrative, GET /api/v2/graph, GET /api/v2/audit, POST /api/v2/verify</p>
     </article>
   );
 }
