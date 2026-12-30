@@ -103,6 +103,7 @@ The [model card](docs/MODEL_CARD.md) lists intended use, measured performance, r
 [pilot protocol](docs/PILOT.md) is how a bank can measure it on its own data in shadow mode, the
 [pilot onboarding guide](docs/PILOT_ONBOARDING.md) is how its engineers connect to it, and the
 [demo script](docs/DEMO_SCRIPT.md) is a ten-minute walkthrough with the known limits.
+Report a weakness: [SECURITY.md](SECURITY.md). Open gaps, data flows and evidence for a reviewer: [governance](docs/GOVERNANCE.md).
 
 ## Quick start
 

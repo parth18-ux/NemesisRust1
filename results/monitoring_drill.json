@@ -1,0 +1,421 @@
+{
+ "script": "tools/monitoring_drill.py",
+ "pass": true,
+ "failed_checks": [],
+ "commit": "628de253418704ad5dbe74cc03f7138c2de13420",
+ "uncommitted_changes": false,
+ "machine": {
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+  "cpus": 4,
+  "store": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6"
+ },
+ "limits": [
+  "one machine, two servers, local Redis, synthetic payments: not Vercel, not Upstash, no network between the parts",
+  "the watcher ran every watcher_interval_s; with a longer interval the time to an alert grows, the number of runs does not",
+  "the drift reference was measured on earlier payments of the same synthetic mix and the drift window is far below the default: this shows that the alarm works, not how fast real drift is found",
+  "fault_to_alert_s counts from the start of the fault: with the 3 s the drill leaves a dead Redis alone, and with the restart of a server on another model file; repair_to_ok_s counts from the end of the repair",
+  "messages (RUSETECT_WATCH_URL) are not part of this drill; tools/test_watch.py sends them to a local receiver without TLS. No person was in the loop"
+ ],
+ "watcher_interval_s": 1,
+ "drift_window": 4000,
+ "drift_reference_payments": 8000,
+ "runs_needed_before_an_alert": {
+  "server": 2,
+  "store": 2,
+  "key": 1,
+  "engine": 1,
+  "limited": 3,
+  "audit_unsaved": 3,
+  "audit_chain": 1,
+  "audit_unchecked": 3,
+  "drift": 3,
+  "drift_missing": 1,
+  "commit": 3,
+  "models": 3
+ },
+ "normal_traffic": {
+  "payments": 16000,
+  "watcher_runs": 13,
+  "score_psi": {
+   "a": 0.0003,
+   "b": 0.0019
+  }
+ },
+ "faults": {
+  "drift on one server": {
+   "fault_to_alert_s": 12.3,
+   "runs_to_alert": 8,
+   "exit_codes": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    2
+   ],
+   "repair_to_ok_s": 9.1,
+   "runs_to_ok": 6,
+   "findings": [
+    {
+     "check": "drift",
+     "server": "server b",
+     "problem": "drift on this instance is alert: score PSI 0.265 >= 0.25 (live_and_api, 4000 payments)",
+     "runbook": "7. Drift alert",
+     "alert_after_runs": 8
+    }
+   ],
+   "shifted_payments_until_alert": 3200,
+   "normal_payments_until_ok": 2400
+  },
+  "Redis killed on a quiet server": {
+   "fault_to_alert_s": 4.1,
+   "runs_to_alert": 2,
+   "exit_codes": [
+    1,
+    2
+   ],
+   "repair_to_ok_s": 0.1,
+   "runs_to_ok": 1,
+   "findings": [
+    {
+     "check": "store",
+     "server": "server a",
+     "problem": "the store does not work: a read answers 503, ready is false",
+     "runbook": "1. Redis down",
+     "alert_after_runs": 2
+    },
+    {
+     "check": "store",
+     "server": "server b",
+     "problem": "the store does not work: a read answers 503, ready is false",
+     "runbook": "1. Redis down",
+     "alert_after_runs": 2
+    }
+   ],
+   "health_alone_still_said_ready": true
+  },
+  "server stopped": {
+   "fault_to_alert_s": 1.1,
+   "runs_to_alert": 2,
+   "exit_codes": [
+    1,
+    2
+   ],
+   "repair_to_ok_s": 0.1,
+   "runs_to_ok": 1,
+   "findings": [
+    {
+     "check": "server",
+     "server": "server b",
+     "problem": "no answer (URLError)",
+     "runbook": "0. A server does not answer",
+     "alert_after_runs": 2
+    }
+   ]
+  },
+  "a model file differs on one server": {
+   "fault_to_alert_s": 3.0,
+   "runs_to_alert": 3,
+   "exit_codes": [
+    1,
+    1,
+    2
+   ],
+   "repair_to_ok_s": 0.1,
+   "runs_to_ok": 1,
+   "findings": [
+    {
+     "check": "models",
+     "server": "all servers",
+     "problem": "model files differ from server a: server b: service/models/cascade_config.json",
+     "runbook": "10. Model swap and rollback",
+     "alert_after_runs": 3
+    }
+   ]
+  },
+  "audit entries cannot be stored": {
+   "fault_to_alert_s": 2.1,
+   "runs_to_alert": 1,
+   "exit_codes": [
+    2
+   ],
+   "repair_to_ok_s": 51.2,
+   "runs_to_ok": 49,
+   "findings": [
+    {
+     "check": "audit_unsaved",
+     "server": "server a",
+     "problem": "audit entries that wait in memory: 1; a restart now loses them",
+     "runbook": "5. Audit log in backup and restore",
+     "alert_after_runs": 3
+    },
+    {
+     "check": "audit_chain",
+     "server": "server a",
+     "problem": "the audit log fails its check: an entry was changed or is missing, or an earlier public key is not set",
+     "runbook": "5. Audit log in backup and restore",
+     "alert_after_runs": 1
+    },
+    {
+     "check": "audit_chain",
+     "server": "server b",
+     "problem": "the audit log fails its check: an entry was changed or is missing, or an earlier public key is not set",
+     "runbook": "5. Audit log in backup and restore",
+     "alert_after_runs": 1
+    }
+   ]
+  }
+ },
+ "checks": [
+  {
+   "check": "normal traffic: the watcher prints nothing",
+   "pass": true,
+   "seen": []
+  },
+  {
+   "check": "normal traffic: both drift windows were full",
+   "pass": true
+  },
+  {
+   "check": "drift on one server: the watcher alerts (exit code 2)",
+   "pass": true,
+   "seen": [
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    2
+   ]
+  },
+  {
+   "check": "drift on one server: it names the fault, where it is and the RUNBOOK section, and nothing else",
+   "pass": true,
+   "seen": [
+    [
+     "drift",
+     "server b",
+     "7"
+    ]
+   ]
+  },
+  {
+   "check": "drift on one server: a finding that has not lasted yet only warns",
+   "pass": true
+  },
+  {
+   "check": "drift on one server: silent again after the repair (exit code 0)",
+   "pass": true,
+   "seen": [
+    2,
+    1,
+    1,
+    1,
+    1,
+    0
+   ]
+  },
+  {
+   "check": "Redis killed on a quiet server: the watcher alerts (exit code 2)",
+   "pass": true,
+   "seen": [
+    1,
+    2
+   ]
+  },
+  {
+   "check": "Redis killed on a quiet server: it names the fault, where it is and the RUNBOOK section, and nothing else",
+   "pass": true,
+   "seen": [
+    [
+     "store",
+     "server a",
+     "1"
+    ],
+    [
+     "store",
+     "server b",
+     "1"
+    ]
+   ]
+  },
+  {
+   "check": "Redis killed on a quiet server: a finding that has not lasted yet only warns",
+   "pass": true
+  },
+  {
+   "check": "Redis killed on a quiet server: silent again after the repair (exit code 0)",
+   "pass": true,
+   "seen": [
+    0
+   ]
+  },
+  {
+   "check": "Redis killed on a quiet server: /api/health alone does not show it",
+   "pass": true
+  },
+  {
+   "check": "server stopped: the watcher alerts (exit code 2)",
+   "pass": true,
+   "seen": [
+    1,
+    2
+   ]
+  },
+  {
+   "check": "server stopped: it names the fault, where it is and the RUNBOOK section, and nothing else",
+   "pass": true,
+   "seen": [
+    [
+     "server",
+     "server b",
+     "0"
+    ]
+   ]
+  },
+  {
+   "check": "server stopped: a finding that has not lasted yet only warns",
+   "pass": true
+  },
+  {
+   "check": "server stopped: silent again after the repair (exit code 0)",
+   "pass": true,
+   "seen": [
+    0
+   ]
+  },
+  {
+   "check": "a model file differs on one server: the watcher alerts (exit code 2)",
+   "pass": true,
+   "seen": [
+    1,
+    1,
+    2
+   ]
+  },
+  {
+   "check": "a model file differs on one server: it names the fault, where it is and the RUNBOOK section, and nothing else",
+   "pass": true,
+   "seen": [
+    [
+     "models",
+     "all servers",
+     "10"
+    ]
+   ]
+  },
+  {
+   "check": "a model file differs on one server: a finding that has not lasted yet only warns",
+   "pass": true
+  },
+  {
+   "check": "a model file differs on one server: silent again after the repair (exit code 0)",
+   "pass": true,
+   "seen": [
+    0
+   ]
+  },
+  {
+   "check": "a model file differs on one server: with --expected one server is enough to see it",
+   "pass": true,
+   "seen": [
+    "models"
+   ]
+  },
+  {
+   "check": "audit entries cannot be stored: the watcher alerts (exit code 2)",
+   "pass": true,
+   "seen": [
+    2
+   ]
+  },
+  {
+   "check": "audit entries cannot be stored: it names the fault, where it is and the RUNBOOK section, and nothing else",
+   "pass": true,
+   "seen": [
+    [
+     "audit_chain",
+     "server a",
+     "5"
+    ],
+    [
+     "audit_chain",
+     "server b",
+     "5"
+    ],
+    [
+     "audit_unsaved",
+     "server a",
+     "5"
+    ]
+   ]
+  },
+  {
+   "check": "audit entries cannot be stored: a finding that has not lasted yet only warns",
+   "pass": true
+  },
+  {
+   "check": "audit entries cannot be stored: silent again after the repair (exit code 0)",
+   "pass": true,
+   "seen": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    0
+   ]
+  },
+  {
+   "check": "audit entries cannot be stored: the entry that waited is stored after the repair",
+   "pass": true
+  }
+ ]
+}

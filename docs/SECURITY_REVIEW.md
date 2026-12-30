@@ -231,8 +231,9 @@ The other automatic checks of the dependencies and the build (PR #91), all in th
 * **Property tests.** The parsers of untrusted input (request bodies, numbers and times, the webhook signature, the Range
   header, multipart forms and the S3 list) get many random inputs: no panic, only the documented errors, and what is
   written reads back the same (`props.rs`, `evidence.rs` and `s3.rs` in `crates/rusetect-server/src`).
-* **Signed provenance is not made.** GitHub gives artifact attestations to a private repository only on the Enterprise
-  Cloud plan, and this repository is private under a personal account.
+* **Signed provenance is not made yet.** It can be built now: the repository is public since 27 December 2026, and GitHub offers
+  [artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) to public
+  repositories on every current plan.
 
 ## 7. Rate limiting
 

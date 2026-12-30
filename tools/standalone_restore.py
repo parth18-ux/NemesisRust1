@@ -99,12 +99,12 @@ def require(condition, message):
 
 
 @contextmanager
-def app(binary, port, directory, keys):
+def app(binary, port, directory, keys, app_port=None):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith("RUSETECT_") and key not in ("KV_URL", "VERCEL")}
     env.update({"RUSETECT_ROOT": ROOT, **keys}, REDIS_URL=f"redis://127.0.0.1:{port}/0", RUSETECT_REDIS_PREFIX="restore:",
                RUSETECT_RATE_LIMIT="1000000", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-    app_port = free_port()
+    app_port = app_port or free_port()
     base = f"http://127.0.0.1:{app_port}"
     with process([binary, "--host", "127.0.0.1", "--port", str(app_port)], directory / "app.log", env) as child:
         ready(child, lambda: call(base, "/api/health")["ready"], "RuseTect")
