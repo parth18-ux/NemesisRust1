@@ -253,6 +253,93 @@ quotes only that file.
 store growing across levels (the review desk's eviction scan once it holds 10,000 alerts), not concurrency; the read
 endpoints copy every stored alert per request.
 
+## 3e. P-03: how much one machine takes, and what happens above it (pre-registered)
+
+In sections 3b to 3d each client waits for its answer before it sends again, so a slow server also slows the load. Here every
+event has a planned send time, and its latency counts from that time. The rules were written first
+(`results/load_qualification_protocol.json`), but after a trial of the harness that was larger than a few requests: 20 to 90 events a
+second and one fill of 20,000 events. Its figures are not used. Every figure below is in `results/load_qualification.json`. Run it with
+`target/release/examples/e2e_bench load`.
+
+The load generator, the server and Redis share 4 CPUs of one machine. There is no network, no TLS and only one server.
+**This is not a production capacity figure, and not a 24 h soak.**
+
+**Result: two of the 11 rules failed**, so the qualification as a whole failed.
+
+* `a_capacity` failed. The rule asks for 3,000 events a second with p99 under 50 ms. The median of the three repetitions is 2,500.
+* `b_server_memory_stable` failed. The memory of the server grew during the whole 20 minutes.
+
+**Rising rate.** Three repetitions, each on a fresh store, 15 s for each rate. Each cell shows repetition 1 / 2 / 3. Queue lag is the
+time that an event waits for a free connection. CPU is in cores. A rate holds when every answer is `200`, at least 99% of the
+events are answered in time, and the queue is empty within a second.
+
+| Events per second | Answered per second | p50 ms | p99 ms | Queue lag p99 ms | CPU server | CPU Redis | Holds |
+|---|---|---|---|---|---|---|---|
+| 500 | 500 / 499.93 / 500 | 1.84 / 2.33 / 1.79 | 3.4 / 4.05 / 3.51 | 1.3 / 1.68 / 1.12 | 0.33 / 0.35 / 0.36 | 0.16 / 0.18 / 0.19 | yes / yes / yes |
+| 1,000 | 999.93 / 999.87 / 1,000 | 1.9 / 2.31 / 1.61 | 3.35 / 3.88 / 3.45 | 1.67 / 2.07 / 1.32 | 0.56 / 0.58 / 0.61 | 0.3 / 0.31 / 0.33 | yes / yes / yes |
+| 1,500 | 1,499.73 / 1,499.87 / 1,499.73 | 2.13 / 2.28 / 1.93 | 3.94 / 8.01 / 6.35 | 2.08 / 2.09 / 1.87 | 0.8 / 0.88 / 0.83 | 0.44 / 0.5 / 0.46 | yes / yes / yes |
+| 2,000 | 1,999.73 / 1,999.73 / 1,999.73 | 2.04 / 2.11 / 2.02 | 3.99 / 4.58 / 5.1 | 1.98 / 1.82 / 1.84 | 0.99 / 1.08 / 1.06 | 0.52 / 0.59 / 0.55 | yes / yes / yes |
+| 2,500 | 2,499.67 / 2,499.67 / 2,499.53 | 1.91 / 2.5 / 2.26 | 5.53 / 21.58 / 12.86 | 1.84 / 1.78 / 1.89 | 1.17 / 1.37 / 1.28 | 0.61 / 0.71 / 0.66 | yes / yes / yes |
+| 3,000 | 2,999.53 / 2,989.27 / 2,999.67 | 2.04 / 3.17 / 2.51 | 62.33 / 122.8 / 9.57 | 1.73 / 37.35 / 1.9 | 1.35 / 1.62 / 1.45 | 0.66 / 0.78 / 0.71 | yes / yes / yes |
+| 3,500 | 3,499.07 / 3,399.07 / 3,499.6 | 2.77 / 119.93 / 3.61 | 80.63 / 454.55 / 137.77 | 7.31 / 381.03 / 64.68 | 1.53 / 1.74 / 1.65 | 0.76 / 0.84 / 0.79 | yes / no / yes |
+| 4,000 | 3,994.6 / 3,772.2 / 3,898.8 | 82.26 / 50.54 / 6.87 | 714.95 / 1,160 / 519.85 | 650.98 / 1,064.79 / 456.28 | 1.75 / 1.83 / 1.75 | 0.81 / 0.85 / 0.81 | yes / no / no |
+| 4,500 | 4,126.73 / not run / 4,302.73 | 83.99 / not run / 37.39 | 1,279.21 / not run / 851.69 | 1,222.25 / not run / 774.47 | 1.78 / not run / 1.85 | 0.79 / not run / 0.83 | no / not run / no |
+| 5,000 | 4,277.8 / not run / not run | 1,123.29 / not run / not run | 3,171.15 / not run / not run | 3,107.08 / not run / not run | 1.84 / not run / not run | 0.85 / not run / not run | no / not run / not run |
+
+* The highest rate that holds is 4,000 / 3,000 / 3,500 events a second; the median is 3,500. With p99 under 50 ms it is 2,500 / 2,500 / 3,000.
+* Above that, nothing is lost and no error comes back. Events wait longer.
+* Where the time goes was not profiled. Redis runs its commands on one thread, and that thread is the closest to a full core.
+
+**20 minutes at 1,700 events a second** (about half of the capacity). All 2,040,000 events were answered `200`. Latency did not grow: the median p99 of
+the first five minutes is 4.29 ms, and of the last five 4 ms. Memory did grow:
+
+* **Server:** 1,386.3 MB in minute 5, 1,942.4 MB in minute 20. That is about 363.46 MB for a million events. The likely
+  cause, from reading the code and not from a heap profile, is the audit log: each process keeps its whole log in memory (`ReviewDesk::log`, `crates/rusetect/src/review.rs`), also when
+  Redis has it. If this goes on, it is 52.13 GB a day at this rate. Until it is fixed, watch the memory and restart the
+  server before it is full, but only when `audit.unsaved` in `/api/health` is 0: entries that wait are lost (`docs/RUNBOOK.md` section 1).
+* **Redis:** about 1.48 GB for a million events. This is by design: a result is kept for 7 days, so that an event sent again gets the same
+  answer. At this rate Redis would need about 234.85 GB after 26 hours, and more after that. From day 7 the results expire, but the
+  growth does not stop: alerts (`live:alerts`) and the audit log (`audit:*`) never expire. How much of the memory they take was not
+  measured. So for a steady high rate the
+  memory of Redis is the limit, before the CPU. The run did not test this; it is a calculation.
+
+**Overload.** 20 s at 1.5 times the capacity (5,250 events a second), then back to half.
+
+| | With `RUSETECT_RATE_LIMIT` = 35,000 | Without a limit, 4,000 connections |
+|---|---|---|
+| Answered `200` | 69,997 | 105,000 |
+| Refused with `429` | 35,003 | 0 |
+| Without an answer | 0 | 0 |
+| p99 ms during the overload | 1,034.33 | 4,855.67 |
+| Queue lag p99 ms (waiting for a free connection) | 960.77 | 4,071.13 |
+| p50 ms during the overload | 187.3 | 1,902.35 |
+| Queue lag p50 ms | 1.82 | 1,018.55 |
+| Normal again after | 0 s | 10 s |
+
+Most of the longest waits are in the sender, for one of its connections, not in the server.
+The server has no queue limit of its own. Without the rate limit it accepts everything, and the answers come later and later. A
+longer overload would end in timeouts at the sender. So set the limit (`docs/RUNBOOK.md` section 8). It counts each client
+alone, so many senders together can still overload the server.
+
+**Reads on a large store.** The store had 328,401 alerts from 3,721,000 events, which is what fitted in 30 minutes. **The run with one million
+alerts was not done.** The first alert list after a start reads the whole store: 6,599.05 ms. After that the list has a p95 of 432.21 ms
+and one alert page 10.3 ms, next to 60 events a second. The server then used 4,403.37 MB.
+
+**Correctness.** In all 6 runs, 5,379,600 events together, every event was stored exactly once, also the 35,003 that were first refused and
+sent again. All 10,760 replays gave the same bytes and wrote nothing.
+
+**One part was run twice.** In the first run the harness made payment times in the future, and the server refused them (`422`). That run
+was stopped. The 20 minutes and the reads were run again with earlier payment times; the rules did not change. The first run showed the
+same growth of the server: 1,378.8 MB, then 1,944.15 MB. The result file has the details under `deviation`.
+
+**Cost.** Server and Redis together used 0.86 CPU seconds for 1,000 events. With the two memory figures above, this is what a price can be
+calculated from. No price is given here.
+
+**Guard in CI.** `e2e_bench load guard` takes about 25 s. It sends 1,000 events against a low rate limit and checks that refusals are told,
+that everything is stored once, and that replays are the same. A CI machine is shared and noisy, so there is no separate speed
+rule. But a server below about 50 events a second never reaches the limit, refuses nothing, and so fails the guard. It finds a server that
+has almost stopped, not one that is a little slower.
+
 ## 4. From here to a bank
 
 1. **Throughput.** UPI runs at roughly 20 billion payments a month, about 7,000 to 8,000 a second on average with
