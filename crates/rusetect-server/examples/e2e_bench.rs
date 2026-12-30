@@ -6,7 +6,7 @@
 //!   target/release/examples/e2e_bench [requests per level, default 5000]
 //!   target/release/examples/e2e_bench s1 baseline|after   (S1 protocol, results/e2e_bench_s1_protocol.json)
 //!   target/release/examples/e2e_bench read [--candidate-alert-index=main|baseline]   (ReviewDesk read endpoints)
-//!   target/release/examples/e2e_bench load [b|guard]   (load qualification, results/load_qualification_protocol.json; guard is the short CI check)
+//!   target/release/examples/e2e_bench load [b|guard|memory <name>]   (load qualification, results/load_qualification_protocol.json; guard is the short CI check)
 //!
 //! One machine: client, server and redis-server share its CPUs. This is not a measurement of the Vercel deployment.
 use hmac::{Hmac, Mac};

@@ -1,7 +1,8 @@
 //! Load qualification (roadmap P-03), protocol in results/load_qualification_protocol.json: the signed Redis webhook under an
 //! open loop. Every request has a planned send time and its latency counts from that time, so a slow server is not hidden.
 //! `e2e_bench load` runs the protocol and writes results/load_qualification.json after every phase; `e2e_bench load b`
-//! runs parts b and d again and keeps a and c of that file. `e2e_bench load guard` is the short check for CI: it writes
+//! runs parts b and d again and keeps a and c of that file. `e2e_bench load memory <name>` is a short run about the memory of
+//! the audit log and writes results/audit_log_memory.json (not part of the protocol). `e2e_bench load guard` is the short check for CI: it writes
 //! nothing and exits with 1 when a rule fails.
 use super::f1::{cpu_s, redis_used, status_kb};
 use super::*;
@@ -554,15 +555,63 @@ async fn guard() -> bool {
      rule("everything sent is stored once, replays are identical", gate["green"] == true, gate)].iter().all(|r| r["pass"] == true)
 }
 
+/// G-25: what the server's memory grows by at a steady rate, next to what the audit entries stored in that time take in a
+/// `ReviewDesk` that keeps them all. `name` is the run's key in the result file: before or after the fix.
+async fn memory(name: &str) {
+    const RATE: f64 = 1_700.0;
+    const MINUTES: usize = 5;
+    /// by then the desk holds its most alerts, so they grow no more
+    const FROM: usize = 2;
+    let mut rig = Rig::start(NO_LIMIT).await;
+    rig.offer(&[(200.0, 5.0)], 64).await;
+    let mut by_minute = vec![];
+    for minute in 1..=MINUTES {
+        let (first, t0) = rig.offer(&[(RATE, 60.0)], 256).await;
+        let w = rig.window(first, t0, 0.0, 60.0);
+        let entries: usize = redis::cmd("HLEN").arg("bench:audit:log").query(&mut rig.con).unwrap();
+        eprintln!("{name} minute {minute}: {} MB, {entries} audit entries", w["server_rss_mb"]);
+        by_minute.push(json!({"minute": minute, "server_rss_mb": w["server_rss_mb"], "audit_entries_stored": entries, "status": w["status"], "latency_ms": w["latency_ms"]}));
+    }
+    let stored: Vec<String> = redis::cmd("HVALS").arg("bench:audit:log").query(&mut rig.con).unwrap();
+    let gate = rig.gate().await;
+    let own_mb = || status_kb("self", "VmRSS:") as f64 / 1024.0;
+    let (mut desk, empty) = (rusetect::review::ReviewDesk::new(), own_mb());
+    for e in &stored {
+        desk.append(serde_json::from_str(e).unwrap());
+    }
+    let per_entry = (own_mb() - empty) * 1048576.0 / stored.len() as f64;
+    let of = |k: &str| f(&by_minute[MINUTES - 1], k) - f(&by_minute[FROM - 1], k);
+    let (grown, entries) = (of("/server_rss_mb"), of("/audit_entries_stored"));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../results/audit_log_memory.json");
+    let mut out: Value = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
+    out["what"] = json!("Memory of the server and of its audit log at a steady rate (G-25). A short run on one machine, not the protocol of P-03 and no answer to its rule b_server_memory_stable");
+    out["generated_by"] = json!("crates/rusetect-server/examples/e2e_bench/load.rs (e2e_bench load memory <name>)");
+    out[name] = json!({"finished_at": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(), "machine": machine(),
+        "server_binary_sha256": cmd_out("sha256sum", &[server_bin().to_str().unwrap()]).and_then(|s| s.split_whitespace().next().map(String::from)),
+        "rate_per_s": RATE, "by_minute": by_minute, "gate": gate, "growth_from_minute": FROM, "growth_to_minute": MINUTES,
+        "server_rss_grew_mb": r2(grown), "audit_entries_added": entries, "bytes_per_audit_entry_in_a_desk_that_keeps_all": r2(per_entry),
+        "mb_these_entries_take_in_such_a_desk": r2(per_entry * entries / 1048576.0)});
+    std::fs::write(&path, serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
+    eprintln!("{name}: grew {grown:.1} MB, {entries} entries of {per_entry:.0} bytes");
+}
+
+/// The server binary next to this example's directory.
+fn server_bin() -> std::path::PathBuf {
+    std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("rusetect-server")
+}
+
 pub async fn main(arg: Option<&str>) {
+    if arg == Some("memory") {
+        return memory(&std::env::args().nth(3).expect("load memory <name>")).await;
+    }
     if arg == Some("guard") {
         let ok = guard().await;
         std::process::exit(!ok as i32);
     }
-    assert!(arg.is_none() || arg == Some("b"), "load [b|guard]");
+    assert!(arg.is_none() || arg == Some("b"), "load [b|guard|memory <name>]");
     let results = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../results");
     let sha = |p: &std::path::Path| cmd_out("sha256sum", &[p.to_str().unwrap()]).and_then(|s| s.split_whitespace().next().map(String::from));
-    let bin = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("rusetect-server");
+    let bin = server_bin();
     let protocol = results.join("load_qualification_protocol.json");
     assert!(protocol.exists(), "write the protocol first");
     let mut out = json!({"what": "Load qualification of the signed Redis webhook on one machine (roadmap P-03), protocol in results/load_qualification_protocol.json",

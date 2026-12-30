@@ -293,10 +293,11 @@ events are answered in time, and the queue is empty within a second.
 **20 minutes at 1,700 events a second** (about half of the capacity). All 2,040,000 events were answered `200`. Latency did not grow: the median p99 of
 the first five minutes is 4.29 ms, and of the last five 4 ms. Memory did grow:
 
-* **Server:** 1,386.3 MB in minute 5, 1,942.4 MB in minute 20. That is about 363.46 MB for a million events. The likely
-  cause, from reading the code and not from a heap profile, is the audit log: each process keeps its whole log in memory (`ReviewDesk::log`, `crates/rusetect/src/review.rs`), also when
-  Redis has it. If this goes on, it is 52.13 GB a day at this rate. Until it is fixed, watch the memory and restart the
-  server before it is full, but only when `audit.unsaved` in `/api/health` is 0: entries that wait are lost (`docs/RUNBOOK.md` section 1).
+* **Server:** 1,386.3 MB in minute 5, 1,942.4 MB in minute 20. That is about 363.46 MB for a million events, or 52.13 GB a day at this rate. The cause
+  was the audit log: each process kept its whole log in memory, also when Redis had it. Now a process with Redis keeps only the entries
+  that are not stored yet and the newest 10,000 stored ones. In a short run at the same rate the server grew by 108.02 MB from minute 2 to
+  minute 5 before this change, and by 12 MB after it (`results/audit_log_memory.json`, `e2e_bench load memory <name>`). The rule above stays failed:
+  only a new run of the 20 minutes can pass it, and that was not done.
 * **Redis:** about 1.48 GB for a million events. This is by design: a result is kept for 7 days, so that an event sent again gets the same
   answer. At this rate Redis would need about 234.85 GB after 26 hours, and more after that. From day 7 the results expire, but the
   growth does not stop: alerts (`live:alerts`) and the audit log (`audit:*`) never expire. How much of the memory they take was not

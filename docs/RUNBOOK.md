@@ -229,11 +229,19 @@ The audit log is in `audit:log`, `audit:n`, `audit:by` and `audit:heads` under t
    (`docs/STANDALONE.md`).
 
 After a failover, `chain_valid` is `false` until each running instance has stored its lost entries again, which it does with its
-next entry; an instance checks a bad log again once a minute at most. If it stays `false`, note `total`, restart the instances and check again. If it is `true` after that, entries of a
+next entry; an instance checks a bad log again once a minute at most. An instance has only its newest 10,000 stored entries in memory. If
+Redis lost older ones too, they are gone: the instance says so in its server log and starts a new chain with an entry
+`audit_chain_restarted` (`entries_lost` is the number). Write that number in the incident log. If `chain_valid` stays `false`, note `total` and read
+`audit.unsaved` in `/api/health` of each instance. Restart an instance only when it is 0, because a restart loses the entries that wait. Then check again. If it is `true` after that, entries of a
 process that had already ended were lost: compare `total` with the last backup.
 
 `chain_valid: false` with no restore, no failover and no missing earlier public key means that the store was changed. Treat it as an incident (section 6): copy the
 Redis data before anything else, and compare it with the last backup.
+
+When `audit.unsaved` keeps growing while Redis works and the server log says "the head of chain ... was changed", someone changed
+that chain's record in `audit:heads`. The server then writes nothing and keeps its entries in memory. Do not restart it. Copy all
+`audit:*` keys as evidence first. Then delete only that field (`HDEL <prefix>audit:heads <chain>`): the server stores the entries that
+wait in a new chain or goes on with the old one. `chain_valid` stays `false`, which is right: the store was changed.
 
 ## 6. Incident checklist
 

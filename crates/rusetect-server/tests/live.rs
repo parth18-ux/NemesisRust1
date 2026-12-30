@@ -2132,6 +2132,177 @@ async fn an_evidence_pack_holds_only_what_the_store_holds_unchanged() {
     assert!(draft["summary"].as_str().unwrap().ends_with(" 2 audit log entries about this alert were changed or removed in the store and are not in the evidence pack."), "{draft}");
 }
 
+/// Wait until everything `s` appended is stored.
+async fn all_stored(s: &rusetect_server::AppRef) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while { let s = s.state.lock().unwrap(); s.desk.saved < s.desk.total() } {
+        assert!(std::time::Instant::now() < deadline, "not stored within 60 s");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// GET /v2/audit reads a long log in parts: ask until there is a verdict.
+async fn verdict(app: &axum::Router) -> Value {
+    loop {
+        let log = audit(app).await;
+        if !log["chain_valid"].is_null() {
+            return log;
+        }
+    }
+}
+
+/// Only the newest stored entries stay in memory (G-25), and every answer is the same as with all of them. Then the store
+/// loses more than those: the process starts a new chain that says so, and stores what it still has.
+#[tokio::test]
+async fn the_memory_keeps_a_tail_of_the_stored_audit_log_and_the_answers_do_not_change() {
+    use rusetect::review::TAIL;
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (a, sa) = signed_instance(&r.1, "tl:");
+    let (b, sb) = restarted(&r.1, "tl:", &sa);
+    let aid = blocked_event(&a, "tla").await["alert_id"].as_str().unwrap().to_string();
+    // an alert of /v2/assess with the same number in each process
+    for (s, by) in [(&sa, "a"), (&sb, "b")] {
+        let mut s = s.state.lock().unwrap();
+        s.desk.alerts.insert("A00001".into(), json!({"alert_id": "A00001", "status": "open", "payment": {"from_account": by}, "actions": []}));
+        s.desk.append(json!({"type": "alert_opened", "alert_id": "A00001", "by": by}));
+    }
+    let open = Request::builder().method("POST").uri("/api/v2/investigations").header("content-type", "application/json").header("x-analyst-key", "demo-analyst-1")
+        .header("x-nonce", "nonce-tl-case").body(Body::from(json!({"title": "ring", "alert_ids": [aid, "A00001"]}).to_string())).unwrap();
+    let (st, case) = status_of(&a, open).await;
+    assert_eq!(st, StatusCode::OK, "{case}");
+    {
+        let mut s = sa.state.lock().unwrap();
+        s.desk.append(json!({"type": "evidence_upload", "case_id": case["case_id"], "sha256": "f1"}));
+        s.desk.append(json!({"type": "evidence_delete", "sha256": "f1"}));
+    }
+    get(&a, "/api/health").await;
+    get(&b, "/api/health").await;
+    all_stored(&sa).await;
+    all_stored(&sb).await;
+    let paths = ["/api/v2/alerts/A00001/evidence".into(), format!("/api/v2/alerts/{aid}/evidence"), format!("/api/v2/investigations/{}", case["case_id"].as_str().unwrap()),
+                 "/api/v2/transactions/tla-2".into(), "/api/v2/audit?limit=5&before=6".into()];
+    let read = || { let (a, paths) = (a.clone(), paths.clone()); async move {
+        let mut out = vec![];
+        for p in &paths {
+            out.push(get(&a, p).await);
+        }
+        out[4] = out[4]["entries"].clone();
+        out
+    } };
+    let before = read().await;
+    let own = before[0]["audit_entries"].as_array().unwrap();
+    assert!(own[0]["by"] == "a" && own.iter().all(|e| e["by"] != "b"), "only what this process wrote: {}", before[0]);
+    let types = |v: &Value| v["audit_entries"].as_array().unwrap().iter().map(|e| e["type"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let on_case = types(&before[2]);
+    assert!(["alert_opened", "live_decision", "case_event", "evidence_upload", "evidence_delete"].iter().all(|t| on_case.iter().any(|x| x == t)), "{on_case:?}");
+    assert_eq!(before[2]["audit_entries"].as_array().unwrap().iter().filter(|e| e["by"].is_string()).map(|e| &e["by"]).collect::<Vec<_>>(), ["a"]);
+
+    note(&sa, 0, TAIL + 20);
+    get(&a, "/api/health").await;
+    all_stored(&sa).await;
+    {
+        let s = sa.state.lock().unwrap();
+        assert_eq!(s.desk.log.len(), TAIL, "the memory holds the tail");
+        assert_eq!(s.desk.after(0)[0]["type"], "note", "and none of the entries asked for below");
+    }
+    assert_eq!(read().await, before);
+    let log = verdict(&a).await;
+    assert_eq!((&log["chain_valid"], &log["chain_checked"]), (&json!(true), &log["total"]), "{log}");
+    assert_eq!(log["total"], stored_audit(&mut con, "tl:").len());
+
+    // an entry of the own alert that was changed in the store is refused, not shown
+    let stored = stored_audit(&mut con, "tl:");
+    let at = stored.iter().position(|e| e["by"] == "a").unwrap();
+    let mut edited = stored[at].clone();
+    edited["type"] = json!("edited");
+    let mut put = |e: &Value| redis::cmd("HSET").arg("tl:audit:log").arg(at + 1).arg(e.to_string()).query::<()>(&mut con).unwrap();
+    put(&edited);
+    assert_eq!(get(&a, &paths[0]).await["refused_audit_entries"], json!([at + 1]));
+    put(&stored[at]);
+
+    // the store comes back empty: the entries that left the memory are lost
+    redis::cmd("DEL").arg("tl:audit:log").arg("tl:audit:n").arg("tl:audit:by").arg("tl:audit:heads").query::<()>(&mut con).unwrap();
+    let (old, dropped) = { let s = sa.state.lock().unwrap(); (s.desk.chain.clone(), s.desk.total() - s.desk.log.len()) };
+    note(&sa, TAIL + 20, 1);
+    get(&a, "/api/health").await;
+    all_stored(&sa).await;
+    let stored = stored_audit(&mut con, "tl:");
+    assert_eq!(stored.len(), TAIL + 2, "a line about the loss, then all that was in memory");
+    assert_eq!((&stored[0]["type"], &stored[0]["after_chain"], &stored[0]["entries_kept"], &stored[0]["entries_lost"]),
+               (&json!("audit_chain_restarted"), &json!(old), &json!(0), &json!(dropped)));
+    assert!(stored[1..].iter().map(|e| e["i"].as_u64().unwrap()).eq(20..=TAIL as u64 + 20) && stored.iter().all(|e| e["chain"] != *old));
+    rusetect_server::audit::recheck_now(&sa);
+    assert_eq!(verdict(&a).await["chain_valid"], false, "a process that had read the lost entries misses them");
+    let (c, _) = restarted(&r.1, "tl:", &sa);
+    assert_eq!(verdict(&c).await["chain_valid"], true);
+}
+
+/// Someone changes the head of a running process's chain in Redis. An entry that was never stored must not count as stored.
+#[tokio::test]
+async fn a_forged_head_neither_loses_entries_nor_restarts_the_chain() {
+    use rusetect::review::TAIL;
+    let Some(r) = redis_server() else { return };
+    let mut con = redis::Client::open(r.1.as_str()).unwrap().get_connection().unwrap();
+    let (a, sa) = signed_instance(&r.1, "fh:");
+    let head = |con: &mut redis::Connection, chain: &str| redis::cmd("HGET").arg("fh:audit:heads").arg(chain).query::<String>(con).unwrap();
+    let put = |con: &mut redis::Connection, chain: &str, h: &str| redis::cmd("HSET").arg("fh:audit:heads").arg(chain).arg(h).query::<()>(con).unwrap();
+    let state = || { let s = sa.state.lock().unwrap(); (s.desk.chain.clone(), s.desk.total(), s.desk.saved) };
+    note(&sa, 0, 5);
+    get(&a, "/api/health").await;
+    all_stored(&sa).await;
+    let chain = state().0;
+    let early = head(&mut con, &chain);
+    note(&sa, 5, TAIL + 5);
+    get(&a, "/api/health").await;
+    all_stored(&sa).await;
+    let good = head(&mut con, &chain);
+    let n = TAIL + 10; // stored, and 3 more in each round; all but the last TAIL left the memory
+    // far above, inside the next batch, the last one, the last one dropped, below that
+    for (i, seq) in [1_000_000_000, n + 3 + 2, n + 6, n + 9 - TAIL, 3].into_iter().enumerate() {
+        let mut forged: Value = serde_json::from_str(&good).unwrap();
+        (forged["seq"], forged["hash"]) = (json!(seq), json!("f".repeat(64)));
+        put(&mut con, &chain, &forged.to_string());
+        note(&sa, n + 3 * i, 3);
+        for _ in 0..2 {
+            assert_eq!(get(&a, "/api/health").await["audit"]["unsaved"], 3, "head at {seq}");
+        }
+        assert_eq!(state(), (chain.clone(), n + 3 * i + 3, n + 3 * i), "head at {seq}: the same chain, and the entries wait");
+        let page = audit(&a).await;
+        assert_eq!((&page["chain_valid"], &page["total"]), (&json!(false), &json!(n + 3 * i + 3)), "head at {seq}: they are shown");
+        // repaired: they are stored
+        let last = &stored_audit(&mut con, "fh:")[n + 3 * i - 1];
+        let mut right: Value = serde_json::from_str(&good).unwrap();
+        (right["seq"], right["hash"]) = (last["seq"].clone(), last["hash"].clone());
+        put(&mut con, &chain, &right.to_string());
+        get(&a, "/api/health").await;
+        all_stored(&sa).await;
+        assert!(stored_audit(&mut con, "fh:").iter().map(|e| e["i"].as_u64().unwrap()).eq(0..(n + 3 * i + 3) as u64), "head at {seq}: each once, in order");
+    }
+    // this server's own earlier head (an old copy came back), then one without a signature on a server without a key: one new
+    // chain each time, with all that was in memory
+    for forge in [false, true] {
+        let (chain, total, _) = state();
+        let mut low: Value = serde_json::from_str(&early).unwrap();
+        if forge {
+            sa.state.lock().unwrap().signer.ephemeral = true;
+            low = json!({"chain": chain, "seq": 1, "hash": "f"});
+        }
+        put(&mut con, &chain, &low.to_string());
+        note(&sa, total, 1);
+        let in_memory = sa.state.lock().unwrap().desk.log.len();
+        get(&a, "/api/health").await;
+        all_stored(&sa).await;
+        let (new, total, _) = state();
+        assert_ne!(new, chain);
+        assert_eq!((total, stored_audit(&mut con, "fh:").iter().filter(|e| e["chain"] == new).count()), (in_memory + 1, in_memory + 1));
+        note(&sa, total, 1);
+        get(&a, "/api/health").await;
+        all_stored(&sa).await;
+        assert_eq!(state().0, new, "and no other one");
+    }
+}
+
 /// A bad log is not read again for every call: within a minute the answer comes from memory.
 #[tokio::test]
 async fn a_bad_audit_log_is_read_again_once_a_minute_at_most() {

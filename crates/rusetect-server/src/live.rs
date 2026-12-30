@@ -44,7 +44,7 @@ use indexmap::IndexMap;
 use rusetect::context_rules::{entity_hash, RULESET_VERSION};
 use rusetect::engine::{decision_rank, CascadeConfig, DECISIONS, NOT_SCORED};
 use rusetect::pyfmt::{jf, py_round, utc_now_z};
-use rusetect::review::{evidence_pack, hash_obj, ReviewDesk};
+use rusetect::review::{entry_id, evidence_pack, hash_obj, linked_alerts, EntryId, ReviewDesk};
 use rusetect::security::NONCE_TTL_S;
 use rusetect::{paths, Engine};
 use serde_json::{json, Value};
@@ -626,7 +626,7 @@ pub struct Live {
     unsettled: IndexMap<String, Attempt>,
     /// Redis mode: analyst actions whose write-back outcome was unknown (store error), by alert id: (the ids of the
     /// actions the write-back added, its desk-chain entries); settled when this instance next reads the stored alert
-    unsettled_actions: IndexMap<String, (Vec<Value>, Vec<(Value, Value)>)>,
+    unsettled_actions: IndexMap<String, (Vec<Value>, Vec<EntryId>)>,
     /// Tests: runs once in `act_on_alert` after the action and before the Redis compare-and-set, without the state lock,
     /// so a test can make another write land first and lose the race deterministically.
     /// Public in production builds: `cfg(test)` would hide it from the integration tests (a separate crate); it is always None there.
@@ -712,30 +712,29 @@ const INGEST_NOT_COMMITTED: &str = "ingest_not_committed";
 /// Attempts with an unknown commit outcome remembered per instance (oldest dropped first).
 const MAX_UNSETTLED: usize = 10_000;
 
-/// The (seq, hash) of the desk-chain entries in `log[mark..]`.
-fn chain_ids(log: &[Value], mark: usize) -> Vec<(Value, Value)> {
-    log.get(mark..).unwrap_or_default().iter().map(|e| (e["seq"].clone(), e["hash"].clone())).collect()
+/// The ids of the desk-chain entries in `log[mark..]`.
+fn chain_ids(log: &[Value], mark: usize) -> Vec<EntryId> {
+    log.get(mark..).unwrap_or_default().iter().filter_map(entry_id).collect()
 }
 
-/// The entries of `added` still in `log` with the same seq and hash (a demo reset meanwhile may have dropped them), as
+/// The entries of `added` still in the desk's log or its store (a demo reset meanwhile may have dropped them), as
 /// (voided_seqs, voids).
-fn still_logged(log: &[Value], added: &[(Value, Value)]) -> (Vec<Value>, Vec<Value>) {
-    added.iter().filter(|(q, h)| q.as_u64().and_then(|q| log.get((q as usize).checked_sub(1)?)).is_some_and(|e| &e["hash"] == h))
-        .cloned().unzip()
+fn still_logged(desk: &ReviewDesk, added: &[EntryId]) -> (Vec<Value>, Vec<Value>) {
+    added.iter().filter_map(|id| desk.standing(id)).map(|(_, seq, hash)| (json!(seq), json!(hash))).unzip()
 }
 
-/// What `decide` added to this instance's desk for one attempt: its alert and its desk-chain entries by (seq, hash).
+/// What `decide` added to this instance's desk for one attempt: its alert and its desk-chain entries.
 struct Attempt {
     seq: u64,
     alert_id: Option<String>,
-    added: Vec<(Value, Value)>,
+    added: Vec<EntryId>,
 }
 
 impl Attempt {
     /// The void entry for this attempt's desk-chain entries still in the log: it names them by seq and hash, so the
     /// chain stays append-only and no seq is reused. None if no entry is left to void.
     fn void(&self, desk: &ReviewDesk, ev_id: &str) -> Option<Value> {
-        let (seqs, voids) = still_logged(&desk.log, &self.added);
+        let (seqs, voids) = still_logged(desk, &self.added);
         (!voids.is_empty()).then(|| json!({"type": "alert_action_void", "event_id": ev_id, "event_seq": self.seq,
             "alert_id": self.alert_id, "voided_seqs": seqs, "voids": voids, "reason": INGEST_NOT_COMMITTED}))
     }
@@ -974,7 +973,7 @@ fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64
     }
     let entry = if s.live.configured() && (action == "allow" || action == SHADOW_REVIEW) {
         // with Redis, allow decisions and unscored events go to live:ledger only (seq null): this instance's chain would otherwise grow
-        // with every payment, and the desk log cannot be trimmed without breaking its hash chain
+        // with every payment
         let mut e = event;
         e["at"] = json!(utc_now_z());
         e["seq"] = Value::Null;
@@ -1031,25 +1030,25 @@ pub fn with_alert<T>(app: &crate::Shared, id: &str, f: impl FnOnce(&mut AppState
 /// an account with, its audit entries), so every instance gives the same pack and a restart does not change it.
 pub(crate) fn evidence(app: &crate::Shared, id: &str) -> Result<Option<Value>, ApiError> {
     let found = with_alert(app, id, |s| {
-        Ok(match s.desk.alerts.get(id) {
-            Some(a) if !a["event_id"].is_null() => crate::audit::store(s).map(|d| (d, a.clone())).ok_or_else(|| s.desk.evidence(id)),
+        Ok(match (s.desk.alerts.get(id), crate::audit::store(s)) {
             // an alert of /v2/assess exists in this process only, and another process may use its number too
+            (Some(a), Some(d)) => Ok((a.clone(), if a["event_id"].is_null() { Err(linked_alerts(a, s.desk.alerts.values())) } else { Ok(d) })),
             _ => Err(s.desk.evidence(id)),
         })
     })?;
-    let (d, a) = match found {
+    let (a, linked) = match found {
         Ok(x) => x,
         Err(own) => return Ok(own),
     };
-    let (audit, refused) = crate::audit::checked(app, &[("alert_id", id)])?;
-    let linked = d.rows()?.linked(&a);
+    let (audit, refused) = crate::audit::checked(app, &[("alert_id", id)], linked.is_err())?;
+    let linked = match linked { Ok(d) => d.rows()?.linked(&a), Err(own) => own };
     Ok(Some(evidence_pack(&a, linked, audit, refused)))
 }
 
 /// The void entry naming an action's desk-chain entries still in the log (a demo reset meanwhile may have dropped
 /// them); the audit log is never truncated.
-fn void_action(s: &mut AppState, id: &str, added: &[(Value, Value)], reason: &str) {
-    let (seqs, voids) = still_logged(&s.desk.log, added);
+fn void_action(s: &mut AppState, id: &str, added: &[EntryId], reason: &str) {
+    let (seqs, voids) = still_logged(&s.desk, added);
     if !voids.is_empty() {
         s.desk.append(json!({"type": "alert_action_void", "alert_id": id, "voided_seqs": seqs, "voids": voids, "reason": reason}));
     }

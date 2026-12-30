@@ -26,7 +26,7 @@ pub enum ReviewError {
 }
 
 /// Alerts kept in memory. Beyond it the oldest final (released or blocked) alert is dropped, or the oldest alert when
-/// none is final; the hash-chained log is kept whole, since trimming its head would break verify_chain.
+/// none is final.
 pub const MAX_ALERTS: usize = 10_000;
 
 /// Keyed lookup and stable arrival order, with a separate index for final alerts.
@@ -127,34 +127,66 @@ impl<K: AsRef<str>> Index<K> for ReviewAlerts {
 /// The fields of an audit entry that readers look entries up by; the log and its Redis copy are indexed on them.
 pub const INDEXED: [&str; 4] = ["alert_id", "case_id", "event_id", "sha256"];
 
+/// Entries of the log that stay in memory after the shared store has them. A failover that loses more of this process's
+/// newest entries than these loses them for good.
+pub const TAIL: usize = 10_000;
+
+/// (chain, seq, hash) of an entry, as [`ReviewDesk::append`] returned it.
+pub type EntryId = (String, usize, String);
+
 #[derive(Default)]
 pub struct ReviewDesk {
     pub alerts: ReviewAlerts,
+    /// The newest entries: all of them without a shared store, else those it does not hold yet and [`TAIL`] before them.
     pub log: Vec<Value>,
     /// Random id of this log, inside every entry's hash: the chains of several process runs share one store.
     pub chain: String,
-    /// Entries at the start of `log` that the shared store holds; the rest wait to be written there.
+    /// Seq of the last entry that the shared store holds; the later ones wait to be written there.
     pub saved: usize,
-    /// Places in `log` by "field:id" of the [`INDEXED`] fields.
+    /// Seq and hash of the last entry dropped from the start of `log`.
+    cut: (usize, String),
+    /// Seqs of the entries in `log` by "field:id" of the [`INDEXED`] fields.
     places: HashMap<String, Vec<usize>>,
     next_id: u64,
-    /// Length and last hash of the log prefix [`verify_new`](Self::verify_new) has already checked.
+    /// Seq and hash of the last entry [`verify_new`](Self::verify_new) has already checked.
     verified: (usize, String),
+    /// The chains this log had before [`restart_chain`](Self::restart_chain), and how many entries of each the store kept.
+    earlier: Vec<(String, usize)>,
+    /// Hash of an entry -> its copy in the chain that followed.
+    moved: HashMap<String, EntryId>,
 }
 
 impl ReviewDesk {
     pub fn new() -> Self {
-        ReviewDesk { next_id: 1, chain: format!("{:016x}", rand::random::<u64>()), ..Default::default() }
+        ReviewDesk { next_id: 1, chain: new_chain(), cut: no_entry(), ..Default::default() }
     }
 
     pub fn reset(&mut self) {
         *self = Self::new();
     }
 
+    /// Entries this chain has, with those dropped from `log`: the seq of the last one.
+    pub fn total(&self) -> usize {
+        self.cut.0 + self.log.len()
+    }
+
+    /// The hash of entry `seq` when it is in `log` or is the last one dropped.
+    pub fn hash_of(&self, seq: usize) -> Option<&str> {
+        match seq.checked_sub(self.cut.0)? {
+            0 => Some(&self.cut.1),
+            i => self.log.get(i - 1)?["hash"].as_str(),
+        }
+    }
+
+    /// The entries of `log` after entry `seq`.
+    pub fn after(&self, seq: usize) -> &[Value] {
+        self.log.get(seq.saturating_sub(self.cut.0)..).unwrap_or_default()
+    }
+
     pub fn append(&mut self, event: Value) -> Value {
-        let prev = self.log.last().and_then(|e| e["hash"].as_str()).map(String::from).unwrap_or_else(|| "0".repeat(64));
+        let (seq, prev) = (self.total() + 1, self.hash_of(self.total()).unwrap_or_default().to_string());
         let mut e = Map::new();
-        e.insert("seq".into(), json!(self.log.len() + 1));
+        e.insert("seq".into(), json!(seq));
         e.insert("chain".into(), json!(self.chain));
         e.insert("at".into(), json!(utc_now_z()));
         if let Value::Object(m) = event {
@@ -164,17 +196,85 @@ impl ReviewDesk {
         let h = hash_obj(&Value::Object(e.clone()));
         e.insert("hash".into(), json!(h));
         let v = Value::Object(e);
-        for (k, id) in INDEXED.iter().filter_map(|k| Some((k, v[k].as_str()?))) {
-            self.places.entry(format!("{k}:{id}")).or_default().push(self.log.len());
+        for k in index_keys(&v) {
+            self.places.entry(k).or_default().push(seq);
         }
         self.log.push(v.clone());
         v
     }
 
+    /// The store holds the first `have` entries of this chain. Those older than [`TAIL`] leave the memory; an entry that is
+    /// not stored never does. A store that lost entries which are no longer here either gets a new chain.
+    pub fn stored(&mut self, have: usize) {
+        if have < self.cut.0 {
+            return self.restart_chain(have);
+        }
+        self.saved = have.min(self.total());
+        let n = self.saved.saturating_sub(self.cut.0 + TAIL);
+        if n == 0 {
+            return;
+        }
+        let seq = self.cut.0 + n;
+        self.cut = (seq, self.hash_of(seq).unwrap_or_default().to_string());
+        for k in self.log.drain(..n).flat_map(|e| index_keys(&e).collect::<Vec<_>>()) {
+            if let Some(seqs) = self.places.get_mut(&k) {
+                seqs.retain(|s| *s > seq);
+                if seqs.is_empty() {
+                    self.places.remove(&k);
+                }
+            }
+        }
+    }
+
+    /// The entries between the first `have` and `log` are lost, so nothing can follow the stored ones. A new chain says so
+    /// in its first entry and takes the entries of `log`, each with the id it had (`was`).
+    fn restart_chain(&mut self, have: usize) {
+        let lost = self.cut.0 - have;
+        let log = std::mem::take(&mut self.log);
+        let old = std::mem::replace(&mut self.chain, new_chain());
+        self.places.clear();
+        (self.saved, self.cut, self.verified) = (0, no_entry(), Default::default());
+        self.append(json!({"type": "audit_chain_restarted", "after_chain": old, "entries_kept": have, "entries_lost": lost}));
+        self.earlier.push((old, have));
+        for mut e in log {
+            let (Some(was), Some(m)) = (entry_id(&e), e.as_object_mut()) else { continue };
+            for k in ["seq", "chain", "prev", "hash"] {
+                m.shift_remove(k);
+            }
+            m.insert("was".into(), json!({"chain": was.0, "seq": was.1, "hash": was.2}));
+            // a void entry goes on naming the entries it voids
+            for i in 0..m.get("voids").and_then(Value::as_array).map_or(0, Vec::len) {
+                if let Some((_, seq, hash)) = m["voids"][i].as_str().and_then(|h| self.moved.get(h)).cloned() {
+                    m["voids"][i] = json!(hash);
+                    m["voided_seqs"][i] = json!(seq);
+                }
+            }
+            let e = self.append(e);
+            self.moved.extend(entry_id(&e).map(|id| (was.2, id)));
+        }
+    }
+
+    /// Where the entry `id` stands now: as it is, or its copy in a later chain. None after a reset, or when it was lost.
+    pub fn standing(&self, id: &EntryId) -> Option<EntryId> {
+        let mut id = id;
+        while let Some(copy) = self.moved.get(&id.2) {
+            id = copy;
+        }
+        let (chain, seq, hash) = id;
+        let here = if *chain == self.chain { *seq <= self.cut.0 || self.hash_of(*seq) == Some(hash) }
+            else { self.earlier.iter().any(|(c, kept)| c == chain && seq <= kept) };
+        here.then(|| id.clone())
+    }
+
+    /// This log wrote the entry: it is of its chain, or of one it had before.
+    pub fn wrote(&self, e: &Value) -> bool {
+        e["chain"] == self.chain || self.earlier.iter().any(|(c, _)| e["chain"] == *c)
+    }
+
     /// The log entries that name any of `ids` ((an [`INDEXED`] field, its id)), oldest first, found by index.
     pub fn entries(&self, ids: &[(&str, &str)]) -> Vec<Value> {
         let places: BTreeSet<usize> = ids.iter().filter_map(|(k, id)| self.places.get(&format!("{k}:{id}"))).flatten().copied().collect();
-        places.into_iter().filter_map(|i| self.log.get(i)).filter(|e| names(e, ids)).cloned().collect()
+        places.into_iter().filter_map(|seq| self.log.get(seq.checked_sub(self.cut.0 + 1)?)).filter(|e| names(e, ids)).cloned().collect()
     }
 
     /// Open an alert for an assessed payment (None when the final decision is Approve).
@@ -298,26 +398,23 @@ impl ReviewDesk {
         }
     }
 
-    /// Full check of the chain from its first entry (tests, and any caller that must see an edit to an old entry).
+    /// Full check of the chain from the first entry in memory (tests, and any caller that must see an edit to an old entry).
+    /// The first one must follow the last one dropped; those are in the store, which GET /v2/audit reads and checks itself.
     pub fn verify_chain(&self) -> bool {
-        let mut prev = "0".repeat(64);
+        let mut prev = self.cut.1.clone();
         self.log.iter().all(|e| entry_ok(e, &mut prev))
     }
 
     /// The chain check of GET /v2/audit: re-hashes only the entries appended since the last successful call. The checked
-    /// prefix is remembered by its length and last hash; when the log no longer holds that hash there (a truncate, a
-    /// reset, an edit of that entry) the check starts again from the first entry. An edit inside the checked prefix is
+    /// prefix is remembered by its last seq and hash; when the log no longer holds that hash there (a truncate, a
+    /// reset, an edit of that entry) the check starts again from the first entry in memory. An edit inside the checked prefix is
     /// found by the full [`verify_chain`](Self::verify_chain).
     pub fn verify_new(&mut self) -> bool {
-        let (n, h) = &self.verified;
-        let (n, mut prev) = match n.checked_sub(1).map(|i| self.log.get(i).and_then(|e| e["hash"].as_str())) {
-            Some(Some(x)) if x == h => (*n, h.clone()),
-            _ => (0, "0".repeat(64)),
-        };
-        if !self.log[n..].iter().all(|e| entry_ok(e, &mut prev)) {
+        let (seq, mut prev) = if self.hash_of(self.verified.0) == Some(&self.verified.1) { &self.verified } else { &self.cut }.clone();
+        if !self.after(seq).iter().all(|e| entry_ok(e, &mut prev)) {
             return false;
         }
-        self.verified = (self.log.len(), prev);
+        self.verified = (self.total(), prev);
         true
     }
 
@@ -326,6 +423,24 @@ impl ReviewDesk {
         let a = self.alerts.get(alert_id)?;
         Some(evidence_pack(a, linked_alerts(a, self.alerts.values()), self.entries(&[("alert_id", alert_id)]), vec![]))
     }
+}
+
+fn new_chain() -> String {
+    format!("{:016x}", rand::random::<u64>())
+}
+
+/// What the first entry of a chain follows.
+fn no_entry() -> (usize, String) {
+    (0, "0".repeat(64))
+}
+
+pub fn entry_id(e: &Value) -> Option<EntryId> {
+    Some((e["chain"].as_str()?.into(), e["seq"].as_u64()? as usize, e["hash"].as_str()?.into()))
+}
+
+/// "field:id" for each [`INDEXED`] field of the entry.
+fn index_keys(e: &Value) -> impl Iterator<Item = String> + '_ {
+    INDEXED.iter().filter_map(|k| Some(format!("{k}:{}", e[k].as_str()?)))
 }
 
 /// The entry names one of `ids`.
@@ -438,6 +553,68 @@ mod tests {
         assert_eq!(d.verified.0, 0);
         d.append(json!({"type": "x"}));
         assert!(d.verify_new() && d.verify_chain());
+    }
+
+    fn desk_of(n: usize) -> ReviewDesk {
+        let mut d = ReviewDesk::new();
+        for i in 1..=n {
+            d.append(json!({"type": "note", "alert_id": format!("A{i}"), "case_id": "C"}));
+        }
+        d
+    }
+
+    #[test]
+    fn only_stored_entries_older_than_the_tail_leave_the_memory() {
+        let mut d = desk_of(TAIL + 5);
+        let first = d.log[0].clone();
+        d.stored(TAIL);
+        assert_eq!((d.log.len(), d.saved), (TAIL + 5, TAIL), "the tail is whole and the rest is not stored yet");
+        assert!(d.verify_new());
+        d.stored(TAIL + 3);
+        assert_eq!((d.log.len(), d.total(), d.saved), (TAIL + 2, TAIL + 5, TAIL + 3));
+        assert_eq!((d.log[0]["seq"].clone(), d.after(d.saved).len(), d.after(0).len()), (json!(4), 2, TAIL + 2));
+        assert_eq!((d.places.len(), d.places["case_id:C"].len()), (TAIL + 3, TAIL + 2), "the index shrinks with the log");
+        assert_eq!((d.entries(&[("alert_id", "A3")]).len(), d.entries(&[("alert_id", "A4")])[0]["seq"].clone()), (0, json!(4)));
+        // the chain goes on over the cut, and the first entry in memory must follow the last one dropped
+        let e = d.append(json!({"type": "x"}));
+        assert_eq!((&e["seq"], &e["prev"]), (&json!(TAIL + 6), &d.log[TAIL + 1]["hash"]));
+        assert!(d.verify_new() && d.verify_chain());
+        d.log.remove(0);
+        d.verified = Default::default();
+        assert!(!d.verify_chain() && !d.verify_new());
+        // a dropped entry still stands, and one of another log does not
+        let id = entry_id(&first).unwrap();
+        assert_eq!(d.standing(&id), Some(id.clone()));
+        assert_eq!(d.standing(&("other".into(), id.1, id.2)), None);
+    }
+
+    #[test]
+    fn a_store_that_lost_dropped_entries_gets_a_new_chain() {
+        let mut d = desk_of(TAIL + 5);
+        let voided = d.append(json!({"type": "analyst_action", "alert_id": "V"}));
+        d.append(json!({"type": "alert_action_void", "alert_id": "V", "voided_seqs": [voided["seq"]], "voids": [voided["hash"]]}));
+        let (old, kept, lost, moved) = (d.chain.clone(), entry_id(&d.log[1]).unwrap(), entry_id(&d.log[3]).unwrap(), entry_id(&voided).unwrap());
+        d.stored(TAIL + 5);
+        d.stored(5);
+        assert_eq!((&d.chain, d.saved), (&old, 5), "nothing dropped is lost: the same chain is stored again from there");
+        d.stored(2);
+        assert_ne!(d.chain, old);
+        assert_eq!((d.log.len(), d.total(), d.saved), (TAIL + 3, TAIL + 3, 0), "the new chain's first entry, then all that was in memory, to be stored");
+        let first = &d.log[0];
+        assert_eq!((&first["type"], &first["after_chain"], &first["entries_kept"], &first["entries_lost"]), (&json!("audit_chain_restarted"), &json!(old), &json!(2), &json!(3)));
+        assert_eq!((&d.log[1]["was"]["seq"], &d.log[1]["was"]["chain"], &d.log[1]["alert_id"]), (&json!(6), &json!(old), &json!("A6")));
+        assert!(d.verify_chain() && d.verify_new() && d.wrote(&voided));
+        // the void entry names the copy, and so does whoever still holds the old id
+        let of_v = d.entries(&[("alert_id", "V")]);
+        assert_eq!((&of_v[1]["voids"][0], &of_v[1]["voided_seqs"][0]), (&of_v[0]["hash"], &of_v[0]["seq"]));
+        assert_eq!((d.standing(&moved), d.standing(&kept), d.standing(&lost)), (entry_id(&of_v[0]), Some(kept.clone()), None));
+        // and once more: the copies move on
+        d.stored(d.total());
+        d.append(json!({"type": "x"}));
+        d.stored(d.total());
+        d.stored(0);
+        let of_v = d.entries(&[("alert_id", "V")]);
+        assert_eq!((d.standing(&moved), &of_v[1]["voids"][0]), (entry_id(&of_v[0]), &of_v[0]["hash"]));
     }
 
     #[test]

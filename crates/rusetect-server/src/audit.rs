@@ -3,8 +3,8 @@
 //! Each process run writes its own hash chain (`ReviewDesk::chain` is inside every hash). An entry joins the desk's log
 //! under the state lock, and the part of that log the store does not hold yet (`ReviewDesk::saved`) is the outbox:
 //! [`save`] writes it before a response goes out, [`sweep`] covers clients that left and work outside a request, and
-//! [`save_all`] a normal stop. When the store is down the entries wait in the outbox for the sweep. Memory mode and the
-//! demo store nothing and read the desk's own log.
+//! [`save_all`] a normal stop. When the store is down the entries wait in the outbox for the sweep. Of the stored entries
+//! only the newest stay in memory (`review::TAIL`). Memory mode and the demo store nothing and read the desk's own log.
 //!
 //! Keys: `audit:log` (place -> entry), `audit:n` (the last place), `audit:by` ("field:id" -> places, for the INDEXED
 //! fields), `audit:heads` (chain -> its last entry's seq and hash and the chain's number, signed). Nothing is trimmed.
@@ -47,7 +47,8 @@ end
 "#;
 
 /// KEYS log n by heads; ARGV: chain, its head, the number the head gives the chain, seq of the first entry, the entries.
-/// {0, number} when a new chain must take another number (nothing written), else {1, seq of the chain's last stored entry}.
+/// {0, number, ''} when a new chain must take another number (nothing written), else {1, seq of the chain's last stored entry, its
+/// head}. A head whose hash is not that of the entry it names is someone else's: nothing is written, and [`head_seq`] refuses it.
 /// Entries already stored are skipped, so a repeat after a lost reply adds nothing; after a gap (the store lost entries)
 /// nothing is written and the caller goes on from the seq returned. Reads come first: a key of the wrong type fails before
 /// any write. A lost audit:n never makes a new entry take the place of an old one.
@@ -56,10 +57,12 @@ local n = math.max(tonumber(redis.call('GET', KEYS[2]) or 0), redis.call('HLEN',
 local chains = redis.call('HLEN', KEYS[4])
 redis.call('HLEN', KEYS[3])
 local head = redis.call('HGET', KEYS[4], ARGV[1])
-if not head and tonumber(ARGV[3]) ~= chains + 1 then return {0, chains + 1} end
-local have, first = head and cjson.decode(head).seq or 0, tonumber(ARGV[4])
+if not head and tonumber(ARGV[3]) ~= chains + 1 then return {0, chains + 1, ''} end
+local h = head and cjson.decode(head) or {seq = 0}
+local have, first = h.seq, tonumber(ARGV[4])
 local last = first + #ARGV - 5
-if first > have + 1 or last <= have then return {1, have} end
+if first > have + 1 or last <= have then return {1, have, head or ''} end
+if head and h.hash ~= (have < first and cjson.decode(ARGV[5]).prev or cjson.decode(ARGV[5 + have - first]).hash) then return {1, have, head} end
 for i = 5 + have + 1 - first, #ARGV do
   n = n + 1
   redis.call('HSET', KEYS[1], n, ARGV[i])
@@ -70,7 +73,7 @@ for i = 5 + have + 1 - first, #ARGV do
 end
 redis.call('SET', KEYS[2], n)
 redis.call('HSET', KEYS[4], ARGV[1], ARGV[2])
-return {1, last}
+return {1, last, ARGV[2]}
 "#;
 
 /// KEYS as ADD; ARGV: place to read after, how many, this process's chain, chains whose head is wanted. In one step: the
@@ -132,7 +135,7 @@ pub(crate) fn store(s: &AppState) -> Option<Arc<Durable>> {
 
 /// Entries of this process not stored yet.
 fn unsaved(s: &AppState) -> usize {
-    store(s).map_or(0, |_| s.desk.log.len().saturating_sub(s.desk.saved))
+    store(s).map_or(0, |_| s.desk.total().saturating_sub(s.desk.saved))
 }
 
 /// For /api/health.
@@ -146,8 +149,28 @@ fn script<T: redis::FromRedisValue>(d: &Durable, body: &str, args: &[&str]) -> r
     d.with_con(|c| redis::cmd("EVAL").arg(format!("{ids}{body}")).arg(keys.len()).arg(&keys[..]).arg(args).query(c))
 }
 
-fn seq_of(head: &str) -> u64 {
-    serde_json::from_str::<Value>(head).ok().and_then(|h| h["seq"].as_u64()).unwrap_or(0)
+/// The seq of this chain's stored head ('' when there is none: 0). None when this process did not write that head: it names
+/// another hash than the entry in memory, or an entry that is no longer (or was never) there without this server's signature.
+fn head_seq(s: &AppState, head: &str) -> Option<usize> {
+    if head.is_empty() {
+        return Some(0);
+    }
+    let h: Value = serde_json::from_str(head).ok()?;
+    let seq = h["seq"].as_u64()? as usize;
+    let ours = match s.desk.hash_of(seq) {
+        Some(hash) => h["hash"] == hash,
+        // an earlier head, after a failover. Without a key it cannot be told from a forged one: a new chain starts and nothing in memory is lost
+        None => seq < s.desk.saved && h["chain"] == s.desk.chain && (s.signer.ephemeral || signed(&h, &s.signer)),
+    };
+    ours.then_some(seq)
+}
+
+/// The signature in a stored head is this server's (or an earlier key's of it).
+fn signed(head: &Value, signer: &Signer) -> bool {
+    let mut h = head.as_object().cloned().unwrap_or_default();
+    let signature = h.shift_remove("signature");
+    h.shift_remove("key_id");
+    signature.as_ref().and_then(Value::as_str).is_some_and(|s| signer.check(&Value::Object(h), s))
 }
 
 /// Store the entries that were in the outbox when the call came (another caller may have done it meanwhile), in order and
@@ -156,7 +179,7 @@ fn flush(app: &Shared) {
     let (d, target) = {
         let s = lock(&app.state);
         match store(&s) {
-            Some(d) if s.desk.saved < s.desk.log.len() => (d, s.desk.log.len()),
+            Some(d) if s.desk.saved < s.desk.total() => (d, s.desk.total()),
             _ => return,
         }
     };
@@ -171,10 +194,10 @@ fn flush(app: &Shared) {
     loop {
         let (chain, args) = {
             let s = lock(&app.state);
-            if s.desk.saved >= target.min(s.desk.log.len()) {
+            if s.desk.saved >= target.min(s.desk.total()) {
                 return;
             }
-            let batch: Vec<&Value> = s.desk.log.iter().skip(s.desk.saved).take(BATCH).collect();
+            let batch: Vec<&Value> = s.desk.after(s.desk.saved).iter().take(BATCH).collect();
             let last = batch[batch.len() - 1];
             let mut head = json!({"type": "audit_head", "chain": s.desk.chain, "no": *number, "seq": last["seq"], "hash": last["hash"]});
             // a key made up for this process proves nothing after it ends, so it signs no head
@@ -187,17 +210,26 @@ fn flush(app: &Shared) {
             args.extend(batch.iter().map(|e| e.to_string()));
             (s.desk.chain.clone(), args)
         };
-        match script::<(u64, u64)>(&d, ADD, &args.iter().map(String::as_str).collect::<Vec<_>>()) {
-            Ok((0, next)) => *number = next,
-            Ok((_, have)) => {
-                d.audit.failed.store(false, Ordering::Relaxed);
+        match script::<(u64, u64, String)>(&d, ADD, &args.iter().map(String::as_str).collect::<Vec<_>>()) {
+            Ok((0, next, _)) => *number = next,
+            Ok((_, _, head)) => {
                 let mut s = lock(&app.state);
                 if s.desk.chain == chain {
-                    if (have as usize) < s.desk.saved {
-                        eprintln!("audit log: the store lost entries of this process after {have} of {}; storing them again", s.desk.saved);
+                    let Some(have) = head_seq(&s, &head) else {
+                        if !d.audit.failed.swap(true, Ordering::Relaxed) {
+                            eprintln!("audit log not stored, kept in memory and tried again (the head of chain {chain} in the store was changed)");
+                        }
+                        return;
+                    };
+                    let (lost, saved) = (have < s.desk.saved, s.desk.saved);
+                    s.desk.stored(have);
+                    if s.desk.chain != chain {
+                        eprintln!("audit log: the store lost entries of this process after {have} of {saved}, and some are no longer in memory; chain {} follows {chain} and stores the rest", s.desk.chain);
+                    } else if lost {
+                        eprintln!("audit log: the store lost entries of this process after {have} of {saved}; storing them again");
                     }
-                    s.desk.saved = (have as usize).min(s.desk.log.len());
                 }
+                d.audit.failed.store(false, Ordering::Relaxed);
             }
             Err(e) => {
                 if !d.audit.failed.swap(true, Ordering::Relaxed) {
@@ -267,21 +299,22 @@ pub(crate) fn sweep(app: &AppRef) {
 
 /// The audit entries that name any of `ids` ((an INDEXED field, its id)), in the order stored, then this process's own
 /// that are not stored yet. `own` are ids that other processes may use for something else (an alert of /v2/assess):
-/// they are looked up in this process's log only, and the whole answer is then ordered by time.
+/// only the entries that this process wrote count, and the whole answer is then ordered by time.
 pub(crate) fn entries(app: &Shared, ids: &[(&str, &str)], own: &[(&str, &str)]) -> Result<Vec<Value>, ApiError> {
     let mut out: Vec<Value> = find(app, ids)?.into_iter().filter_map(|(_, e)| e).collect();
     if !own.is_empty() {
-        out.extend(lock(&app.state).desk.entries(own).into_iter().filter(|e| !names(e, ids)));
+        out.extend(find_own(app, own)?.into_iter().filter_map(|(_, e)| e).filter(|e| !names(e, ids)));
         out.sort_by(|a, b| a["at"].as_str().cmp(&b["at"].as_str()));
     }
     Ok(out)
 }
 
 /// The audit entries that name any of `ids` and match their own hash, and the places of those that do not (or are gone,
-/// or no longer name the id they are indexed under). Whether an entry belongs to its chain is for GET /v2/audit.
-pub(crate) fn checked(app: &Shared, ids: &[(&str, &str)]) -> Result<(Vec<Value>, Vec<u64>), ApiError> {
+/// or no longer name the id they are indexed under). Whether an entry belongs to its chain is for GET /v2/audit. `own`: as
+/// in [`entries`]; a place whose entry is gone is named whoever wrote it.
+pub(crate) fn checked(app: &Shared, ids: &[(&str, &str)], own: bool) -> Result<(Vec<Value>, Vec<u64>), ApiError> {
     let (mut good, mut refused) = (vec![], vec![]);
-    for (place, e) in find(app, ids)? {
+    for (place, e) in if own { find_own(app, ids)? } else { find(app, ids)? } {
         match e.filter(hash_ok) {
             Some(e) => good.push(e),
             None => refused.push(place),
@@ -290,9 +323,19 @@ pub(crate) fn checked(app: &Shared, ids: &[(&str, &str)]) -> Result<(Vec<Value>,
     Ok((good, refused))
 }
 
+type Found = Vec<(u64, Option<Value>)>;
+
+/// [`find`] without the entries that other processes wrote.
+fn find_own(app: &Shared, ids: &[(&str, &str)]) -> Result<Found, ApiError> {
+    let mut found = find(app, ids)?;
+    let s = lock(&app.state);
+    found.retain(|(_, e)| e.as_ref().is_none_or(|e| s.desk.wrote(e)));
+    Ok(found)
+}
+
 /// (place, entry) for each entry indexed under one of `ids`: None when it is gone, unreadable or names none of them.
 /// Place 0: an entry of this process that is not stored yet.
-fn find(app: &Shared, ids: &[(&str, &str)]) -> Result<Vec<(u64, Option<Value>)>, ApiError> {
+fn find(app: &Shared, ids: &[(&str, &str)]) -> Result<Found, ApiError> {
     let here = |entries: Vec<Value>| entries.into_iter().map(|e| (0, Some(e)));
     let (d, chain) = {
         let s = lock(&app.state);
@@ -305,8 +348,10 @@ fn find(app: &Shared, ids: &[(&str, &str)]) -> Result<Vec<(u64, Option<Value>)>,
     let args: Vec<&str> = std::iter::once(chain.as_str()).chain(by.iter().map(String::as_str)).collect();
     let (head, places, found): (String, Vec<u64>, Vec<String>) = script(&d, FIND, &args).map_err(store_err)?;
     let mut out: Vec<_> = places.into_iter().zip(found.iter().map(|e| serde_json::from_str(e).ok().filter(|e| names(e, ids)))).collect();
-    let have = seq_of(&head);
-    out.extend(here(lock(&app.state).desk.entries(ids).into_iter().filter(|e| e["seq"].as_u64() > Some(have)).collect()));
+    let s = lock(&app.state);
+    let have = head_seq(&s, &head).unwrap_or(s.desk.saved) as u64;
+    // a chain that started after the reading is not in it
+    out.extend(here(s.desk.entries(ids).into_iter().filter(|e| e["chain"] != chain || e["seq"].as_u64() > Some(have)).collect()));
     Ok(out)
 }
 
@@ -354,7 +399,7 @@ impl Check {
         if self.bad && self.read.is_some_and(|t| t.elapsed() < RECHECK) {
             // a reading from behind the last place: no entries, only where the log and this chain end
             let (n, _, _, _, own, _, _): Reply = script(d, READ, &["9000000000000000", "0", chain]).map_err(store_err)?;
-            return Ok((Seen { good: Some(false), n, have: seq_of(&own) }, self.checked));
+            return Ok((Seen { good: Some(false), n, head: own }, self.checked));
         }
         let was_bad = self.bad;
         let mut seen = self.read_on(d, signer, chain)?;
@@ -403,12 +448,12 @@ pub fn recheck_now(app: &Shared) {
     }
 }
 
-/// What one step of a [`Pass`] saw: a verdict (None: there is more to read), the last place in the store, and the seq of
-/// this process's last stored entry.
+/// What one step of a [`Pass`] saw: a verdict (None: there is more to read), the last place in the store, and the
+/// head of this process's chain.
 struct Seen {
     good: Option<bool>,
     n: u64,
-    have: u64,
+    head: String,
 }
 
 impl Pass {
@@ -433,7 +478,7 @@ impl Pass {
         let args: Vec<&str> = [at.as_str(), &count, chain].into_iter().chain(due).collect();
         let (n, stored, chains, indexed, own, found, heads): Reply = script(d, READ, &args).map_err(store_err)?;
         self.n = n;
-        let seen = |good| Ok(Seen { good, n, have: seq_of(&own) });
+        let seen = |good| Ok(Seen { good, n, head: own.clone() });
         // n < at: the store holds fewer entries than this process has read
         if n < self.at || stored != n || indexed != 1 || !found.iter().all(|e| self.take(e, known)) {
             return seen(Some(false));
@@ -469,14 +514,11 @@ impl Pass {
     /// A stored head names its chain's last entry read, and this server's key (or an earlier one of it) signed it. A
     /// server without a key of its own cannot tell, and says so (`chain_signed`).
     fn head_ok(&mut self, head: &str, signer: &Signer) -> bool {
-        let Ok(Value::Object(mut h)) = serde_json::from_str::<Value>(head) else { return false };
-        let signature = h.shift_remove("signature");
-        h.shift_remove("key_id");
-        let h = Value::Object(h);
+        let Ok(h) = serde_json::from_str::<Value>(head) else { return false };
         let (Some(chain), Some(no)) = (h["chain"].as_str(), h["no"].as_u64()) else { return false };
         self.numbers.insert(chain.to_string(), no);
         self.chains.get(chain).is_some_and(|(seq, hash)| h["seq"] == *seq && h["hash"] == *hash)
-            && (signer.ephemeral || signature.as_ref().and_then(Value::as_str).is_some_and(|s| signer.check(&h, s)))
+            && (signer.ephemeral || signed(&h, signer))
     }
 }
 
@@ -494,7 +536,7 @@ pub(crate) fn page(app: &Shared, limit: usize, before: u64) -> Result<Value, Api
     let (d, chain, saved, signer) = {
         let mut s = lock(&app.state);
         match store(&s) {
-            Some(d) => (d, s.desk.chain.clone(), s.desk.saved as u64, s.signer.clone()),
+            Some(d) => (d, s.desk.chain.clone(), s.desk.saved, s.signer.clone()),
             None => {
                 let (total, valid) = (s.desk.log.len(), s.desk.verify_new());
                 let (start, end) = bounds(total);
@@ -503,12 +545,17 @@ pub(crate) fn page(app: &Shared, limit: usize, before: u64) -> Result<Value, Api
         }
     };
     let (mut seen, checked) = lock(&d.audit.check).run(&d, &signer, &chain)?;
-    // the store no longer holds an entry of this process that it confirmed
-    if seen.have < saved {
-        seen.good = Some(false);
-    }
     // the stored entries, then this process's own that are not stored yet
-    let rest: Vec<Value> = lock(&app.state).desk.log.iter().skip(seen.have as usize).cloned().collect();
+    // shortcut: more than review::TAIL entries stored since `seen` would be missing here; take `seen` again if a process ever writes so fast
+    let rest: Vec<Value> = {
+        let s = lock(&app.state);
+        let have = if s.desk.chain == chain { head_seq(&s, &seen.head) } else { Some(0) };
+        // the store no longer holds an entry of this process that it confirmed, or holds a head that is not of this process
+        if have.is_none_or(|h| h < saved) {
+            seen.good = Some(false);
+        }
+        s.desk.after(have.unwrap_or(s.desk.saved)).to_vec()
+    };
     let total = seen.n as usize + rest.len();
     let (start, end) = bounds(total);
     let places: Vec<usize> = (start + 1..=end.min(seen.n as usize)).collect();
@@ -540,14 +587,14 @@ mod tests {
         let entries: Vec<String> = desk.log.iter().map(Value::to_string).collect();
         let add = |number: &str| {
             let args: Vec<&str> = [desk.chain.as_str(), &head, number, "1"].into_iter().chain(entries.iter().map(String::as_str)).collect();
-            script::<(u64, u64)>(&d, ADD, &args).unwrap()
+            script::<(u64, u64, String)>(&d, ADD, &args).map(|r| (r.0, r.1)).unwrap()
         };
         assert_eq!((add("7"), add("1"), add("1")), ((0, 1), (1, BATCH as u64 + 1), (1, BATCH as u64 + 1)), "a wrong number is refused, a repeat adds nothing");
         let (mut p, signer, known) = (Pass::default(), Signer::from_env(), Tips::new());
         let seen = p.advance(&d, &signer, &desk.chain, 1, &known).unwrap();
         assert_eq!((seen.good, seen.n, p.at), (None, BATCH as u64 + 1, BATCH as u64));
         let seen = p.advance(&d, &signer, &desk.chain, CATCH_UP, &known).unwrap();
-        assert_eq!((seen.good, p.at, seen.have), (Some(true), BATCH as u64 + 1, BATCH as u64 + 1));
+        assert_eq!((seen.good, p.at, seen.head), (Some(true), BATCH as u64 + 1, head.clone()));
         // the heads are sent with the last entries only, and every chain read on the way is compared then
         let read = |after: &str| script::<Reply>(&d, READ, &[after, &BATCH.to_string(), "", &desk.chain]).unwrap().6.len();
         assert_eq!((read("0"), read(&BATCH.to_string())), (0, 1));
@@ -557,13 +604,13 @@ mod tests {
         for i in 0..BATCH + 1 {
             desk.append(json!({"type": "note", "i": i}));
         }
-        script::<(u64, u64)>(&d, ADD, &args.each_ref().map(String::as_str)).unwrap();
+        script::<(u64, u64, String)>(&d, ADD, &args.each_ref().map(String::as_str)).unwrap();
         let last = desk.log.last().unwrap();
         let head = json!({"type": "audit_head", "chain": desk.chain, "no": 1, "seq": last["seq"], "hash": last["hash"]}).to_string();
         let more: Vec<String> = desk.log[BATCH + 1..].iter().map(Value::to_string).collect();
         let first = (BATCH + 2).to_string();
         let args: Vec<&str> = [desk.chain.as_str(), &head, "1", &first].into_iter().chain(more.iter().map(String::as_str)).collect();
-        script::<(u64, u64)>(&d, ADD, &args).unwrap();
+        script::<(u64, u64, String)>(&d, ADD, &args).unwrap();
         let seen = p.advance(&d, &signer, &desk.chain, CATCH_UP, &known).unwrap();
         assert_eq!((seen.good, p.at), (Some(false), seen.n), "a wrong head of a chain that ended batches ago");
     }
