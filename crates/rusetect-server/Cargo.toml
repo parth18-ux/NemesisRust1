@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 publish = false
 authors.workspace = true
+default-run = "rusetect-server"
 
 [lib]
 name = "rusetect_server"

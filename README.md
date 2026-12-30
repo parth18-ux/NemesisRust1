@@ -217,8 +217,8 @@ The Python scripts in `research/` need the packages pinned in `research/requirem
 | Balabit Mouse Dynamics Challenge | [github.com/balabit/Mouse-Dynamics-Challenge](https://github.com/balabit/Mouse-Dynamics-Challenge) |
 | PaySim | [Kaggle: ealaxi/paysim1](https://www.kaggle.com/datasets/ealaxi/paysim1) |
 
-The scripts that produced `results/`, named `ml/*.py` in the documents, are in the Python edition,
-[Nemesis1](https://github.com/parth18-ux/Nemesis1). Those that produced `research/out/` are here in `research/`.
+Scripts named `ml/*.py` in the documents are in the Python edition, [Nemesis1](https://github.com/parth18-ux/Nemesis1). The other
+programs behind `results/` and `research/out/` are in this repository.
 
 ## Deployment
 
