@@ -218,6 +218,9 @@ const NONCE_LIMIT: Duration = Duration::from_secs(1);
 /// The longest a request waits to be counted in the store, and how long the store is not asked after one that waited in vain.
 const COUNT_LIMIT: Duration = Duration::from_millis(250);
 const COUNT_REST: Duration = Duration::from_secs(5);
+/// The longest a decision waits for the test write of [`takes_writes`], and how long a failed one stands.
+const PROBE_LIMIT: Duration = Duration::from_secs(1);
+const PROBE_REST: Duration = Duration::from_secs(1);
 /// Add ARGV[1] to the count KEYS[1], which ends ARGV[2] seconds after its first request.
 const COUNT: &str = "local n = redis.call('INCRBY', KEYS[1], ARGV[1]) \
     if n == tonumber(ARGV[1]) then redis.call('EXPIRE', KEYS[1], ARGV[2]) end return n";
@@ -255,6 +258,8 @@ pub struct Durable {
     counting: tokio::sync::Semaphore,
     /// no request is counted here before this time: the last one waited in vain
     count_rest: Mutex<Option<Instant>>,
+    /// when the last test write ended and whether it succeeded; held during the write, so that requests share one
+    probe: tokio::sync::Mutex<Option<(Instant, bool)>>,
 }
 
 /// Thin rows of every live alert at the cached revision and its write marker.
@@ -306,7 +311,7 @@ impl Durable {
                   reachable: AtomicU8::new(0), eng: OnceLock::new(), stripes: std::array::from_fn(|_| Mutex::new(())),
                   ledger_order: Mutex::new(()), alert_io: RwLock::new(()), fault: AtomicU8::new(0),
                   indexed_alerts, listing: Mutex::new(Listing::default()), audit: Default::default(),
-                  counting: tokio::sync::Semaphore::new(size), count_rest: Mutex::new(None) }
+                  counting: tokio::sync::Semaphore::new(size), count_rest: Mutex::new(None), probe: Default::default() }
     }
 
     /// Test hook: make the next commit fail as `fault` describes (see the field).
@@ -585,6 +590,25 @@ pub(crate) async fn shared_count(d: &Arc<Durable>, client: &str, cost: usize) ->
     }).await.ok().flatten();
     *lock(&d.count_rest) = n.is_none().then(|| Instant::now() + COUNT_REST);
     n
+}
+
+/// Does the store take a write now? One small write: a store that is down, hangs, is full or is a read-only replica does
+/// not. Requests that come together share one write, and for PROBE_REST after a failed one all are refused at once.
+pub(crate) async fn takes_writes(d: &Arc<Durable>) -> bool {
+    let came = Instant::now();
+    let mut last = d.probe.lock().await;
+    if let Some((at, ok)) = *last {
+        if at >= came || (!ok && at.elapsed() < PROBE_REST) {
+            return ok;
+        }
+    }
+    let (d2, key) = (d.clone(), d.prefixed("probe"));
+    let write = tokio::task::spawn_blocking(move || d2.run_within(PROBE_LIMIT, true, |st| {
+        redis::cmd("SET").arg(&key).arg(1).arg("EX").arg(RATE_WINDOW_S).query::<()>(&mut st.con)
+    }));
+    let ok = matches!(tokio::time::timeout(PROBE_LIMIT, write).await, Ok(Ok(Ok(()))));
+    *last = Some((Instant::now(), ok));
+    ok
 }
 
 #[derive(Default)]

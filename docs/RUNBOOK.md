@@ -35,6 +35,15 @@ with a count in each instance. Each request tries to reconnect, so recovery need
 `redis_outage_fails_closed_and_recovers` and, with concurrent senders, `concurrent_outage_fails_closed`
 (`crates/rusetect-server/tests/live.rs`).
 
+**Logins and direct scoring stop too.** `/api/v2/authenticate`, `/challenge/verify`, `/identity/check`, `/payment`, `/assess`,
+`/payments/batch`, `/payments/confirm` and `/alerts/{id}/reverify` work from the memory of the instance, but answer only when Redis
+has just taken a write. Normally the write is the request count. When that was not possible, the server makes one test write and waits
+one second at most. When it fails, the answer is `503` with `Retry-After`, and so are all others in the next second. So these routes
+refuse when Redis is down, hangs, is full or is a read-only replica (`NEED_STORE`, `lib.rs`; `takes_writes`, `live.rs`; test
+`no_route_decides_on_a_payment_or_a_login_unless_the_store_takes_writes`). A demo server with Redis does the same. A server without
+Redis is not affected. The check is made at the start of a request, and for a batch when its turn comes: a batch that has started is
+scored to its end. `ready` in `/api/health` can stay `true` while Redis hangs or refuses writes, so also watch for these `503` answers.
+
 Steps:
 1. Confirm: `curl -sS https://<project>.vercel.app/api/health` and `redis-cli -u "$KV_URL" PING`.
 2. Check the Upstash status page and the database in the Upstash console (region, paused, deleted).
@@ -44,6 +53,35 @@ Steps:
    are lost with the process. They are stored within a second after Redis answers (`docs/live.md`, "The audit log").
 6. Do not unset `KV_URL` to "fix" it: the service would then accept events into one instance's memory and lose them on
    a cold start.
+
+A server without traffic does not notice that Redis is gone: `ready` stays `true` until its next Redis command. So do not trust
+`/api/health` alone on a quiet server. Read `GET /api/v2/live` with an API key first, then read `/api/health`.
+
+### Failover to a replica (self-hosted)
+
+Use this when the primary does not come back and you have a replica. Rehearsed on one machine with local Redis: promotion, restart,
+sending again and the checks. Steps 1 and 10 were not rehearsed. With Upstash the provider does the failover, and that was not
+rehearsed either.
+
+1. Make sure that the old primary is stopped and cannot start again by itself. Two primaries would each take payments.
+2. If the old server still runs, read `GET /api/health`. `audit.unsaved` above 0 means that its last audit entries wait in its
+   memory. They are lost when you stop it, because its Redis is gone. Write the number in the incident log.
+3. Promote the replica: `redis-cli -h <replica> REPLICAOF NO ONE`. Check that `redis-cli -h <replica> INFO replication` says
+   `role:master`.
+4. Stop every server instance, set `REDIS_URL` to the replica, and start them. With entries waiting (step 2) a server takes a few
+   seconds to stop, because it tries to store them.
+5. Check that `/api/health` says `"ready": true` and `"store": {"reachable": true}`.
+6. Let the senders send their waiting payments. Then ask each sender to send **every** payment again from some minutes before the
+   failure, also the ones that were answered, with the same `event_id` and a new signature. Replication is asynchronous: the
+   replica can miss payments that the server had already answered. A payment that the replica has is answered from the store and not
+   scored again. A missing one is scored once and stored. A `409` means that an unfinished claim was copied to the replica: the
+   sender tries again after `Retry-After`.
+7. A missing payment that is sent again can get another risk or another alert number than in its first answer. The new answer is
+   the valid one. Tell the bank if it had already used the first one.
+8. Sending again does not bring back analyst actions. Ask the analysts to check their last reviews, triage and cases, and to do the
+   missing ones again.
+9. Compare `total` of `GET /api/v2/audit` with your last note. `chain_valid: true` does not show that the newest entries are missing.
+10. Set up a new replica for the promoted Redis. Start the old primary only as a replica of it.
 
 ## 2. Redis full or over quota (Upstash free tier)
 
@@ -130,6 +168,24 @@ Steps:
 5. Redis needs no rollback: keys are compatible across these versions. If a release changed key layouts, its entry in
    `docs/decision.md` says so.
 
+### Rollback of a self-hosted server
+
+Rehearsed on one machine, from the current build to one from before PR #89 and back.
+
+1. Keep the binary of the last good release and its commit. Do not change the settings or the keys between the two.
+2. Before the switch, note `commit` in `/api/health`, and `total` and `chain_valid` of `GET /api/v2/audit`.
+3. Stop the running server with a normal stop signal (`SIGTERM`), so that it stores its waiting audit entries. Start the older
+   binary with the same `REDIS_URL`, prefix and secrets.
+4. Check `/api/health`: `ready` is `true` and `commit` is the older commit.
+5. Check that an earlier alert, its analyst actions and a case are there. Send one earlier payment again: the answer has the header
+   `Idempotent-Replayed: true`.
+6. If the older build is from before PR #89 (merge `19a68fb`), it has no stored audit log. It shows only the entries of its own
+   process, its new evidence packs have no audit entries of earlier actions, and what it writes to its audit log is gone when it
+   stops. The entries that are already in Redis stay there. Save all pages of `GET /api/v2/audit` before you stop this older build.
+   The alerts, reviews and cases themselves are in Redis and are kept.
+7. When you go forward again, the newer build shows the stored audit log with `chain_valid: true`. It does not contain, and does not
+   report as missing, the entries that the older build wrote.
+
 ### Indexed Redis alert pages
 
 With Redis configured, `GET /api/v2/alerts` (every call returns one page) reads the authoritative alert hash by default. This preserves
@@ -143,6 +199,20 @@ visibility of updates from older writers during a rolling deployment. Indexed st
 3. Before reintroducing an older writer, redeploy every indexed reader with the flag unset or set to `0` and drain
    the indexed instances. Keep the Redis alert hash and metadata. If restoring alert data from backup, restore
    `live:alerts`, `live:alerts_rev`, `live:alerts_n` and `live:alerts_history` together from the same snapshot.
+
+To turn the index off again, set the flag to `0` and restart the readers. Nothing in Redis has to change. Alerts and reviews made
+while it was off are in the list when it is on again.
+
+### What was rehearsed
+
+`tools/recovery_rehearsal.py` runs three drills with release binaries and local Redis servers: deployment and rollback, the
+index on, off and on again, and the failover to a replica (once with a working replication link, once with a cut one). The third also
+asks the routes with a Redis that hangs, is full or is a read-only replica. Every check
+and time is in [recovery_rehearsal.json](../results/recovery_rehearsal.json); how to run it is at the top of the script. Self-test:
+`python3 -B tools/test_recovery_rehearsal.py`.
+
+Not rehearsed: `vercel rollback`, Upstash, a staging environment, two builds running at the same time, and automatic failover (Sentinel).
+The times in the file are from one machine and leave out the time that people need. They are not an RPO or RTO.
 
 ### Audit log in backup and restore
 

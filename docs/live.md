@@ -349,7 +349,8 @@ full page, the API rebuilds the response from one authoritative snapshot.
   and `concurrent_outage_fails_closed` cover Redis down for every instance). It checks one stored decision per event,
   every `2xx` stored as answered, every `503` absent until retried, stored analyst actions equal to the ledger entries
   that stand across both instances, both chains valid with voided entries kept, and evidence pack signatures valid.
-  Not covered: Redis replica or Sentinel failover (production Redis is provisioned by its owner), a partition while an
+  A failover to a replica is rehearsed by `tools/recovery_rehearsal.py` (`docs/RUNBOOK.md`, sections 1 and 5).
+  Not covered: Sentinel or managed failover (production Redis is provisioned by its owner), a partition while an
   ingest holds its claim (covered by the claim expiry above). The audit log over a restart, an outage, a lost reply and
   a changed store has its own tests in the same file (`the_audit_log_survives_a_restart_and_is_shared_by_every_instance`
   and the audit tests after it, with a Redis that never answers, a stop signal and a failover), and `tools/standalone_restore.py` checks it over a restore.
@@ -358,6 +359,12 @@ full page, the API rebuilds the response from one authoritative snapshot.
   per client, over all instances with Redis. When Redis is down or slow, each instance uses its own count.
 - With Redis an analyst action needs Redis to check its `X-Nonce`. When Redis does not answer within a second (`NONCE_LIMIT`), the action
   is refused with `503`, also an action that needs nothing else from Redis. Reads go on.
+- With Redis, `/payment`, `/assess`, `/payments/batch`, `/payments/confirm`, `/authenticate`, `/challenge/verify`, `/identity/check` and
+  `/alerts/{id}/reverify` answer only when Redis has just taken a write, although they read only the memory of the instance. The request
+  count is that write; when it fails or was skipped, one test write (key `probe`) follows, with a limit of one second
+  (`PROBE_LIMIT`). When it fails they answer `503`: Redis down, hung, full or a read-only replica. This holds for a demo with Redis too. The
+  payee, sanctions and consortium checks go on: they do not decide. So does `/alerts/{id}/customer`; its audit entry waits in memory and is lost
+  if the process ends before Redis is back.
 - A batch upload (`POST /api/v2/payments/batch`) lets other requests in while it runs, but many senders at once get fewer events
   through than without it (`webhook_50_senders` in `results/security_repro.json`). Send large batches when few events arrive. Payments of others can enter account history
   between two payments of the batch. The batch itself is still all or nothing: once it has started, it is scored to its end.

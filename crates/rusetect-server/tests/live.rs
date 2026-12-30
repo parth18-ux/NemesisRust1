@@ -530,6 +530,67 @@ async fn redis_outage_fails_closed_and_recovers() {
     assert_eq!(get(&app, "/api/health").await["ready"], true);
 }
 
+/// The routes that decide from this instance's memory answer 503 with Retry-After, no decision, whenever the store takes no
+/// write: dead, hung, full or a read-only replica. No other request notices the fault first. They answer again afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_route_decides_on_a_payment_or_a_login_unless_the_store_takes_writes() {
+    let Some(mut r) = redis_server() else { return };
+    std::env::set_var("RUSETECT_RATE_LIMIT", "1000000");
+    let mut state = rusetect_server::AppState::load();
+    state.live = rusetect_server::live::Live::redis(&r.1, "nd:").unwrap();
+    let app = rusetect_server::build_app(std::sync::Arc::new(rusetect_server::Shared::new(state)));
+    let mut pay = event("unused", "ND1");
+    pay.as_object_mut().unwrap().remove("event_id");
+    let routes = [("/api/v2/payment", pay.clone()), ("/api/v2/assess", pay.clone()), ("/api/v2/payments/batch", json!([pay])),
+                  ("/api/v2/authenticate", auth(1.767e9, 600.0)), ("/api/v2/challenge/verify", json!({"decision_id": "none", "passed": true})),
+                  ("/api/v2/payments/confirm", json!({"account": "none", "pin": "2468"})), ("/api/v2/identity/check", json!({})),
+                  ("/api/v2/alerts/none/reverify", json!({}))];
+    let ask = |path: &'static str, body: Value| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder().method("POST").uri(path).header("content-type", "application/json").body(Body::from(body.to_string())).unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            (resp.status(), resp.headers().contains_key("retry-after"))
+        }
+    };
+    let up = |path: &str| if path.ends_with("verify") { StatusCode::NOT_FOUND } else { StatusCode::OK }; // no such challenge or alert
+    let (url, pid) = (r.1.clone(), r.0.id().to_string());
+    let redis = |args: &[&str]| {
+        let mut c = redis::cmd(args[0]);
+        args[1..].iter().for_each(|a| { c.arg(*a); });
+        c.query::<()>(&mut redis::Client::open(url.as_str()).unwrap().get_connection().unwrap()).unwrap()
+    };
+    let signal = |s: &str| assert!(Command::new("kill").args([s, &pid]).status().unwrap().success());
+    for fault in ["full", "read-only", "hung", "dead"] {
+        for (path, body) in &routes {
+            assert_eq!(ask(path, body.clone()).await.0, up(path), "{path} before the store is {fault}");
+        }
+        match fault {
+            "full" => redis(&["CONFIG", "SET", "maxmemory", "1"]),
+            "read-only" => redis(&["REPLICAOF", "127.0.0.1", "1"]),
+            "hung" => signal("-STOP"),
+            _ => { r.0.kill().unwrap(); r.0.wait().unwrap(); }
+        }
+        // one after the other, then all at once, five times over
+        for (path, body) in &routes {
+            assert_eq!(ask(path, body.clone()).await, (StatusCode::SERVICE_UNAVAILABLE, true), "{path} with the store {fault}");
+        }
+        let t = std::time::Instant::now();
+        let burst: Vec<_> = (0..5).flat_map(|_| routes.iter()).map(|(path, body)| tokio::spawn(ask(path, body.clone()))).collect();
+        for b in burst {
+            assert_eq!(b.await.unwrap().0, StatusCode::SERVICE_UNAVAILABLE, "a burst with the store {fault}");
+        }
+        assert!(t.elapsed().as_secs_f64() < 3.0, "requests do not wait one after the other: {:?} with the store {fault}", t.elapsed());
+        match fault {
+            "full" => redis(&["CONFIG", "SET", "maxmemory", "0"]),
+            "read-only" => redis(&["REPLICAOF", "NO", "ONE"]),
+            "hung" => signal("-CONT"),
+            _ => {}
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await; // a failed test write stands for a second
+    }
+}
+
 /// An event_id another request is still processing: 409 with Retry-After of the claim's lifetime, and nothing written.
 #[tokio::test]
 async fn a_claimed_event_is_a_409_with_retry_after() {
@@ -2004,13 +2065,18 @@ async fn a_stop_signal_stores_the_entries_that_wait() {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert!(up, "the server started");
-        ln.set(2);
         let payment = json!({"timestamp": "2022-09-09 10:00", "from_bank": "070", "from_account": "ST1", "to_bank": "011", "to_account": "ST2",
                              "amount_paid": 9300, "payment_format": "ACH", "consent": true, "message": "The finance office has revised the vendor details. Please remit the balance to the replacement beneficiary ahead of the afternoon cutoff. Call 9876543210 or pay vendor.new@ybl."});
-        let q = http.post(format!("{base}/v2/assess")).header("x-analyst-key", "analyst-key-0123456789").json(&payment).send().await.unwrap();
+        let post = |path: String, body: Value| http.post(format!("{base}{path}")).header("x-analyst-key", "analyst-key-0123456789").json(&body).send();
+        let alert = post("/v2/assess".into(), payment).await.unwrap().json::<Value>().await.unwrap();
+        let aid = alert["alert_id"].as_str().expect("the assessment opened an alert").to_string();
+        assert_eq!(health().await.unwrap()["audit"]["unsaved"], 0);
+        let stored: u64 = redis::cmd("HLEN").arg(format!("{prefix}audit:log")).query(&mut con).unwrap();
+        ln.set(2);
+        let q = post(format!("/v2/alerts/{aid}/customer"), json!({"answer": "stop"})).await.unwrap();
         assert_eq!(q.status(), 200, "{}", q.text().await.unwrap());
         let waiting = health().await.unwrap()["audit"]["unsaved"].as_u64().unwrap();
-        assert!(waiting > 0, "the assessment opened an alert");
+        assert!(waiting > 0, "the customer's answer has an entry");
         // the store answers again only after the first try of the stopping server
         tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(700)).await; ln.set(0); });
         assert!(Command::new("kill").args([&format!("-{signal}"), &server.id().to_string()]).status().unwrap().success());
@@ -2022,7 +2088,7 @@ async fn a_stop_signal_stores_the_entries_that_wait() {
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        assert_eq!(redis::cmd("HLEN").arg(format!("{prefix}audit:log")).query::<u64>(&mut con).unwrap(), waiting, "SIG{signal}");
+        assert_eq!(redis::cmd("HLEN").arg(format!("{prefix}audit:log")).query::<u64>(&mut con).unwrap(), stored + waiting, "SIG{signal}");
     }
 }
 

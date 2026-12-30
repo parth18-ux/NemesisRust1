@@ -63,7 +63,7 @@ use rusetect::payment::{read_demo_rows, DemoRow, Payment};
 use rusetect::pyfmt::{dumps, jf, py_round, RESPONSE_STYLE};
 use rusetect::review::{ReviewDesk, ReviewError};
 use rusetect::scam_text::MessageModel;
-use rusetect::security::{allowed, analyst_for, gate, nonce_ok, parse_public_keys, NonceCache, RateLimiter, Signer, KEYS, PREVIOUS_KEYS, PUBLIC_API};
+use rusetect::security::{allowed, analyst_for, gate, nonce_ok, parse_public_keys, route_is, NonceCache, RateLimiter, Signer, KEYS, PREVIOUS_KEYS, PUBLIC_API};
 use rusetect::session_signals::{assess_session, identity_check};
 use rusetect::{paths, Engine};
 use serde_json::{json, Map, Value};
@@ -811,6 +811,16 @@ fn rate_key(client: String) -> String {
     }
 }
 
+/// Routes that decide on a payment or a login, or verify an alert again, from this instance's memory. With Redis they answer only
+/// when it has just taken a write, so none says approved while the webhook, which needs Redis, fails closed. The batch
+/// upload asks when its turn comes (`v2_batch`).
+const NEED_STORE: [&str; 7] = ["/v2/payment", "/v2/assess", "/v2/payments/confirm", "/v2/authenticate", "/v2/challenge/verify",
+                               "/v2/identity/check", "/v2/alerts/*/reverify"];
+
+fn no_decision() -> ApiError {
+    ApiError::new(503, "durable store unavailable: no decision was made, retry")
+}
+
 /// Requests per 10 s per client on every /api method (GETs such as /v2/consortium and /v2/audit do work that grows
 /// with stored state). This instance's own count comes first; with Redis the client's requests to every instance count
 /// too, unless Redis is down or slow. The webhook has a count of its own in this instance. It never asks Redis, and neither
@@ -833,8 +843,15 @@ async fn rate_limit(State(app): State<AppRef>, req: Request, next: Next) -> Resp
             let key = req.headers().get("x-analyst-key").and_then(|v| v.to_str().ok());
             let known = path.strip_prefix("/api").is_some_and(|p| !PUBLIC_API.contains(&p) && gate(&KEYS, req.method().as_str(), p, key).is_ok());
             match &app.store {
-                // as `allow`: a client with room left gets one through, however much it costs
-                Some(d) if ok && known => live::shared_count(d, &client, cost).await.is_none_or(|n| n < limit + cost),
+                Some(d) if ok && known => {
+                    // the count is a write: when it succeeds the store takes writes, and nothing more is asked
+                    let n = live::shared_count(d, &client, cost).await;
+                    if n.is_none() && path.strip_prefix("/api").is_some_and(|p| NEED_STORE.iter().any(|r| route_is(p, r))) && !live::takes_writes(d).await {
+                        return no_decision().into_response();
+                    }
+                    // as `allow`: a client with room left gets one through, however much it costs
+                    n.is_none_or(|n| n < limit + cost)
+                }
                 _ => ok,
             }
         };
@@ -1781,6 +1798,10 @@ async fn v2_batch(State(app): State<AppRef>, b: Bytes) -> ApiResult {
     let _place = BATCHES.try_acquire_many(b.len() as u32).map_err(|_| ApiError::new(503, "too many batches are waiting; nothing was scored, retry"))?;
     let pays = batch_payments(b)?;
     blocking_with_limit(&COSTLY, move || {
+        // asked now, not when the request came: a batch can wait long for its turn
+        if app.store.as_ref().is_some_and(|d| !tokio::runtime::Handle::current().block_on(live::takes_writes(d))) {
+            return Err(no_decision());
+        }
         // all or nothing: refuse up front rather than fail half way (a retry would then count the first half twice), so
         // accounts that others add meanwhile can take the total past the cap by at most this batch's own
         if app.state.lock().unwrap_or_else(|p| p.into_inner()).need_engine()?.n_accounts() + 2 * pays.len() > *MAX_ACCOUNTS {

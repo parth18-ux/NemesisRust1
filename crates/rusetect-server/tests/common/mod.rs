@@ -24,12 +24,12 @@ pub fn redis_server() -> Option<(Child, String)> {
 
 /// Wait until this very process answers on `url`; false when it stops first, for example because the port was taken.
 /// An open connection proves nothing: a process that another test starts holds a copy of the listener that chose the
-/// port for a few milliseconds, accepts, and then resets the connection.
+/// port for a few milliseconds, accepts, and then resets the connection. While it loads saved data it answers INFO only.
 pub fn answers(child: &mut Child, url: &str) -> bool {
     let me = format!("process_id:{}\r\n", child.id());
     for _ in 0..200 {
-        let info = redis::Client::open(url).and_then(|c| c.get_connection()).and_then(|mut c| redis::cmd("INFO").arg("server").query::<String>(&mut c));
-        if info.is_ok_and(|i| i.contains(&me)) {
+        let info = redis::Client::open(url).and_then(|c| c.get_connection()).and_then(|mut c| redis::cmd("INFO").query::<String>(&mut c));
+        if info.is_ok_and(|i| i.contains(&me) && i.contains("\nloading:0")) {
             return true;
         }
         if child.try_wait().unwrap().is_some() {

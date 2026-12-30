@@ -68,7 +68,7 @@ def store(port, directory, persistence):
     ]
     with process(command, directory / "redis.log") as child:
         ready(child, lambda: redis(port, "PING") == "PONG", "Redis")
-        yield
+        yield child
 
 
 def call(base, path, *, key=None, body=None, nonce=None, expected=200):
@@ -102,8 +102,8 @@ def require(condition, message):
 def app(binary, port, directory, keys):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith("RUSETECT_") and key not in ("KV_URL", "VERCEL")}
-    env.update(keys, REDIS_URL=f"redis://127.0.0.1:{port}/0", RUSETECT_REDIS_PREFIX="restore:",
-               RUSETECT_ROOT=ROOT, RUSETECT_RATE_LIMIT="1000000", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    env.update({"RUSETECT_ROOT": ROOT, **keys}, REDIS_URL=f"redis://127.0.0.1:{port}/0", RUSETECT_REDIS_PREFIX="restore:",
+               RUSETECT_RATE_LIMIT="1000000", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
     app_port = free_port()
     base = f"http://127.0.0.1:{app_port}"
     with process([binary, "--host", "127.0.0.1", "--port", str(app_port)], directory / "app.log", env) as child:

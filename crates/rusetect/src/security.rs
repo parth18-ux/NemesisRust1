@@ -98,7 +98,7 @@ const REVIEW_ROUTES: [&str; 5] = ["/v2/alerts/*/review", "/v2/consortium/publish
                                   "/v2/investigations/*/actions"];
 
 /// `path` against a pattern whose `*` segments stand for one path parameter (an alert id).
-fn route_is(path: &str, pattern: &str) -> bool {
+pub fn route_is(path: &str, pattern: &str) -> bool {
     let (mut a, mut b) = (path.split('/'), pattern.split('/'));
     loop {
         match (a.next(), b.next()) {
