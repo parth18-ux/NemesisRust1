@@ -1,11 +1,11 @@
 //! Replays research/pramaan/reference.py output through the Rust port and compares it with PRAMAAN's Python engine.
 //!     cargo run --release -p rusetect --example pramaan_parity -- <reference.jsonl>
-use rusetect::{paths, pramaan};
+use rusetect::{account_takeover, paths};
 use std::io::BufRead;
 
 fn main() -> anyhow::Result<()> {
     let path = std::env::args().nth(1).expect("reference.jsonl");
-    let mut eng = pramaan::AuthEngine::new(pramaan::AuthModel::load(&paths::models_dir())?.expect("auth model"));
+    let mut eng = account_takeover::AuthEngine::new(account_takeover::AuthModel::load(&paths::models_dir())?.expect("auth model"));
     let (mut n, mut dec, mut ch, mut rule, mut reasons, mut feat, mut fin, mut max_risk) = (0, 0, 0, 0, 0, 0, 0, 0f64);
     for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
         let v: serde_json::Value = serde_json::from_str(&line?)?;

@@ -69,7 +69,7 @@ pipeline; the Rust port serves the same models, so the live path reproduces them
 | Payment models | IBM AMLworld HI-Small, every payment streamed through the live engine, last 20% of time as test | PR-AUC 0.711, ROC-AUC 0.985 |
 | Payment models, served hardened risk (pooled format-free second opinion) | HI-Small test, same protocol ([research/out/served_eval.json](research/out/served_eval.json)) | PR-AUC 0.720 (cascade 0.710; the difference is within noise); block band at the design budget: 63.5% recall, 83.8% precision; PR-AUC 0.687 when every laundering payment switches format (cascade alone: 0.004) |
 | Payment models, lower laundering rate | IBM AMLworld LI-Small, same protocol | PR-AUC 0.345, ROC-AUC 0.967 |
-| Account takeover (PRAMAAN layer) | PRAMAAN's simulated logins and payments, 796 attack requests ([research/out/pramaan_eval.json](research/out/pramaan_eval.json)) | 96.4% of attack requests stopped against 77.0% for the identity rule, 3.8% of genuine requests challenged; simulated traffic, assumed challenge efficacies |
+| Account-takeover check | Simulated logins and payments from PRAMAAN, the project it is ported from, 796 attack requests ([research/out/pramaan_eval.json](research/out/pramaan_eval.json)) | 96.4% of attack requests stopped against 77.0% for the identity rule, 3.8% of genuine requests challenged; simulated traffic, assumed challenge efficacies |
 | Sanctions screening (v2 served) | 40 fictitious test entities until the real OFAC list is loaded; fresh list and name variants ([research/out/sanctions_eval_v2.json](research/out/sanctions_eval_v2.json)) | fresh test recall 0.985, precision 1.000 (258 of 262 listed names found, 0 false hits); first test set recall 0.981 |
 | Payee name check (v1 served) | Synthetic people and businesses, entered name against account name ([research/out/payee_check_eval.json](research/out/payee_check_eval.json)) | test match precision 1.000 on 866 pairs; same payee given match or close match 98.0%; 20.9% of different payees given close match |
 | Account opening | Feedzai BAF Base and Variants I to V, months 6 to 7 | mean ROC-AUC 0.888 over six populations; false alarm parity between age groups 0.93 on Base |
@@ -272,6 +272,9 @@ Datasets by IBM Research (AMLworld, Altman et al., NeurIPS 2023), Feedzai (Bank 
 2022), Aalto University (Dhakal, Feit, Kristensson and Oulasvirta, "Observations on Typing from 136 Million
 Keystrokes", CHI 2018), Balabit (Mouse Dynamics Challenge) and Lopez-Rojas, Elmir and Axelsson (PaySim, 2016).
 
+The account-takeover check is ported from PRAMAAN by Team CaffeineEaters (MIT): [third-party notices](THIRD_PARTY_NOTICES.md).
+
 ## Copyright
 
-Copyright © Parth Sharma. All rights reserved. No licence is granted.
+Copyright © Parth Sharma. All rights reserved. No licence is granted, except for the parts named in the
+[third-party notices](THIRD_PARTY_NOTICES.md), which keep their own licence.

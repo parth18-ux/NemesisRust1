@@ -320,10 +320,10 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
                   format!("Message model on the message sent with alert {}: band \"{}\"{}.", a.id, py_str(&m["band"]),
                           m["workflow"].as_str().map(|w| format!(", workflow \"{w}\"")).unwrap_or_default()), vec![s_alert(&a.id), a.pack()]);
         }
-        let pr = &a.rec["pramaan"];
+        let pr = &a.rec["account_takeover"];
         if pr["decision"].is_string() {
-            d.say("signals", "model_output", "model.pramaan",
-                  format!("PRAMAAN account-takeover model on event {}: \"{}\" (risk score {}){}.", a.txn, py_str(&pr["decision"]), py_str(&pr["risk_score"]),
+            d.say("signals", "model_output", "model.account_takeover",
+                  format!("Account-takeover check on event {}: \"{}\" (risk score {}){}.", a.txn, py_str(&pr["decision"]), py_str(&pr["risk_score"]),
                           if pr["raised"] == true { "; it raised the decision" } else { "" }), a.both().to_vec());
         }
     }
@@ -381,7 +381,7 @@ pub fn build(case: &Value, alerts: &[Value], campaigns: &[Value]) -> Value {
     let lure = fired(&|a| a.context_reasons().iter().any(|r| r.starts_with("message cue:")));
     d.say("signals", "interpretation", "interp.lure",
           "The message cues are consistent with a social-engineering lure sent before the payment; whether the customer acted on it is not recorded.".into(), lure.clone());
-    let ato = fired(&|a| a.rec["pramaan"]["decision"].as_str().is_some_and(|x| x != "allow") || a.context_reasons().iter().any(|r| r.starts_with("session:")));
+    let ato = fired(&|a| a.rec["account_takeover"]["decision"].as_str().is_some_and(|x| x != "allow") || a.context_reasons().iter().any(|r| r.starts_with("session:")));
     d.say("signals", "interpretation", "interp.takeover",
           "The session and account-takeover signals are consistent with someone other than the customer controlling the session; they are not proof of it.".into(), ato.clone());
     d.say("signals", "interpretation", "interp.cycle",

@@ -1171,15 +1171,15 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     await page.goto(BASE + "/app#/transactions/" + id);
     await page.waitForSelector(".risk-box");
     const facts = async () => Object.fromEntries(await page.locator(".txd dl.kv").first().evaluate((dl) => [...dl.querySelectorAll("dt")].map((d) => [d.textContent, d.nextElementSibling.textContent])));
-    for (const k of ["Received", "Payment model decision", "Context band", "PRAMAAN identity check"]) assert((await facts())[k] === "not available", k);
+    for (const k of ["Received", "Payment model decision", "Context band", "Account-takeover check"]) assert((await facts())[k] === "not available", k);
     // a demo server refuses the signed webhook, so the live fields are added to a stored answer
-    const mock = async (route) => { const r = await route.fetch(), j = await r.json(); Object.assign(j.transaction, {received_at: "2026-01-01T00:00:00Z", payment_decision: "Approve", context_band: "high", pramaan: {decision: "challenge", decision_id: "d1", risk_score: 0.5, raised: true}}); await route.fulfill({response: r, json: j}); };
+    const mock = async (route) => { const r = await route.fetch(), j = await r.json(); Object.assign(j.transaction, {received_at: "2026-01-01T00:00:00Z", payment_decision: "Approve", context_band: "high", account_takeover: {decision: "challenge", decision_id: "d1", risk_score: 0.5, raised: true}}); await route.fulfill({response: r, json: j}); };
     await page.route("**/api/v2/transactions/" + id, mock);
     try {
       await page.reload();
       await page.waitForSelector(".risk-box");
       const f = await facts();
-      assert(f["Received"] === "2026-01-01T00:00:00Z" && f["Payment model decision"] === "Approve" && f["Context band"] === "high" && /challenge.*0\.500.*raised/.test(f["PRAMAAN identity check"]), JSON.stringify(f));
+      assert(f["Received"] === "2026-01-01T00:00:00Z" && f["Payment model decision"] === "Approve" && f["Context band"] === "high" && /challenge.*0\.500.*raised/.test(f["Account-takeover check"]), JSON.stringify(f));
     } finally { await page.unroute("**/api/v2/transactions/" + id, mock); }
   });
 
@@ -2426,16 +2426,16 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await art.locator(".line").count() === 1 && await art.locator(".line circle").count() >= 4, "the line grows while typing");
     await page.click("#bh-reset");
   });
-  await check("behaviour: PRAMAAN, identity and duress show the endpoints' outcomes", async () => {
+  await check("behaviour: account-takeover check, identity and duress show the endpoints' outcomes", async () => {
     await page.click('[data-preset="swap"]');
     const [resp] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/authenticate")), page.click("#bh-pf button[type=submit]")]);
     const r = await resp.json();
-    await page.waitForSelector("[data-pramaan]");
-    assert(r.decision !== "allow" && r.challenge_type !== "sms_otp" && await page.getAttribute("[data-pramaan]", "data-pramaan") === r.decision, JSON.stringify(r).slice(0, 200));
+    await page.waitForSelector("[data-takeover]");
+    assert(r.decision !== "allow" && r.challenge_type !== "sms_otp" && await page.getAttribute("[data-takeover]", "data-takeover") === r.decision, JSON.stringify(r).slice(0, 200));
     assert((await page.textContent("#bh-pout")).includes(r.model_version), "model version");
     if (r.decision === "challenge") {
       await page.click('[data-ch][data-pass="0"]');
-      await page.waitForSelector('[data-pramaan="block"]');
+      await page.waitForSelector('[data-takeover="block"]');
     }
     await page.click("#bh-if button");
     await page.waitForSelector('[data-identity="deny_otp_reverify"]');
@@ -2730,7 +2730,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     for (const p of ["owner", "coached"]) {
       await page.click(`[data-preset="${p}"]`);
       const [r] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/v2/authenticate")), page.click("#bh-pf button[type=submit]")]);
-      assert(r.ok(), "PRAMAAN " + p);
+      assert(r.ok(), "account-takeover check " + p);
     }
     await page.click("#bh-if button");
     await page.waitForSelector("[data-identity]");
@@ -2823,7 +2823,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
       await p.waitForFunction(() => document.querySelectorAll("[data-typing]").length === 2);
       await p.click('[data-preset="swap"]');
       await p.click("#bh-pf button[type=submit]");
-      await p.waitForSelector("[data-pramaan]");
+      await p.waitForSelector("[data-takeover]");
       await p.screenshot({path: path.join(OUT, `w7-behaviour-${tag}.png`), fullPage: true});
       await c.close();
     }

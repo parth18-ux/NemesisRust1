@@ -1,4 +1,4 @@
-// Section D figures: the typing verifier's test result and the PRAMAAN simulation, imported at build time from the committed
+// Section D figures: the typing verifier's test result and the account-takeover simulation, imported at build time from the committed
 // result files. Nothing here is typed by hand; each fact names its file and key and the page prints that as the caption.
 import aalto from "../../../results/aalto_eval.json";
 import pramaan from "../../../research/out/pramaan_eval.json";
@@ -25,9 +25,9 @@ export const simulation = {
   requests: fact(P, pramaan, [arm, "traffic", "requests"]),
   attacks: fact(P, pramaan, [arm, "traffic", "attack_requests"]),
   note: fact<string>(P, pramaan, ["note"]),
-  pramaan: {stopped: p("pramaan", "attack_requests_stopped"), challenged: p("pramaan", "genuine_challenged"), refused: p("pramaan", "genuine_refused")},
+  check: {stopped: p("pramaan", "attack_requests_stopped"), challenged: p("pramaan", "genuine_challenged"), refused: p("pramaan", "genuine_refused")},
   rule: {stopped: p("rusetect", "attack_requests_stopped"), challenged: p("rusetect", "genuine_challenged"), refused: p("rusetect", "genuine_refused")},
   scenarios: Object.keys(pramaan.with_behaviour.pramaan.stopped_by_scenario).map((s) => ({
-    name: s, pramaan: p("pramaan", "stopped_by_scenario", s), rule: p("rusetect", "stopped_by_scenario", s),
+    name: s, check: p("pramaan", "stopped_by_scenario", s), rule: p("rusetect", "stopped_by_scenario", s),
   })),
 };

@@ -1,7 +1,7 @@
-//! PRAMAAN account-takeover authentication: allow / challenge / block for a login or payment, and which challenge.
+//! Account-takeover check: allow / challenge / block for a login or payment, and which challenge.
 //!
 //! Ported from PRAMAAN (github.com/abhinavtop1G/PayPal_AI_Hackathon_Pramaan, MIT, Team CaffeineEaters: Abhinav Saini,
-//! Vyom Khanna, Sanyam Ahuja, Parth Sharma): ml/auth/{features,state,geo,model,policy,engine}.py. The decisions match
+//! Vyom Khanna, Sanyam Ahuja, Parth Sharma; see THIRD_PARTY_NOTICES.md): ml/auth/{features,state,geo,model,policy,engine}.py. The decisions match
 //! the Python engine request by request (research/pramaan/reference.py, examples/pramaan_parity.rs).
 //!
 //! request + live state -> 27 causal features -> monotone XGBoost (risk can only rise with each signal; exact

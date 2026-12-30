@@ -14,7 +14,7 @@ and mule accounts that your current system misses, at an alert volume your team 
 - **Use case:** coordinated payment fraud and mule-account detection (fan-in to collector accounts, rapid
   pass-through, split payments, payment-format switching).
 - **In scope:** one payment rail or channel chosen with you; payment scoring, the account graph checks and the
-  analyst evidence pack. Optional: message context (with customer consent) and the PRAMAAN account-takeover check.
+  analyst evidence pack. Optional: message context (with customer consent) and the account-takeover check.
 - **Out of scope:** any live action on payments or customers; the consortium registry (it needs more than one bank and
   a governance agreement); sending any data outside your network.
 

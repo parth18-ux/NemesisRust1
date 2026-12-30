@@ -71,7 +71,7 @@ export const score3 = (v: unknown) => (typeof v === "number" ? v.toFixed(3) : "n
 export const enrolStatus = (account: string, r: {sessions: number; ready: boolean}) =>
   `${r.sessions} enrolment session(s) stored for ${account}; profile ${r.ready ? "ready" : `needs at least ${ENROL_NEEDED}`}.`;
 
-// ---- PRAMAAN
+// ---- account-takeover check
 
 export type Preset = {device_id: string; sim: string; amount: string; call: boolean; share: boolean; submit: string; events: string};
 export const PRESETS: Record<string, Preset> = {
@@ -81,19 +81,19 @@ export const PRESETS: Record<string, Preset> = {
 };
 export const PRESET_LABELS: Array<[string, string]> = [["owner", "Owner, usual phone"], ["swap", "New phone after SIM swap"], ["coached", "On a call, screen shared"]];
 
-export type PramaanForm = Preset;
+export type TakeoverForm = Preset;
 const blank = (s: string) => s.trim() === "";
 const num0 = (s: string) => !blank(s) && Number(s) >= 0;
 
-/** The first problem with the PRAMAAN form, else null. */
-export function pramaanProblem(f: PramaanForm): string | null {
+/** The first problem with the account-takeover form, else null. */
+export function takeoverProblem(f: TakeoverForm): string | null {
   const bad = ([["amount", "Amount"], ["submit", "Seconds to submit"], ["events", "Input events"]] as const).find(([k]) => !num0(f[k]));
   if (bad) return `${bad[1]} must be a number of 0 or more.`;
   return !blank(f.sim) && !num0(f.sim) ? "SIM change hours must be a number of 0 or more." : null;
 }
 
 /** `ts` is epoch seconds; each demo attempt is an hour after the last, so the account builds a history. */
-export function pramaanBody(user: string, ts: number, f: PramaanForm) {
+export function takeoverBody(user: string, ts: number, f: TakeoverForm) {
   return {
     user_id: user, ts,
     device: {device_id: f.device_id.trim(), platform: "android", sim_change_hours: blank(f.sim) ? null : Number(f.sim), screen_share_active: f.share},

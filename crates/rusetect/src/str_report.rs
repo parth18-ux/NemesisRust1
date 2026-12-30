@@ -80,7 +80,7 @@ pub fn draft(pack: &Value, campaign: Option<&Value>, reporting_entity: &str) -> 
         let model = if payment_rank(x["payment_decision"].as_str().unwrap_or("")) > 0 { "the payment model score and " } else { "" };
         grounds.push(match (x["unscored"].as_str(), band.filter(|b| context_to_rank(b) > 0)) {
             (Some(why), _) => format!("no payment score ({why}); raised by the account-takeover check alone"),
-            _ if x["raised_by_pramaan"] == true => "no rule fired and the payment score was in the allow band; raised by the account-takeover check alone".into(),
+            _ if x["raised_by_account_takeover"] == true => "no rule fired and the payment score was in the allow band; raised by the account-takeover check alone".into(),
             (_, Some(b)) => format!("raised by {model}the context checks (context band {b}; the checks that fired are not stored)"),
             _ => "raised by the payment model score alone".into(),
         });

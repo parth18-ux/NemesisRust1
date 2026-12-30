@@ -69,7 +69,7 @@ fn txn(id: &str, source: &str, pay: &Value, risk: &Value, decision: &str, reason
 fn live_txn(r: &Value) -> (i64, Value) {
     let mut t = txn(r["event_id"].as_str().unwrap_or(""), "live", &r["payment"], &r["risk"], r["final_decision"].as_str().unwrap_or("Approve"),
                     &r["reasons"], &r["alert_id"]);
-    for k in ["event_id", "seq", "received_at", "payment_decision", "context_band", "pramaan", "ledger", "store", "unscored"] {
+    for k in ["event_id", "seq", "received_at", "payment_decision", "context_band", "account_takeover", "ledger", "store", "unscored"] {
         t.1[k] = r[k].clone();
     }
     t
@@ -448,7 +448,7 @@ pub async fn v2_graph(State(app): State<AppRef>, h: HeaderMap, Query(q): Query<Q
                   "counts": {"accounts": n_accounts, "banks": banks.len(), "payments": n_payments, "payments_between_these_accounts": inside.len()},
                   "truncated": truncated, "limits": {"accounts": limit, "payments": GRAPH_EDGES_MAX, "depth_max": 3},
                   "data": c.data_kind(), "window": c.window(), "disclaimer": NOT_GUILT,
-                  "not_available": {"devices": "stored payments carry no device id (PRAMAAN keeps devices per user id, not per account)",
+                  "not_available": {"devices": "stored payments carry no device id (the account-takeover check keeps devices per user id, not per account)",
                                     "customers_and_merchants": "the payment schema names accounts and banks only"}}))
     }).await
 }
@@ -520,7 +520,7 @@ pub async fn v2_dashboard(State(app): State<AppRef>, h: HeaderMap, Query(q): Que
             "payments": {
                 "scored": m(json!(eng.map(|e| e.decisions.values().sum::<i64>())), "engine counter: payments this instance scored (API, demo replay, and the webhook in memory mode)"),
                 "seen": m(json!(eng.map(|e| e.n_seen)), "engine counter: scored payments plus history loaded into account state without scoring (demo warm-up)"),
-                "by_decision": m(json!(eng.map(|e| &e.decisions)), "engine counter, the model's own decision before context, lures or PRAMAAN"),
+                "by_decision": m(json!(eng.map(|e| &e.decisions)), "engine counter, the model's own decision before context, lures or the account-takeover check"),
                 "live_events": m(json!(c.live_seq), "live store sequence (all instances with Redis)"),
                 "demo_replayed": m(json!(demo_n), "demo replay position on this instance"),
                 "stored": m(json!(c.txns.len()), stored), "flagged": m(json!(n_flagged), stored), "by_band": m(json!(bands), stored)},
@@ -552,7 +552,7 @@ pub async fn v2_dashboard(State(app): State<AppRef>, h: HeaderMap, Query(q): Que
                           "confirmed_fraud_note": "no confirmed-fraud outcome is stored; alerts blocked by two analysts are in alerts.by_status"},
             "health": {
                 "engine_loaded": eng.is_some(), "hardened": eng.and_then(|e| e.models.as_ref()).map(|m| m.hardening.is_some()).unwrap_or(false),
-                "message_model": s.messages.is_some(), "pramaan": s.auth.is_some(), "sanctions": s.sanctions.is_some(), "payee_check": s.payee.is_some(),
+                "message_model": s.messages.is_some(), "account_takeover": s.auth.is_some(), "sanctions": s.sanctions.is_some(), "payee_check": s.payee.is_some(),
                 "store": s.live.store_json(), "durable": s.live.durable(), "ready": eng.is_some() && (!s.live.configured() || s.live.durable()),
                 "version": VERSION, "ruleset": RULESET_VERSION, "automated_blocking": false,
                 "source": "this instance (GET /api/health); a block needs two analysts"},

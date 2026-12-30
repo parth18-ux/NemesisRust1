@@ -1448,6 +1448,14 @@ minute longer than 24 h. Only a user with more than 1,500 payments a day can not
 Not done: the drift window stays per instance. The engine's set of payer and payee pairs has no cap. Its features ask whether the two ever paid each other, with no
 time limit, so forgetting a pair after 24 h would turn a known payee into a new one and change scores. A demo reset still holds the lock until it ends. No model, map or threshold changed.
 
+**8ba. PRAMAAN is now called the account-takeover check (2026-12-30).** Only the name changed: model, thresholds, decisions and reasons are
+the same. The module is `account_takeover.rs`. In the API, the field `pramaan` of a live event, of `/api/v2/transactions/{id}` and of the
+dashboard's `health` is now `account_takeover`, `raised_by_pramaan` on an alert is `raised_by_account_takeover`, and the evidence id
+`model.pramaan` of a narrative is `model.account_takeover`. There is no alias: no bank uses the API yet, and the public demo stores
+nothing. A Redis store with older alerts would show no account-takeover result on them, so start with an empty one. Older entries of this log,
+`research/pramaan/`, `examples/pramaan_parity.rs` and `research/out/pramaan_eval.json` keep the name, because they
+are about PRAMAAN itself. Its authors and licence are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).

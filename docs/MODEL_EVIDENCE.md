@@ -282,7 +282,7 @@ None of them approves, blocks or releases a payment, or closes a case. A HIGH re
 * Known errors: 2 different people were called a match; 23.8% of different people get close match. Real bank names: not measured.
 * Intended use: Warns the payer before a payment. The payer decides.
 
-### PRAMAAN login check
+### Account-takeover check
 
 * Simulated data: yes, simulated logins.
 * Data: PRAMAAN login simulator and HMOG touch data, used by its authors to train service/models/auth_xgb.json (labels: simulated attacks).

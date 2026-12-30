@@ -145,7 +145,7 @@ static files, which need no key.
 * Static files: `/assets/{*path}` serves only names in the embedded list (`ASSETS` in `lib.rs`); `..`, encoded `..` and
   unknown names are `404` (`tests/assets.rs`). Nothing is read from disk by a request-chosen path.
 * State growth: accounts (`RUSETECT_MAX_ACCOUNTS`), typing profiles, the nonce cache, the rate limiter, the message
-  log and what PRAMAAN keeps for one user, device or IP address (PR #90) are all bounded. When PRAMAAN's list for a user is
+  log and what the account-takeover check keeps for one user, device or IP address (PR #90) are all bounded. When its list for a user is
   full, it forgets the device that was not used for the longest time, a trusted one last, so a new phone is always remembered.
   Two things are not bounded. The scoring engine keeps one small entry for each payer and payee pair, because it asks whether they
   ever paid each other: forgetting a pair, also an old one, would change scores. Stored alerts have no expiry (`live:alerts`), and every dashboard, transaction search,

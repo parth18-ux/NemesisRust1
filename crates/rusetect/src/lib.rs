@@ -23,6 +23,7 @@
 // and min/max chains keep Python's NaN behaviour where clamp() would panic or differ.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::if_same_then_else, clippy::manual_clamp, clippy::type_complexity)]
 #![allow(clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
+pub mod account_takeover;
 pub mod behaviour;
 pub mod branding;
 pub mod campaigns;
@@ -41,7 +42,6 @@ pub mod narrative;
 pub mod paths;
 pub mod payee;
 pub mod payment;
-pub mod pramaan;
 pub mod pyfmt;
 pub mod pyre;
 pub mod review;

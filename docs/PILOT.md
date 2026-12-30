@@ -63,7 +63,7 @@ descending risk, with missing risk after scored payments in the same action band
 time and then event ID. The report counts confirmed cases once even when several of their payments are reviewed. Yield
 and recall are measured against outcomes confirmed by the snapshot. Unconfirmed payments do not count as hits.
 A payment RuseTect did not score (`shadow_review`) is never one of its reviews, but a confirmed case on it still counts in
-its recall. `payments_not_scored` in the report says how many there were. It leaves out payments that PRAMAAN raised: those
+its recall. `payments_not_scored` in the report says how many there were. It leaves out payments that the account-takeover check raised: those
 have a decision.
 
 This is a retrospective ranking comparison. It uses the full day's scores to choose that day's reviews. Measure

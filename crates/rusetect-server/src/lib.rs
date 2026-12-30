@@ -102,8 +102,8 @@ pub struct AppState {
     pub nonces: NonceCache,
     pub consortium: Consortium,
     pub profiles: HashMap<String, TypingProfile>,
-    /// PRAMAAN account-takeover authentication (allow / challenge / block); None if its model files are absent
-    pub auth: Option<rusetect::pramaan::AuthEngine>,
+    /// Account-takeover check (allow / challenge / block); None if its model files are absent
+    pub auth: Option<rusetect::account_takeover::AuthEngine>,
     /// watchlist and its hit threshold (research/out/sanctions_eval_v2.json when v2 was adopted, else sanctions_eval.json); None if absent
     pub sanctions: Option<(rusetect::sanctions::List, f64)>,
     /// payee name check (t_hi, t_lo, v2) from research/out/payee_check_eval_v2.json or payee_check_eval.json; None unless adopted
@@ -224,8 +224,8 @@ impl AppState {
             nonces: NonceCache::default(),
             consortium: Consortium::demo(),
             profiles: HashMap::new(),
-            auth: match rusetect::pramaan::AuthModel::load(&models) {
-                Ok(m) => m.map(rusetect::pramaan::AuthEngine::new),
+            auth: match rusetect::account_takeover::AuthModel::load(&models) {
+                Ok(m) => m.map(rusetect::account_takeover::AuthEngine::new),
                 Err(e) => {
                     eprintln!("{NAME} authentication model unavailable: {e:#}");
                     None
@@ -1408,9 +1408,9 @@ async fn v2_identity(b: Bytes) -> ApiResult {
     ok(Value::Object(out))
 }
 
-/// Account-takeover check for a login or payment (PRAMAAN): allow, challenge (and which one) or block, with reasons in
+/// Account-takeover check for a login or payment: allow, challenge (and which one) or block, with reasons in
 /// English and Hindi and exact tree-SHAP signals. Body: user_id, ts (epoch seconds) and optional device, network,
-/// behaviour and transaction objects; see crates/rusetect/src/pramaan.rs.
+/// behaviour and transaction objects; see crates/rusetect/src/account_takeover.rs.
 async fn v2_authenticate(State(app): State<AppRef>, b: Bytes) -> ApiResult {
     let req: Value = serde_json::from_slice(&b).map_err(|_| ApiError::new(422, "body must be a JSON object"))?;
     check_auth_request(&req)?;
@@ -1420,7 +1420,7 @@ async fn v2_authenticate(State(app): State<AppRef>, b: Bytes) -> ApiResult {
     with_state(app, move |s| {
         let mut req = req;
         // payee intelligence from RuseTect: a payee other banks flagged as a mule on the consortium ledger gets the
-        // risk PRAMAAN gives a held mule account (0.9), unless the caller already sent a payee risk
+        // risk the account-takeover check gives a held mule account (0.9), unless the caller already sent a payee risk
         let mut flagged_by = Value::Null;
         if let Some(tx) = req.get_mut("transaction").and_then(|t| t.as_object_mut()) {
             if tx.get("payee_risk").is_none_or(|v| v.is_null()) {
@@ -1440,7 +1440,7 @@ async fn v2_authenticate(State(app): State<AppRef>, b: Bytes) -> ApiResult {
     }).await
 }
 
-/// A PRAMAAN request: user_id, ts (epoch seconds) and optional device, network, behaviour and transaction objects.
+/// An account-takeover check request: user_id, ts (epoch seconds) and optional device, network, behaviour and transaction objects.
 fn check_auth_request(req: &Value) -> Result<(), ApiError> {
     let o = req.as_object().ok_or_else(|| ApiError::new(422, "body must be a JSON object"))?;
     if !o.get("user_id").and_then(|v| v.as_str()).is_some_and(|u| !u.is_empty() && u.chars().count() <= 128) {

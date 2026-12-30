@@ -92,9 +92,9 @@ export function reasonRows(reasons: any[] | undefined) {
 
 /** What the server keeps about a live event beyond the payment; other sources do not carry these, so null reads "not available". */
 export function liveFacts(t: any): Array<[string, string | null]> {
-  const p = t.pramaan;
+  const p = t.account_takeover;
   return [["Received", t.received_at ?? null], ["Payment model decision", t.payment_decision ?? null], ["Context band", t.context_band ?? null],
-    ["PRAMAAN identity check", p ? `${words(p.decision)} · risk ${fixed(p.risk_score)}${p.raised ? " · raised the final decision" : ""}` : null]];
+    ["Account-takeover check", p ? `${words(p.decision)} · risk ${fixed(p.risk_score)}${p.raised ? " · raised the final decision" : ""}` : null]];
 }
 
 /** A ledger entry's void label ("voided (reason)") when an alert_action_void entry names it, else null. */

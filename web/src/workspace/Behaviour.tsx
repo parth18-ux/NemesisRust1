@@ -1,6 +1,6 @@
-// Section D, Behavioural intelligence. Live from the API: typing enrol and check, identity check, PRAMAAN authenticate and
+// Section D, Behavioural intelligence. Live from the API: typing enrol and check, identity check, account-takeover check and
 // challenge verify, duress register and payment confirm, onboarding, and the session signals on stored alerts. Model figures
-// (the typing verifier's test result, the PRAMAAN simulation) come from the committed result files, each with a source caption.
+// (the typing verifier's test result, the account-takeover simulation) come from the committed result files, each with a source caption.
 // Keeps the DOM ids the old module used (#bh-type, #bh-pf, #bh-df, ...) so the smoke tests read the same.
 import {Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode} from "react";
 import {all, api} from "../lib/api";
@@ -219,11 +219,11 @@ function Identity() {
   );
 }
 
-// ---- PRAMAAN
+// ---- account-takeover check
 
-function PramaanView({r, before}: {r: any; before?: string}) {
+function TakeoverView({r, before}: {r: any; before?: string}) {
   return (
-    <div className="bh-res" data-pramaan={r.decision}>
+    <div className="bh-res" data-takeover={r.decision}>
       {before && <p className="small">{before}</p>}
       <p><Dec d={r.decision} /> {r.challenge_type && <>challenge <b>{b.words(r.challenge_type)}</b></>} {r.rule && <span className="small muted">rule {r.rule}</span>}</p>
       <dl className="kv"><dt>Risk score</dt><dd className="mono">{r.risk_score}</dd>
@@ -237,8 +237,8 @@ function PramaanView({r, before}: {r: any; before?: string}) {
   );
 }
 
-function Pramaan() {
-  const [f, setF] = useState<b.PramaanForm>({...b.PRESETS.owner});
+function Takeover() {
+  const [f, setF] = useState<b.TakeoverForm>({...b.PRESETS.owner});
   const [out, setOut] = useState<ReactNode>(null);
   const [log, setLog] = useState<Array<{at: string; what: string; r: any}>>([]);
   const clock = useRef(Math.floor(Date.now() / 1000));
@@ -246,26 +246,26 @@ function Pramaan() {
   const remember = (what: string, r: any) => setLog((l) => [{at: new Date().toISOString().slice(11, 19), what, r}, ...l].slice(0, 12));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const bad = b.pramaanProblem(f);
+    const bad = b.takeoverProblem(f);
     if (bad) { setOut(<Err text={bad} />); return; }
     clock.current += 3600;
     try {
-      const r = await api("/v2/authenticate", {method: "POST", body: b.pramaanBody(user, clock.current, f)});
-      setOut(<PramaanView r={r} />);
+      const r = await api("/v2/authenticate", {method: "POST", body: b.takeoverBody(user, clock.current, f)});
+      setOut(<TakeoverView r={r} />);
       remember(`payment ${f.amount} from ${f.device_id}`, r);
     } catch (x) { setOut(<Err text={b.failText(x)} />); }
   };
   const challenge = async (id: string, passed: boolean) => {
     try {
       const r = await api("/v2/challenge/verify", {method: "POST", body: {decision_id: id, passed}});
-      setOut(<PramaanView r={r} before={`After the challenge ${passed ? "passed" : "failed"}:`} />);
+      setOut(<TakeoverView r={r} before={`After the challenge ${passed ? "passed" : "failed"}:`} />);
       remember("challenge result", r);
     } catch (x) { setOut(<Err text={b.failText(x)} />); }
   };
-  const set = (k: keyof b.PramaanForm) => (e: {target: {value: string}}) => setF({...f, [k]: e.target.value});
+  const set = (k: keyof b.TakeoverForm) => (e: {target: {value: string}}) => setF({...f, [k]: e.target.value});
   return (
-    <Card id="bh-p" title="PRAMAAN payment authentication">
-      <p className="small">Account-takeover check for a payment: allow, challenge (which one) or block, with reasons. Each attempt is for demo user <span className="mono">{user}</span>, an hour after the previous one.</p>
+    <Card id="bh-p" title="Account-takeover check">
+      <p className="small">Checks one payment: allow, challenge (which one) or block, with reasons. Each attempt is for demo user <span className="mono">{user}</span>, an hour after the previous one.</p>
       <p className="row-btns">{b.PRESET_LABELS.map(([k, label]) => <button key={k} className="btn" type="button" data-preset={k} onClick={() => setF({...b.PRESETS[k]})}>{label}</button>)}</p>
       <form id="bh-pf" className="form" onSubmit={submit}>
         <Field label="Device id"><input type="text" name="device_id" value={f.device_id} maxLength={64} required onChange={set("device_id")} /></Field>
@@ -281,7 +281,7 @@ function Pramaan() {
       <div id="bh-pout" aria-live="polite" onClick={(e) => { const t = (e.target as HTMLElement).closest<HTMLElement>("[data-ch]"); if (t) challenge(t.dataset.ch!, t.dataset.pass === "1"); }}>{out}</div>
       <h3 className="mt">Outcomes in this tab</h3>
       <ul className="log" id="bh-plog">{log.length ? log.map((x, i) => <li key={i}><span className="mono small">{x.at}</span> {x.what}: <Dec d={x.r.decision} /> {x.r.challenge_type ? b.words(x.r.challenge_type) : ""} <span className="small muted">{x.r.rule ?? ""}</span></li>)
-        : <li className="muted">None yet. The server keeps no PRAMAAN decision history to list.</li>}</ul>
+        : <li className="muted">None yet. The server keeps no history of these checks to list.</li>}</ul>
       <p className="src cap">Source: POST /api/v2/authenticate, POST /api/v2/challenge/verify</p>
     </Card>
   );
@@ -352,17 +352,17 @@ function Figures() {
           <p className="small muted">Collected on a typing test website ({t.dataset.v}); phone banking typing needs its own pilot data.</p>
         </div>
         <div>
-          <h3>PRAMAAN in simulation, with behaviour</h3>
-          <p className="small">Share of attack requests stopped and genuine requests challenged or refused, on {fmt.int(s.requests.v)} simulated requests ({fmt.int(s.attacks.v)} attacks), PRAMAAN against the identity rule.</p>
-          <div className="table-wrap"><table id="bh-sim-fig"><caption className="sr">PRAMAAN against the identity rule on simulated traffic</caption>
-            <thead><tr><th scope="col">Measure</th><th scope="col" className="r">PRAMAAN</th><th scope="col" className="r">Identity rule</th></tr></thead>
+          <h3>Account-takeover check in simulation, with behaviour</h3>
+          <p className="small">Share of attack requests stopped and genuine requests challenged or refused, on {fmt.int(s.requests.v)} simulated requests ({fmt.int(s.attacks.v)} attacks), this check against the identity rule.</p>
+          <div className="table-wrap"><table id="bh-sim-fig"><caption className="sr">Account-takeover check against the identity rule on simulated traffic</caption>
+            <thead><tr><th scope="col">Measure</th><th scope="col" className="r">Account-takeover check</th><th scope="col" className="r">Identity rule</th></tr></thead>
             <tbody>
-              <tr><td>Attack requests stopped</td><td className="num r">{pct(s.pramaan.stopped.v)}</td><td className="num r">{pct(s.rule.stopped.v)}</td></tr>
-              <tr><td>Genuine challenged</td><td className="num r">{pct(s.pramaan.challenged.v)}</td><td className="num r">{pct(s.rule.challenged.v)}</td></tr>
-              <tr><td>Genuine refused</td><td className="num r">{pct(s.pramaan.refused.v)}</td><td className="num r">{pct(s.rule.refused.v)}</td></tr>
-              {s.scenarios.map((x) => <tr key={x.name}><td>Stopped: {b.words(x.name)}</td><td className="num r">{pct(x.pramaan.v)}</td><td className="num r">{pct(x.rule.v)}</td></tr>)}
+              <tr><td>Attack requests stopped</td><td className="num r">{pct(s.check.stopped.v)}</td><td className="num r">{pct(s.rule.stopped.v)}</td></tr>
+              <tr><td>Genuine challenged</td><td className="num r">{pct(s.check.challenged.v)}</td><td className="num r">{pct(s.rule.challenged.v)}</td></tr>
+              <tr><td>Genuine refused</td><td className="num r">{pct(s.check.refused.v)}</td><td className="num r">{pct(s.rule.refused.v)}</td></tr>
+              {s.scenarios.map((x) => <tr key={x.name}><td>Stopped: {b.words(x.name)}</td><td className="num r">{pct(x.check.v)}</td><td className="num r">{pct(x.rule.v)}</td></tr>)}
             </tbody></table></div>
-          <Src facts={[s.requests, s.attacks, s.pramaan.stopped, s.pramaan.challenged, s.pramaan.refused, s.rule.stopped, ...s.scenarios.map((x) => x.pramaan)]} list={BH_SOURCES} />
+          <Src facts={[s.requests, s.attacks, s.check.stopped, s.check.challenged, s.check.refused, s.rule.stopped, ...s.scenarios.map((x) => x.check)]} list={BH_SOURCES} />
           <p className="small muted">{s.note.v}.</p>
         </div>
       </div>
@@ -404,14 +404,14 @@ export default function Behaviour() {
         RuseTect server and kept in its memory (lost on restart); no real customer data is shown. PINs are never displayed back. The duress demo shows both the customer view and the operator-only record.</div>
       <Typing />
       <h2 className="bh-group">Other checks to try</h2>
-      <div className="grid cols-eq"><div className="stack"><Pramaan /><Identity /></div><div className="stack"><Duress /><Onboarding /></div></div>
+      <div className="grid cols-eq"><div className="stack"><Takeover /><Identity /></div><div className="stack"><Duress /><Onboarding /></div></div>
       <div className="mt"><Figures /></div>
       <Sessions />
       <section className="card mt" aria-labelledby="bh-u-h"><div className="card-h"><h2 id="bh-u-h">Not available</h2></div>
         <ul className="checks" id="bh-na">
           <li data-na="mouse"><span className="pill">not available</span> <span><strong>Mouse dynamics</strong>: module exists, not served. <span className="small muted">crates/rusetect/src/mouse_dynamics.rs scores a session with a per-customer ExtraTrees model trained against other people's actions, and it was evaluated offline on the Balabit desktop data (results/balabit_eval.json). The server ships no enrolment sessions and no impostor population to fit such a model, and the evaluation is desktop mouse data, not phone touch, so no route serves it.</span></span></li>
-          <li data-na="aggregates"><span className="pill">not available</span> <span><strong>Behaviour summary counts</strong>: no endpoint aggregates typing checks, PRAMAAN decisions, identity checks or duress events.</span></li>
-          <li data-na="history"><span className="pill">not available</span> <span><strong>PRAMAAN and typing history</strong>: the server keeps account state in memory for scoring but no route lists past decisions; profiles are lost on restart.</span></li>
+          <li data-na="aggregates"><span className="pill">not available</span> <span><strong>Behaviour summary counts</strong>: no endpoint aggregates typing checks, account-takeover checks, identity checks or duress events.</span></li>
+          <li data-na="history"><span className="pill">not available</span> <span><strong>Account-takeover and typing history</strong>: the server keeps account state in memory for scoring but no route lists past decisions; profiles are lost on restart.</span></li>
         </ul></section>
     </>
   );

@@ -61,7 +61,7 @@ Every list response carries `window` (store kind, live events ingested, how many
 `live`, `demo_stream`, `mixed` or `none`. A page must show `demo_stream` rows as demonstration data.
 
 `band` is the action of the final decision: `allow`, `verify`, `hold` or `block`. A live event the payment model did not
-score has the band `shadow_review`, unless PRAMAAN raised it: no decision, so it is counted neither as allowed nor as
+score has the band `shadow_review`, unless the account-takeover check raised it: no decision, so it is counted neither as allowed nor as
 flagged ([live.md](live.md), section 3). A `block` band is a recommendation to
 the review desk: the payment's alert stays `open` until two analysts approve the block (`/review`). No route here
 blocks anything.
@@ -89,7 +89,7 @@ Each metric is `{"value": ..., "source": "..."}`.
 - `activity`: `series` of up to 72 buckets by payment timestamp, each `{t, total, allow, verify, hold, block, shadow_review}`.
 - `detection`: `demo_stream_truth` (tp / fp / fn against the synthetic labels of the replay, null without a replay);
   `confirmed_fraud` is null: no confirmed-fraud outcome is stored.
-- `health`: engine, hardening, message model, PRAMAAN, sanctions and payee check loaded; store; `ready`; version;
+- `health`: engine, hardening, message model, account-takeover check, sanctions and payee check loaded; store; `ready`; version;
   ruleset; `automated_blocking: false`.
 - `drift`: the monitor's status (`GET /api/v2/drift` has the detail).
 
@@ -105,7 +105,7 @@ convert currencies. A payment without the sorted value comes last in both orders
 Returns `{total, offset, limit, data, transactions, window}`, newest payment first by default. A row: `id`, `source`, `demo`,
 `timestamp`, `from_bank`, `from_account`, `to_bank`, `to_account`, `amount`, `currency`, `format`, `risk`, `band`,
 `decision`, `typologies`, `reasons`, `alert_id`, `alert_status`; live rows add `event_id`, `seq`, `received_at`,
-`payment_decision`, `context_band`, `pramaan`, `ledger`, `store`, `unscored`; demo rows add `case_id` and `synthetic_label`.
+`payment_decision`, `context_band`, `account_takeover`, `ledger`, `store`, `unscored`; demo rows add `case_id` and `synthetic_label`.
 
 `id` is the event id (live), the alert id (assess) or `D-` plus a hash of the feed row (demo).
 
@@ -215,7 +215,7 @@ closed investigation accepts only `comment` and `reopen`. Closing one decides no
 
 A draft narrative of the investigation, built from fixed templates (`generated_by: "template v1"`), not a language model.
 It reads only stored data: the investigation (history, comments, closure), the evidence pack of each alert the desk still
-holds, the live record of a webhook event (PRAMAAN result) and the desk's campaigns. Same roles as the other case reads;
+holds, the live record of a webhook event (account-takeover result) and the desk's campaigns. Same roles as the other case reads;
 `404` for an unknown investigation. It never blocks, releases or changes anything, and the same stored data gives the
 same draft (`digest`, SHA-256 of the statements, checks and questions).
 
@@ -226,7 +226,7 @@ same draft (`digest`, SHA-256 of the statements, checks and questions).
 | `type` | What |
 | --- | --- |
 | `observed_fact` | copied from a stored payment, alert or ledger entry |
-| `model_output` | the cascade's risk and decision, tree-SHAP reasons, temporal motif features, message model, PRAMAAN |
+| `model_output` | the cascade's risk and decision, tree-SHAP reasons, temporal motif features, message model, the account-takeover check |
 | `rule_finding` | a context rule that fired (with its ruleset), the context layer raising a decision, the consortium registry, a campaign link |
 | `interpretation` | a fixed, conservative phrasing ("consistent with ...", never "is fraud") of signals that fired, sourced to them |
 | `analyst_conclusion` | only case comments, the closure reason, and analysts' review decisions and notes on the alerts |
@@ -284,13 +284,13 @@ Linked payments are read from `GET /api/v2/alerts`: an alert is linked only when
 Every form is a consent-based demonstration started by the visitor; values go only to this server. Endpoints used:
 `POST /api/v2/behaviour/enrol` and `/check` (the browser sends mean key-down to key-down times per letter pair, from
 what the visitor typed or from a labelled synthetic generator; three enrolments make a profile), `POST
-/api/v2/authenticate` and `/challenge/verify` (PRAMAAN; `model_version` from the response), `POST
+/api/v2/authenticate` and `/challenge/verify` (account-takeover check; `model_version` from the response), `POST
 /api/v2/identity/check`, `POST /api/v2/duress/register` and `/payments/confirm`. Session signals are read from stored
 `/api/v2/assess` alerts (`assessed.context.session_detail`: points, cues, coercion index, identity, forced verify).
 
 Not served: mouse dynamics (`crates/rusetect/src/mouse_dynamics.rs` needs a per-customer model fitted against an
 impostor population the server does not ship, and `results/balabit_eval.json` is desktop mouse data, not phone touch),
-behaviour summary counts, and PRAMAAN or typing history. Typing profiles, PRAMAAN account state and duress PINs are in
+behaviour summary counts, and account-takeover or typing history. Typing profiles, the state of the account-takeover check and duress PINs are in
 memory only.
 
 ## POST /api/v2/ai/copilot
