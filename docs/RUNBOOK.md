@@ -168,7 +168,7 @@ Steps:
 3. Storage full: `live:alerts` has no expiry. Export, then `HDEL` final alerts (status `released` or `blocked`):
    `redis-cli -u "$KV_URL" HGETALL rusetect:live:alerts > alerts-$(date +%F).jsonl`, then
    `redis-cli -u "$KV_URL" HDEL rusetect:live:alerts <alert_id> ...`. `live:ledger`, `live:feed` and `live:shadow` are already trimmed;
-   `live:ev:*` and account keys expire on their own. Never delete or trim an `audit:*` key: the log has no expiry on
+   `live:ev:*` and the 24 hour windows of the accounts expire on their own; the account totals and the lists of known payees do not. Never delete or trim an `audit:*` key: the log has no expiry on
    purpose, and `chain_valid` turns `false` when an entry is missing. Move to a larger plan instead.
 4. Keep the eviction policy `noeviction` (as in `deploy/docker-compose.yml`): evicting `live:ev:*` keys would break
    idempotency and could commit an event twice, and evicting an `audit:*` key would lose the audit log.
@@ -196,7 +196,8 @@ Webhook secret (no downtime; `events_payment` in `live.rs`, test `previous_secre
    secrets are now accepted.
 3. Give the sender the new secret; it switches when ready (it may send two `v1=` signatures meanwhile).
 4. When the sender's 401 count is zero on the new secret, remove `RUSETECT_WEBHOOK_SECRET_PREVIOUS` and redeploy.
-   For a leaked secret skip the overlap: set only the new secret and redeploy at once.
+   For a leaked secret skip the overlap: set only the new secret and redeploy at once. Without Redis save the audit log first: the
+   redeploy erases it.
 
 API keys (`RUSETECT_ANALYST_KEYS`, a JSON object `{key: {"analyst": name, "role": role}}`, parsed by `parse_keys` in
 `crates/rusetect/src/security.rs`):
@@ -204,7 +205,27 @@ API keys (`RUSETECT_ANALYST_KEYS`, a JSON object `{key: {"analyst": name, "role"
 2. Redeploy (keys are read at start-up), hand out the new key, confirm the analyst uses it.
 3. Remove the old key and redeploy. A refused old key then shows in the log as an `auth_failure_line` with its
    fingerprint, which tells you who has not switched.
-4. A leaked key: remove it and redeploy at once; check the log for its fingerprint to see what it was used for.
+4. A leaked key: see below.
+
+Leaked API key (written from the code, not rehearsed). The key works until the restart, but a restart can erase the evidence: without Redis
+the audit log, alerts and cases are only in memory, and with Redis down the entries that wait are lost.
+1. **Stop the attacker in front of the server first**, without a restart: in the proxy or firewall refuse requests whose `X-Analyst-Key` header is
+   the leaked key. If it cannot do that, let only the bank's own addresses through. Blocking one address helps only until the attacker changes it.
+2. Save every page of `GET /api/v2/audit` (follow `next` with `before`). Without Redis save the alerts, their evidence packs and the cases too, from
+   every instance you can reach.
+3. Check `audit.unsaved` in `/api/health` of every instance. Above 0 with Redis down: repair Redis first (section 1), if step 1 holds.
+4. Add a replacement key for the same analyst, then remove the leaked one. An empty key list stops the server from starting.
+5. Restart or redeploy every instance. The leaked key must get `401`. Then remove the block of step 1.
+
+If step 1 is not possible, the attacker acts while you save. With Redis working and `audit.unsaved` 0, do steps 4 and 5 at once and save the log
+afterwards, because it stays in Redis. Otherwise save the audit pages only, then restart: for a supervisor or analyst key do not wait longer.
+
+The server log holds the fingerprint of **refused** keys only: it shows who still tries the key later, not what the key did before. The audit entries
+with the analyst's name show actions. Reads are not recorded, so assume that everything the role can read was read.
+
+On Vercel an old deployment keeps its old variables, so the leaked key still works at its address. First protect the addresses of the old
+deployments (Deployment Protection). Do not roll back to one of them. Delete them only when their logs are saved and a deployment with the new key
+is there as a clean rollback target (section 5).
 
 Signing key (`RUSETECT_SIGNING_KEY`; test `audit_heads_signed_with_an_earlier_key_still_verify`):
 1. Save the old public key: `public_key_b64` of `GET /api/v2/keys/public`. Give it, with its date range, to everyone who
@@ -214,7 +235,20 @@ Signing key (`RUSETECT_SIGNING_KEY`; test `audit_heads_signed_with_an_earlier_ke
 3. Keep the old public key there for good. Without it `GET /api/v2/audit` answers `chain_valid: false`, and
    `/api/v2/verify` refuses old evidence packs. An instance that still runs with the old settings also answers `false` until
    it is redeployed.
-4. If the old private key leaked, its holder can still sign with it. Export the audit log before the change and keep that copy.
+4. If the old private key leaked, its holder can still sign with it. Save every page of the audit log **before step 2**, because that restarts the
+   server, check that `audit.unsaved` is 0, and keep that copy.
+   `/api/v2/verify` goes on saying `valid: true` for that key and has no end date for it. So tell everyone who checks signatures the time of the
+   leak and the old `key_id` (`signature.key_id` in a pack), and compare a pack with that `key_id` with the server's own data before you trust it.
+
+Redis password (written from the code, not rehearsed). There is no overlap, so events and analyst actions get `503` for a short time:
+1. Ask the analysts to pause. Check that `audit.unsaved` in `/api/health` of every instance is 0: entries that wait are lost at the redeploy.
+   Then copy all Redis data (a snapshot, or the provider's backup) and keep it apart as evidence, before you change anything.
+2. Change the password at the provider or in your Redis. Close the old connections too, because a connection that is open can stay valid.
+3. Set the new `REDIS_URL` or `KV_URL` and redeploy every instance and worker. Check `ready`, then `chain_valid` of `GET /api/v2/audit`.
+4. Who had the password could read and change everything in Redis. Treat it as an incident (section 6). `deploy/docker-compose.yml` sets no password.
+
+AI provider keys: make a new key at the provider, change the variable, redeploy, then delete the old key there. For the upload key and the R2
+token see section 9.
 
 `RUSETECT_CONSORTIUM_SECRET` and `RUSETECT_HASH_SALT` have no overlap mode: changing one changes
 every hashed identifier, so do it only with every party at once.
@@ -316,6 +350,8 @@ wait in a new chain or goes on with the old one. `chain_valid` stays `false`, wh
 
 ## 6. Incident checklist
 
+Practice scripts for three incidents, and the drills that were run: [INCIDENT_DRILLS.md](INCIDENT_DRILLS.md).
+
 1. **Detect**: a signal from section 0. Note the start time, the deployment (`vercel ls`) and the first error text.
 2. **Contain**: stop the harm first. Rotate a leaked secret or key (section 4); roll back a bad deploy (section 5);
    block an abusive source with a Vercel Firewall rule. The webhook already fails closed when Redis is down.
@@ -324,6 +360,7 @@ wait in a new chain or goes on with the old one. `chain_valid` stays `false`, wh
    fraud-risk owner named in `docs/PILOT_PROPOSAL.md`. Say what is known, not guesses.
 4. **Recover**: confirm `/api/health` `ready`, watch senders' queues drain, and check the ledger for gaps: every
    event the sender reports sent should be in `live:ledger` (`LRANGE`) or answered by a replay of its `event_id`.
+   Decisions of a wrong model or wrong data stay as they are until people correct them (section 10).
 5. **Post-mortem** (within a week, blameless): timeline, cause, what detected it, what slowed recovery, actions with
    owners. Add a test for the failure where code changed, and a `docs/decision.md` entry when a decision changed.
 
@@ -458,3 +495,22 @@ rusetect-server`; self-test `python3 -I tools/test_model_rollback_rehearsal.py`)
 temporary directory, checks A against the baseline pins, and runs serve A, swap to B, roll back to A, refusing at the
 first hash mismatch. There is no second approved model, so B is A with one marker key added to `cascade_config.json`:
 it rehearses the mechanics, not a model change. Result: [model_rollback_rehearsal.json](../results/model_rollback_rehearsal.json).
+
+### Wrong decisions after a model or data change
+
+A rollback changes only new decisions. For the decisions already made (written from the code, not rehearsed):
+
+1. Note the start and the end of the wrong period: the deployment times, or when the sender's data changed and was corrected. A stored
+   decision does not name its model, so time is the only way to find them.
+2. Export the alerts (section 2, step 3) and `live:ledger` before anything is trimmed. The ledger keeps the newest `LEDGER_MAX` entries (`live.rs`) and
+   its `allow` entries have the time in `at`. Payments that were wrongly allowed have no alert: the bank finds them by `event_id`.
+3. Do not send the payments again to get a new score. The same `event_id` gets the stored answer for seven days (`EVENT_TTL_S`, `live.rs`).
+   A new `event_id` counts the payment a second time in the account history.
+4. Let analysts judge every hold and block of the period again. A final `released` or `blocked` cannot be changed here
+   (`block_and_release_are_final`, `tests/api.rs`): record the correction in a case and correct it in the bank's own system.
+5. Wrong data also entered the account history, which later scores use. No tool takes single payments out. Either accept and note it, or restore the
+   backup from before the period (section 5). A restore loses everything since the backup: payments, alerts, cases, analyst actions and audit
+   entries. So copy the current Redis first and keep the copy. After the restore the senders send **all** payments since the backup again, in time
+   order, with the same `event_id` and a new signature, the wrong ones corrected. Alerts can get other numbers. Analysts do their work since the
+   backup again, with the copy beside them.
+6. Mark the period in the pilot's evaluation and tell the fraud-risk owner.

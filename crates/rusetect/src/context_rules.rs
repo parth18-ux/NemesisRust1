@@ -13,7 +13,7 @@
 //!   * message context is processed only when the customer opted in; otherwise only payment and graph are scored
 //!   * text is redacted before anything is stored; entities are kept only as salted hashes so a later payment to the
 //!     same UPI ID / account can still be linked
-//!   * every stored record carries an expiry (RETENTION_DAYS)
+//!   * every result carries an `expires_at` date (RETENTION_DAYS); nothing deletes a record on that date
 //!
 //! Rules are frozen per release: RULESET_VERSION changes whenever a phrase or weight changes.
 use crate::engine::{fx, Features};

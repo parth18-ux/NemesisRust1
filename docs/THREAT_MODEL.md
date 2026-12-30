@@ -307,9 +307,9 @@ Other stale points in `docs/SECURITY_REVIEW.md`:
 - A demo visitor uploads anything resembling real data to the public demo (T-02): the site states it is synthetic;
   no technical control exists.
 - Secrets are environment variables with manual rotation (`docs/RUNBOOK.md` section 4); no key store or HSM.
-- No log export to a SIEM, no backup and restore test, no drilled incident response (S-09, P-04, P-05).
-- No written data processing terms, retention schedule beyond the context layer's message expiry, or DPDP Act
-  assessment (see `docs/OUTREACH.md` for the checklist).
+- No log export to a SIEM, no incident exercise held with people ([INCIDENT_DRILLS.md](INCIDENT_DRILLS.md)) (S-09, P-04, P-05).
+- No written data processing terms, agreed retention periods or DPDP Act assessment. What the code keeps today, and the open
+  gaps, are in [GOVERNANCE.md](GOVERNANCE.md) (S-10).
 
 For a shadow pilot the recommended deployment is the one in `docs/PILOT.md`: one binary inside the bank's network, analyst
 keys and all production secrets set, no demo mode, nothing sent out.
