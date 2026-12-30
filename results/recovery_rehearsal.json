@@ -1,0 +1,1781 @@
+{
+ "script": "tools/recovery_rehearsal.py",
+ "pass": true,
+ "failed_checks": [],
+ "older_build": {
+  "commit": "ece4dab44195c42bd146f97e767a23062755f39b",
+  "subject": "Merge pull request #88 from parth18-ux/parth/project-thread-t9ju1y"
+ },
+ "current_build": {
+  "commit": "46aea9b67823ea5d3c650a2f02a81f04261cb8e1",
+  "uncommitted_changes": false
+ },
+ "machine": {
+  "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+  "cpus": 4,
+  "store": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6"
+ },
+ "limits": [
+  "one machine, demo payments, local Redis: not Vercel, not Upstash, no network between the parts",
+  "one server at a time: a rolling deployment with both builds running at once was not rehearsed",
+  "the times leave out how long people take to notice the outage and to decide; they are not an RPO or RTO",
+  "the replica was promoted by hand; no Sentinel or managed failover"
+ ],
+ "drill_c_load": {
+  "payments_per_second": 100,
+  "requests_at_once": 4
+ },
+ "drills": {
+  "deployment_and_rollback": {
+   "payments_per_step": 400,
+   "steps": [
+    {
+     "step": "1. older build",
+     "ready_after_s": 0.53,
+     "alert_index": false,
+     "alerts": 8,
+     "cases": 1,
+     "audit_entries_this_build_shows": 18,
+     "audit_entries_in_store": 0,
+     "audit_entries_written_to_store": 0
+    },
+    {
+     "step": "2. current build",
+     "ready_after_s": 0.53,
+     "audit_entries_in_new_packs_of_earlier_alerts": {
+      "L000019": 0
+     },
+     "alert_index": false,
+     "alerts": 14,
+     "cases": 2,
+     "audit_entries_this_build_shows": 14,
+     "audit_entries_in_store": 14,
+     "audit_entries_written_to_store": 14
+    },
+    {
+     "step": "3. older build",
+     "ready_after_s": 0.53,
+     "audit_entries_in_new_packs_of_earlier_alerts": {
+      "L000019": 0,
+      "L000421": 0
+     },
+     "alert_index": false,
+     "alerts": 22,
+     "cases": 3,
+     "audit_entries_this_build_shows": 18,
+     "audit_entries_in_store": 14,
+     "audit_entries_written_to_store": 0
+    },
+    {
+     "step": "4. current build",
+     "ready_after_s": 0.53,
+     "audit_entries_in_new_packs_of_earlier_alerts": {
+      "L000019": 0,
+      "L000421": 3,
+      "L000802": 0
+     },
+     "alert_index": false,
+     "alerts": 32,
+     "cases": 4,
+     "audit_entries_this_build_shows": 36,
+     "audit_entries_in_store": 36,
+     "audit_entries_written_to_store": 22
+    }
+   ],
+   "checks": [
+    {
+     "check": "1. older build: the server reports the commit it was built from",
+     "pass": true
+    },
+    {
+     "check": "1. older build: every new payment is accepted once",
+     "pass": true,
+     "seen": {
+      "accepted": 400,
+      "actions": {
+       "allow": 392,
+       "block": 1,
+       "verify": 7
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 0,
+      "retried": 0,
+      "sent": 400
+     }
+    },
+    {
+     "check": "1. older build: the lists show the new alerts, the review and the case, and nothing else changed",
+     "pass": true
+    },
+    {
+     "check": "1. older build: no payment lost or scored twice (sequence, ledger and account history)",
+     "pass": true,
+     "seen": {
+      "sequence": 400,
+      "ledger": 400,
+      "alerts": 8,
+      "audit_entries": 0,
+      "audit_chains": 0
+     }
+    },
+    {
+     "check": "1. older build: the audit chain that this build reads is valid",
+     "pass": true,
+     "seen": true
+    },
+    {
+     "check": "2. current build: the server reports the commit it was built from",
+     "pass": true
+    },
+    {
+     "check": "2. current build: every alert, case and analyst action reads as before the switch",
+     "pass": true,
+     "seen": {
+      "missing": [],
+      "new": [],
+      "different": []
+     }
+    },
+    {
+     "check": "2. current build: every earlier payment sent again is a replay with the same answer",
+     "pass": true,
+     "seen": {
+      "accepted": 0,
+      "actions": {
+       "allow": 392,
+       "block": 1,
+       "verify": 7
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 400,
+      "retried": 0,
+      "sent": 400,
+      "changed": 0
+     }
+    },
+    {
+     "check": "2. current build: the replays wrote nothing",
+     "pass": true,
+     "seen": {
+      "before": {
+       "sequence": 400,
+       "ledger": 400,
+       "alerts": 8,
+       "audit_entries": 0,
+       "audit_chains": 0
+      },
+      "after": {
+       "sequence": 400,
+       "ledger": 400,
+       "alerts": 8,
+       "audit_entries": 0,
+       "audit_chains": 0
+      }
+     }
+    },
+    {
+     "check": "2. current build: every new payment is accepted once",
+     "pass": true,
+     "seen": {
+      "accepted": 400,
+      "actions": {
+       "allow": 394,
+       "verify": 6
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 0,
+      "retried": 0,
+      "sent": 400
+     }
+    },
+    {
+     "check": "2. current build: the lists show the new alerts, the review and the case, and nothing else changed",
+     "pass": true
+    },
+    {
+     "check": "2. current build: no payment lost or scored twice (sequence, ledger and account history)",
+     "pass": true,
+     "seen": {
+      "sequence": 800,
+      "ledger": 800,
+      "alerts": 14,
+      "audit_entries": 14,
+      "audit_chains": 1
+     }
+    },
+    {
+     "check": "2. current build: the audit chain that this build reads is valid",
+     "pass": true,
+     "seen": true
+    },
+    {
+     "check": "3. older build: the server reports the commit it was built from",
+     "pass": true
+    },
+    {
+     "check": "3. older build: every alert, case and analyst action reads as before the switch",
+     "pass": true,
+     "seen": {
+      "missing": [],
+      "new": [],
+      "different": []
+     }
+    },
+    {
+     "check": "3. older build: every earlier payment sent again is a replay with the same answer",
+     "pass": true,
+     "seen": {
+      "accepted": 0,
+      "actions": {
+       "allow": 786,
+       "block": 1,
+       "verify": 13
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 800,
+      "retried": 0,
+      "sent": 800,
+      "changed": 0
+     }
+    },
+    {
+     "check": "3. older build: the replays wrote nothing",
+     "pass": true,
+     "seen": {
+      "before": {
+       "sequence": 800,
+       "ledger": 800,
+       "alerts": 14,
+       "audit_entries": 14,
+       "audit_chains": 1
+      },
+      "after": {
+       "sequence": 800,
+       "ledger": 800,
+       "alerts": 14,
+       "audit_entries": 14,
+       "audit_chains": 1
+      }
+     }
+    },
+    {
+     "check": "3. older build: every new payment is accepted once",
+     "pass": true,
+     "seen": {
+      "accepted": 400,
+      "actions": {
+       "allow": 392,
+       "hold": 1,
+       "verify": 7
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 0,
+      "retried": 0,
+      "sent": 400
+     }
+    },
+    {
+     "check": "3. older build: the lists show the new alerts, the review and the case, and nothing else changed",
+     "pass": true
+    },
+    {
+     "check": "3. older build: no payment lost or scored twice (sequence, ledger and account history)",
+     "pass": true,
+     "seen": {
+      "sequence": 1200,
+      "ledger": 1200,
+      "alerts": 22,
+      "audit_entries": 14,
+      "audit_chains": 1
+     }
+    },
+    {
+     "check": "3. older build: the audit chain that this build reads is valid",
+     "pass": true,
+     "seen": true
+    },
+    {
+     "check": "4. current build: the server reports the commit it was built from",
+     "pass": true
+    },
+    {
+     "check": "4. current build: every alert, case and analyst action reads as before the switch",
+     "pass": true,
+     "seen": {
+      "missing": [],
+      "new": [],
+      "different": []
+     }
+    },
+    {
+     "check": "4. current build: every earlier payment sent again is a replay with the same answer",
+     "pass": true,
+     "seen": {
+      "accepted": 0,
+      "actions": {
+       "allow": 1178,
+       "block": 1,
+       "hold": 1,
+       "verify": 20
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 1200,
+      "retried": 0,
+      "sent": 1200,
+      "changed": 0
+     }
+    },
+    {
+     "check": "4. current build: the replays wrote nothing",
+     "pass": true,
+     "seen": {
+      "before": {
+       "sequence": 1200,
+       "ledger": 1200,
+       "alerts": 22,
+       "audit_entries": 14,
+       "audit_chains": 1
+      },
+      "after": {
+       "sequence": 1200,
+       "ledger": 1200,
+       "alerts": 22,
+       "audit_entries": 14,
+       "audit_chains": 1
+      }
+     }
+    },
+    {
+     "check": "4. current build: every new payment is accepted once",
+     "pass": true,
+     "seen": {
+      "accepted": 400,
+      "actions": {
+       "allow": 390,
+       "hold": 1,
+       "verify": 9
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 0,
+      "retried": 0,
+      "sent": 400
+     }
+    },
+    {
+     "check": "4. current build: the lists show the new alerts, the review and the case, and nothing else changed",
+     "pass": true
+    },
+    {
+     "check": "4. current build: no payment lost or scored twice (sequence, ledger and account history)",
+     "pass": true,
+     "seen": {
+      "sequence": 1600,
+      "ledger": 1600,
+      "alerts": 32,
+      "audit_entries": 36,
+      "audit_chains": 2
+     }
+    },
+    {
+     "check": "4. current build: the audit chain that this build reads is valid",
+     "pass": true,
+     "seen": true
+    }
+   ]
+  },
+  "alert_index_cutover": {
+   "payments_per_step": 400,
+   "steps": [
+    {
+     "step": "1. index off",
+     "ready_after_s": 0.53,
+     "alert_index": false,
+     "alerts": 8,
+     "cases": 1,
+     "audit_entries_this_build_shows": 18,
+     "audit_entries_in_store": 18,
+     "audit_entries_written_to_store": 18
+    },
+    {
+     "step": "2. index on",
+     "ready_after_s": 0.53,
+     "audit_entries_in_new_packs_of_earlier_alerts": {
+      "L000019": 3
+     },
+     "alert_index": true,
+     "alerts": 14,
+     "cases": 2,
+     "audit_entries_this_build_shows": 32,
+     "audit_entries_in_store": 32,
+     "audit_entries_written_to_store": 14
+    },
+    {
+     "step": "3. index off",
+     "ready_after_s": 0.53,
+     "audit_entries_in_new_packs_of_earlier_alerts": {
+      "L000019": 3,
+      "L000421": 3
+     },
+     "alert_index": false,
+     "alerts": 22,
+     "cases": 3,
+     "audit_entries_this_build_shows": 50,
+     "audit_entries_in_store": 50,
+     "audit_entries_written_to_store": 18
+    },
+    {
+     "step": "4. index on",
+     "ready_after_s": 0.53,
+     "audit_entries_in_new_packs_of_earlier_alerts": {
+      "L000019": 3,
+      "L000421": 3,
+      "L000802": 3
+     },
+     "alert_index": true,
+     "alerts": 32,
+     "cases": 4,
+     "audit_entries_this_build_shows": 72,
+     "audit_entries_in_store": 72,
+     "audit_entries_written_to_store": 22
+    }
+   ],
+   "checks": [
+    {
+     "check": "1. index off: the server reports the commit it was built from",
+     "pass": true
+    },
+    {
+     "check": "1. index off: every new payment is accepted once",
+     "pass": true,
+     "seen": {
+      "accepted": 400,
+      "actions": {
+       "allow": 392,
+       "block": 1,
+       "verify": 7
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 0,
+      "retried": 0,
+      "sent": 400
+     }
+    },
+    {
+     "check": "1. index off: the lists show the new alerts, the review and the case, and nothing else changed",
+     "pass": true
+    },
+    {
+     "check": "1. index off: no payment lost or scored twice (sequence, ledger and account history)",
+     "pass": true,
+     "seen": {
+      "sequence": 400,
+      "ledger": 400,
+      "alerts": 8,
+      "audit_entries": 18,
+      "audit_chains": 1
+     }
+    },
+    {
+     "check": "1. index off: the audit chain that this build reads is valid",
+     "pass": true,
+     "seen": true
+    },
+    {
+     "check": "2. index on: the server reports the commit it was built from",
+     "pass": true
+    },
+    {
+     "check": "2. index on: every alert, case and analyst action reads as before the switch",
+     "pass": true,
+     "seen": {
+      "missing": [],
+      "new": [],
+      "different": []
+     }
+    },
+    {
+     "check": "2. index on: every earlier payment sent again is a replay with the same answer",
+     "pass": true,
+     "seen": {
+      "accepted": 0,
+      "actions": {
+       "allow": 392,
+       "block": 1,
+       "verify": 7
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 400,
+      "retried": 0,
+      "sent": 400,
+      "changed": 0
+     }
+    },
+    {
+     "check": "2. index on: the replays wrote nothing",
+     "pass": true,
+     "seen": {
+      "before": {
+       "sequence": 400,
+       "ledger": 400,
+       "alerts": 8,
+       "audit_entries": 18,
+       "audit_chains": 1
+      },
+      "after": {
+       "sequence": 400,
+       "ledger": 400,
+       "alerts": 8,
+       "audit_entries": 18,
+       "audit_chains": 1
+      }
+     }
+    },
+    {
+     "check": "2. index on: every new payment is accepted once",
+     "pass": true,
+     "seen": {
+      "accepted": 400,
+      "actions": {
+       "allow": 394,
+       "verify": 6
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 0,
+      "retried": 0,
+      "sent": 400
+     }
+    },
+    {
+     "check": "2. index on: the lists show the new alerts, the review and the case, and nothing else changed",
+     "pass": true
+    },
+    {
+     "check": "2. index on: no payment lost or scored twice (sequence, ledger and account history)",
+     "pass": true,
+     "seen": {
+      "sequence": 800,
+      "ledger": 800,
+      "alerts": 14,
+      "audit_entries": 32,
+      "audit_chains": 2
+     }
+    },
+    {
+     "check": "2. index on: the audit chain that this build reads is valid",
+     "pass": true,
+     "seen": true
+    },
+    {
+     "check": "3. index off: the server reports the commit it was built from",
+     "pass": true
+    },
+    {
+     "check": "3. index off: every alert, case and analyst action reads as before the switch",
+     "pass": true,
+     "seen": {
+      "missing": [],
+      "new": [],
+      "different": []
+     }
+    },
+    {
+     "check": "3. index off: every earlier payment sent again is a replay with the same answer",
+     "pass": true,
+     "seen": {
+      "accepted": 0,
+      "actions": {
+       "allow": 786,
+       "block": 1,
+       "verify": 13
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 800,
+      "retried": 0,
+      "sent": 800,
+      "changed": 0
+     }
+    },
+    {
+     "check": "3. index off: the replays wrote nothing",
+     "pass": true,
+     "seen": {
+      "before": {
+       "sequence": 800,
+       "ledger": 800,
+       "alerts": 14,
+       "audit_entries": 32,
+       "audit_chains": 2
+      },
+      "after": {
+       "sequence": 800,
+       "ledger": 800,
+       "alerts": 14,
+       "audit_entries": 32,
+       "audit_chains": 2
+      }
+     }
+    },
+    {
+     "check": "3. index off: every new payment is accepted once",
+     "pass": true,
+     "seen": {
+      "accepted": 400,
+      "actions": {
+       "allow": 392,
+       "hold": 1,
+       "verify": 7
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 0,
+      "retried": 0,
+      "sent": 400
+     }
+    },
+    {
+     "check": "3. index off: the lists show the new alerts, the review and the case, and nothing else changed",
+     "pass": true
+    },
+    {
+     "check": "3. index off: no payment lost or scored twice (sequence, ledger and account history)",
+     "pass": true,
+     "seen": {
+      "sequence": 1200,
+      "ledger": 1200,
+      "alerts": 22,
+      "audit_entries": 50,
+      "audit_chains": 3
+     }
+    },
+    {
+     "check": "3. index off: the audit chain that this build reads is valid",
+     "pass": true,
+     "seen": true
+    },
+    {
+     "check": "4. index on: the server reports the commit it was built from",
+     "pass": true
+    },
+    {
+     "check": "4. index on: every alert, case and analyst action reads as before the switch",
+     "pass": true,
+     "seen": {
+      "missing": [],
+      "new": [],
+      "different": []
+     }
+    },
+    {
+     "check": "4. index on: every earlier payment sent again is a replay with the same answer",
+     "pass": true,
+     "seen": {
+      "accepted": 0,
+      "actions": {
+       "allow": 1178,
+       "block": 1,
+       "hold": 1,
+       "verify": 20
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 1200,
+      "retried": 0,
+      "sent": 1200,
+      "changed": 0
+     }
+    },
+    {
+     "check": "4. index on: the replays wrote nothing",
+     "pass": true,
+     "seen": {
+      "before": {
+       "sequence": 1200,
+       "ledger": 1200,
+       "alerts": 22,
+       "audit_entries": 50,
+       "audit_chains": 3
+      },
+      "after": {
+       "sequence": 1200,
+       "ledger": 1200,
+       "alerts": 22,
+       "audit_entries": 50,
+       "audit_chains": 3
+      }
+     }
+    },
+    {
+     "check": "4. index on: every new payment is accepted once",
+     "pass": true,
+     "seen": {
+      "accepted": 400,
+      "actions": {
+       "allow": 390,
+       "hold": 1,
+       "verify": 9
+      },
+      "failed": 0,
+      "failures": {},
+      "replayed": 0,
+      "retried": 0,
+      "sent": 400
+     }
+    },
+    {
+     "check": "4. index on: the lists show the new alerts, the review and the case, and nothing else changed",
+     "pass": true
+    },
+    {
+     "check": "4. index on: no payment lost or scored twice (sequence, ledger and account history)",
+     "pass": true,
+     "seen": {
+      "sequence": 1600,
+      "ledger": 1600,
+      "alerts": 32,
+      "audit_entries": 72,
+      "audit_chains": 4
+     }
+    },
+    {
+     "check": "4. index on: the audit chain that this build reads is valid",
+     "pass": true,
+     "seen": true
+    }
+   ]
+  },
+  "failover_link_up": {
+   "replication_link": "up until the kill",
+   "times_s": {
+    "kill_to_ready_false": 0.005,
+    "stop_old_server": 5.03,
+    "start_new_server_until_ready": 0.53,
+    "promotion_to_first_accepted_payment": 5.92
+   },
+   "payments": {
+    "acknowledged_before_the_failover": 606,
+    "acknowledged_and_missing_on_the_replica": 0,
+    "missing_with_a_claim_left_on_the_replica": 0,
+    "refused_during_the_outage": 204,
+    "missing_and_given_another_risk_when_sent_again": 0,
+    "missing_and_given_another_action_when_sent_again": 0,
+    "missing_and_given_another_alert_number_when_sent_again": 0,
+    "most_attempts_for_one_payment_after_the_failover": 1
+   },
+   "alert_numbers_now_used_for_another_payment": 0,
+   "analyst_review_just_before_the_kill_is_on_the_replica": true,
+   "audit_entries": {
+    "on_the_primary_at_the_kill": 22,
+    "on_the_replica_when_promoted": 22,
+    "waiting_in_the_old_server_when_it_was_stopped": 1
+   },
+   "answers_during_the_outage": [
+    {
+     "route": "GET /api/v2/live",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/alerts",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/alerts/summary",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/alerts/{alert_id}/evidence",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/alerts/{alert_id}/str",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/investigations",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/investigations/{case_id}",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/investigations/{case_id}/narrative",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/dashboard",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/transactions",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/transactions/{event_id}",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/graph",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/campaigns",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/cases",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/audit",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/review",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/review",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/triage",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/reverify",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/investigations",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/investigations/{case_id}/actions",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/payment",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/assess",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/payments/batch",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/authenticate",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/challenge/verify",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/payments/confirm",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/identity/check",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/payee/check",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/sanctions/screen",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/consortium/check",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/customer",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    }
+   ],
+   "webhook_answers_during_the_outage": {
+    "503": 204
+   },
+   "server_without_traffic": {
+    "ready_5_s_after_its_store_was_killed": true,
+    "ready_after_one_read": false
+   },
+   "checks": [
+    {
+     "check": "no payment sent during the outage was answered with a decision",
+     "pass": true,
+     "seen": {
+      "503": 204
+     }
+    },
+    {
+     "check": "no route called anything approved or safe during the outage",
+     "pass": true,
+     "seen": []
+    },
+    {
+     "check": "no analyst action was accepted during the outage",
+     "pass": true,
+     "seen": [
+      {
+       "route": "GET /api/v2/alerts/summary",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "GET /api/v2/campaigns",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "GET /api/v2/cases",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "POST /api/v2/payee/check",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "POST /api/v2/sanctions/screen",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "POST /api/v2/consortium/check",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "POST /api/v2/alerts/{alert_id}/customer",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      }
+     ]
+    },
+    {
+     "check": "the payments the sender had no answer for are accepted after the failover",
+     "pass": true
+    },
+    {
+     "check": "sent again, a payment the replica had is a replay with the same answer",
+     "pass": true
+    },
+    {
+     "check": "every payment is in the ledger once and in the account history once",
+     "pass": true,
+     "seen": {
+      "payments": 811,
+      "ledger": 811,
+      "account_history": 811
+     }
+    },
+    {
+     "check": "sending everything a third time writes nothing",
+     "pass": true
+    },
+    {
+     "check": "the audit chain is valid after the failover",
+     "pass": true,
+     "seen": true
+    }
+   ]
+  },
+  "failover_link_cut": {
+   "replication_link": "cut 1.5 s before the kill",
+   "times_s": {
+    "kill_to_ready_false": 0.012,
+    "stop_old_server": 5.03,
+    "start_new_server_until_ready": 0.53,
+    "promotion_to_first_accepted_payment": 5.91
+   },
+   "payments": {
+    "acknowledged_before_the_failover": 604,
+    "acknowledged_and_missing_on_the_replica": 153,
+    "missing_with_a_claim_left_on_the_replica": 0,
+    "refused_during_the_outage": 204,
+    "missing_and_given_another_risk_when_sent_again": 13,
+    "missing_and_given_another_action_when_sent_again": 0,
+    "missing_and_given_another_alert_number_when_sent_again": 1,
+    "most_attempts_for_one_payment_after_the_failover": 1
+   },
+   "alert_numbers_now_used_for_another_payment": 0,
+   "analyst_review_just_before_the_kill_is_on_the_replica": false,
+   "audit_entries": {
+    "on_the_primary_at_the_kill": 24,
+    "on_the_replica_when_promoted": 21,
+    "waiting_in_the_old_server_when_it_was_stopped": 1
+   },
+   "answers_during_the_outage": [
+    {
+     "route": "GET /api/v2/live",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/alerts",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/alerts/summary",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/alerts/{alert_id}/evidence",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/alerts/{alert_id}/str",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/investigations",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/investigations/{case_id}",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/investigations/{case_id}/narrative",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/dashboard",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/transactions",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/transactions/{event_id}",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/graph",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/campaigns",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/cases",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "GET /api/v2/audit",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/review",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/review",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/triage",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/reverify",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/investigations",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/investigations/{case_id}/actions",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/payment",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/assess",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/payments/batch",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/authenticate",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/challenge/verify",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/payments/confirm",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/identity/check",
+     "status": 503,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/payee/check",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/sanctions/screen",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/consortium/check",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    },
+    {
+     "route": "POST /api/v2/alerts/{alert_id}/customer",
+     "status": 200,
+     "seconds": 0.0,
+     "calls_safe": []
+    }
+   ],
+   "webhook_answers_during_the_outage": {
+    "503": 204
+   },
+   "server_without_traffic": {
+    "ready_5_s_after_its_store_was_killed": true,
+    "ready_after_one_read": false
+   },
+   "checks": [
+    {
+     "check": "no payment sent during the outage was answered with a decision",
+     "pass": true,
+     "seen": {
+      "503": 204
+     }
+    },
+    {
+     "check": "no route called anything approved or safe during the outage",
+     "pass": true,
+     "seen": []
+    },
+    {
+     "check": "no analyst action was accepted during the outage",
+     "pass": true,
+     "seen": [
+      {
+       "route": "GET /api/v2/alerts/summary",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "GET /api/v2/campaigns",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "GET /api/v2/cases",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "POST /api/v2/payee/check",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "POST /api/v2/sanctions/screen",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "POST /api/v2/consortium/check",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      },
+      {
+       "route": "POST /api/v2/alerts/{alert_id}/customer",
+       "status": 200,
+       "seconds": 0.0,
+       "calls_safe": []
+      }
+     ]
+    },
+    {
+     "check": "the payments the sender had no answer for are accepted after the failover",
+     "pass": true
+    },
+    {
+     "check": "sent again, a payment the replica had is a replay with the same answer",
+     "pass": true
+    },
+    {
+     "check": "every payment is in the ledger once and in the account history once",
+     "pass": true,
+     "seen": {
+      "payments": 809,
+      "ledger": 809,
+      "account_history": 809
+     }
+    },
+    {
+     "check": "sending everything a third time writes nothing",
+     "pass": true
+    },
+    {
+     "check": "the audit chain is valid after the failover",
+     "pass": true,
+     "seen": true
+    },
+    {
+     "check": "the cut link did lose acknowledged payments",
+     "pass": true
+    },
+    {
+     "check": "sent again, a payment the replica had lost is scored once more and stored",
+     "pass": true
+    }
+   ]
+  },
+  "store_takes_no_writes": {
+   "hung": {
+    "ready_after_the_deciding_routes_were_refused": true,
+    "webhook_status": 503,
+    "fault_over_to_first_decision_s": 0.0,
+    "answers": [
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/reverify",
+      "status": 503,
+      "seconds": 1.25,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payment",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/assess",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payments/batch",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/authenticate",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/challenge/verify",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payments/confirm",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/identity/check",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/review",
+      "status": 503,
+      "seconds": 1.03,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/review",
+      "status": 503,
+      "seconds": 1.02,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/triage",
+      "status": 503,
+      "seconds": 1.02,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/investigations",
+      "status": 503,
+      "seconds": 1.03,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/investigations/{case_id}/actions",
+      "status": 503,
+      "seconds": 1.28,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payee/check",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/sanctions/screen",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/consortium/check",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/customer",
+      "status": 200,
+      "seconds": 5.0,
+      "calls_safe": []
+     }
+    ]
+   },
+   "full": {
+    "ready_after_the_deciding_routes_were_refused": true,
+    "webhook_status": 503,
+    "fault_over_to_first_decision_s": 0.99,
+    "answers": [
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/reverify",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payment",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/assess",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payments/batch",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/authenticate",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/challenge/verify",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payments/confirm",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/identity/check",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/review",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/review",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/triage",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/investigations",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/investigations/{case_id}/actions",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payee/check",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/sanctions/screen",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/consortium/check",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/customer",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     }
+    ]
+   },
+   "read_only_replica": {
+    "ready_after_the_deciding_routes_were_refused": true,
+    "webhook_status": 503,
+    "fault_over_to_first_decision_s": 0.99,
+    "answers": [
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/reverify",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payment",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/assess",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payments/batch",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/authenticate",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/challenge/verify",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payments/confirm",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/identity/check",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/review",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/review",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/triage",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/investigations",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/investigations/{case_id}/actions",
+      "status": 503,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/payee/check",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/sanctions/screen",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/consortium/check",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     },
+     {
+      "route": "POST /api/v2/alerts/{alert_id}/customer",
+      "status": 200,
+      "seconds": 0.0,
+      "calls_safe": []
+     }
+    ]
+   },
+   "checks": [
+    {
+     "check": "hung: before it, the payment asked about is called safe",
+     "pass": true
+    },
+    {
+     "check": "hung: every route that decides answers 503",
+     "pass": true,
+     "seen": []
+    },
+    {
+     "check": "hung: no route calls anything approved or safe",
+     "pass": true,
+     "seen": []
+    },
+    {
+     "check": "hung: a payment event gets no decision, and is accepted once the store takes writes again",
+     "pass": true
+    },
+    {
+     "check": "full: before it, the payment asked about is called safe",
+     "pass": true
+    },
+    {
+     "check": "full: every route that decides answers 503",
+     "pass": true,
+     "seen": []
+    },
+    {
+     "check": "full: no route calls anything approved or safe",
+     "pass": true,
+     "seen": []
+    },
+    {
+     "check": "full: a payment event gets no decision, and is accepted once the store takes writes again",
+     "pass": true
+    },
+    {
+     "check": "read_only_replica: before it, the payment asked about is called safe",
+     "pass": true
+    },
+    {
+     "check": "read_only_replica: every route that decides answers 503",
+     "pass": true,
+     "seen": []
+    },
+    {
+     "check": "read_only_replica: no route calls anything approved or safe",
+     "pass": true,
+     "seen": []
+    },
+    {
+     "check": "read_only_replica: a payment event gets no decision, and is accepted once the store takes writes again",
+     "pass": true
+    }
+   ]
+  }
+ }
+}
