@@ -6,7 +6,7 @@
 //   BASE=http://localhost:8011 VIEWPORT=desktop node tests/e2e/smoke.js      (VIEWPORT: desktop 1440, tablet 834, phone 390)
 // (the report and screenshot steps send more than the default 240 requests per 10 s from one client, so raise the limit)
 // Uses Playwright (Apache-2.0) and Chromium. SHOTS=1 also writes screenshots of every view at desktop, tablet and phone width to
-// docs/screenshots/.
+// work/screenshots/ (ignored by git).
 const {chromium} = require("playwright");
 const path = require("path");
 
@@ -15,7 +15,7 @@ const SHOTS = process.env.SHOTS === "1";
 const VIEWPORTS = {desktop: [1440, 900], tablet: [834, 1112], phone: [390, 844]};
 const VIEWPORT = process.env.VIEWPORT || "desktop";
 const SIZES = [[1440, 900, "desktop"], [834, 1112, "tablet"], [390, 844, "phone"]];
-const OUT = path.join(__dirname, "..", "..", "docs", "screenshots");
+const OUT = path.join(__dirname, "..", "..", "work", "screenshots");
 const results = [];
 
 async function check(name, fn) {

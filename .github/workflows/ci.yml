@@ -82,7 +82,7 @@ jobs:
           python3 -I research/build_evidence.py --check
           python3 -I research/test_build_evidence.py
 
-      # cargo fmt --check is not run: the code base is not rustfmt-clean yet.
+      # cargo fmt --check is not run on purpose: docs/PRE_DOMAIN_ROADMAP.md, G-21.
       - name: Verify frozen payment baseline (ML-01)
         run: python3 -I research/verify_payment_baseline.py
 

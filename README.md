@@ -1,6 +1,6 @@
 # RuseTect
 
-[Standalone installation and verification](docs/STANDALONE.md)
+[Documentation](docs/README.md) · [Standalone installation and verification](docs/STANDALONE.md)
 
 RuseTect detects scam payments and money mule activity in digital banking. It follows a scam from the first message a
 victim receives to the accounts that launder the money, and it answers with the lightest intervention that fits the
@@ -171,11 +171,9 @@ belongs to, so buttons the role or the four-eyes rule would refuse are disabled.
 
 | Dashboard (desktop) | Alert drawer with review and triage (desktop) |
 | --- | --- |
-| ![Executive dashboard](docs/screenshots/w3-dashboard-desktop.png) | ![Alert drawer](docs/screenshots/w3-alert-drawer-desktop.png) |
+| ![Executive dashboard](docs/images/dashboard.jpg) | ![Alert drawer](docs/images/alert.jpg) |
 | **Network (tablet)** | **Investigation workspace (phone)** |
-| ![Network view at tablet width](docs/screenshots/w4-network-tablet.png) | ![Case workspace at phone width](docs/screenshots/w5-case-phone.png) |
-
-Every view at desktop, tablet and phone width is in `docs/screenshots/`.
+| ![Network view at tablet width](docs/images/network.jpg) | ![Case workspace at phone width](docs/images/case.jpg) |
 
 Browser tests (Playwright and Chromium, `tests/e2e/smoke.js`) run against a demo server at three widths:
 
@@ -183,7 +181,7 @@ Browser tests (Playwright and Chromium, `tests/e2e/smoke.js`) run against a demo
 RUSETECT_DEMO=1 RUSETECT_RATE_LIMIT=100000 ./target/release/rusetect-server --port 8011 &
 cd tests/e2e && npm ci && npx playwright install chromium
 for v in desktop tablet phone; do BASE=http://localhost:8011 VIEWPORT=$v node smoke.js; done   # restart the server between widths for a clean desk
-SHOTS=1 BASE=http://localhost:8011 node smoke.js   # also rewrites the screenshots
+SHOTS=1 BASE=http://localhost:8011 node smoke.js   # also writes screenshots of every view to work/screenshots/
 ```
 
 ### Web UI (`web/`)
@@ -219,9 +217,8 @@ The Python scripts in `research/` need the packages pinned in `research/requirem
 | Balabit Mouse Dynamics Challenge | [github.com/balabit/Mouse-Dynamics-Challenge](https://github.com/balabit/Mouse-Dynamics-Challenge) |
 | PaySim | [Kaggle: ealaxi/paysim1](https://www.kaggle.com/datasets/ealaxi/paysim1) |
 
-The training and evaluation pipeline is being ported to Rust in `crates/rusetect-ml` (next commits). Until it lands,
-the scripts that produced `results/` are in the Python edition, [Nemesis1](https://github.com/parth18-ux/Nemesis1) `ml/`.
-
+The scripts that produced `results/`, named `ml/*.py` in the documents, are in the Python edition,
+[Nemesis1](https://github.com/parth18-ux/Nemesis1). Those that produced `research/out/` are here in `research/`.
 
 ## Deployment
 
@@ -250,12 +247,16 @@ default and purpose, is listed in [the runbook](docs/RUNBOOK.md#9-environment-va
 ```
 crates/rusetect/          core library: live engine, model inference, risk layers, review desk, signing
 crates/rusetect-server/   HTTP API and pages (rusetect-server), Redis state and stream workers (rusetect-worker, rusetect-replay)
-crates/rusetect-ml/       feature building, training, benchmarks and evaluations
+crates/rusetect-ai/       AI provider adapters, routing and budget
 service/models/           served models and thresholds
-service/static/           web pages
+service/static/           web pages (the built UI; its source is web/)
+web/                      React and TypeScript source of the UI
+research/                 experiments, with their results in research/out/
+tools/                    pilot, monitoring and recovery programs
+deploy/                   Dockerfile and docker-compose.yml
 results/                  measured results, one JSON file per evaluation
 report/                   source of the benchmark report page
-docs/                     design notes and results
+docs/                     documentation, by reader: docs/README.md
 ```
 
 ## Limitations

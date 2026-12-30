@@ -2,7 +2,7 @@
 //! e-mail, call transcript).
 //!
 //!   featurize()    hashed word 1-2 grams + character 3-5 grams, sublinear TF x IDF, L2-normalised. Used by the
-//!                  trainer (rusetect-ml train-message-model) and the API, so offline and online scores match exactly.
+//!                  trainer (ml/train_message_model.py in Nemesis1) and the API, so offline and online scores match exactly.
 //!   tag()          rule-based explanation: which scam workflow the text resembles and which pressure tactics it uses.
 //!   entities()     UPI IDs, phone numbers, links, account numbers and amounts mentioned in the text.
 //!   MessageModel   loads service/models/message_model.json (logistic regression weights) and scores a text.

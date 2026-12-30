@@ -4,7 +4,7 @@ Backlog item S-06 of `docs/PRE_DOMAIN_ROADMAP.md`. This version replaces the ear
 adds the route inventory, the configuration and data-store inventory, a numbered threat register with owners and test
 evidence, and a reconciliation of `docs/SECURITY_REVIEW.md` findings F1 to F11 against the code.
 
-- **Basis.** Code on branch `ccr-a05856fa-mavodd` at `b9d6d45` (PR #52 head, since merged to main as `c392b07`), read on
+- **Basis.** Code at `b9d6d45` (PR #52 head, since merged to main as `c392b07`), read on
   29 November 2026, with the changes of PR #54 (T-02 demo ingress guard, build commit in `/api/health`, Redis URL
   check; merged to main as `78eb1d0` on 1 December 2026) noted where they apply. Line numbers refer to main at `78eb1d0` and were checked
   unchanged at `ba7f194` (PR #53 and PR #56 merged on 2 December 2026; neither changes server source).

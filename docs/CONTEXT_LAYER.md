@@ -1,14 +1,12 @@
 # Context layer: how it was built and measured
 
-Every number below comes from a script in `ml/` and a file in `results/`; all data is synthetic or fictional.
+Every number below comes from a file in `results/`. The scripts named `ml/*.py` and the Python tests that produced them are in the
+Python edition, [Nemesis1](https://github.com/parth18-ux/Nemesis1). All data is synthetic or fictional.
 
 ## Run it
 
 ```bash
-pip install -r requirements.txt polars
-uvicorn index:app --port 8001
-# workspace    http://localhost:8001/app  (/console and /investigate redirect to #/dashboard and #/alerts)
-pytest tests/
+RUSETECT_DEMO=1 cargo run --release -p rusetect-server -- --port 8001   # workspace: http://localhost:8001/app
 ```
 
 ## What was built
