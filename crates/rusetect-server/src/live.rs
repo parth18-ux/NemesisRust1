@@ -27,7 +27,7 @@
 //! Concurrency (Redis mode): scoring and Redis I/O run outside the state mutex, on a small connection pool
 //! (RUSETECT_LIVE_POOL, default 2 x logical CPUs). Payments that share a payer or a payee are scored one at a time
 //! (account stripes for both, taken in ascending order, held across the account-state read, write and pair window); the
-//! state mutex is held only for the in-process part (drift, PRAMAAN, desk alert and chain); a decision that is not
+//! state mutex is held only for the in-process part (drift, account-takeover check, desk alert and chain); a decision that is not
 //! `allow` holds `ledger_order` from before that lock through the commit, so live:ledger receives the desk's hash chain in
 //! order. Lock order: ledger_order, then state; alert_io, then state. Per event: four Redis round trips (claim and seq,
 //! account-state read, account-state write with pair window, commit), and one for the audit log when the event is chained
@@ -693,7 +693,7 @@ pub(crate) fn store_err(e: redis::RedisError) -> ApiError {
     ApiError::new(503, format!("durable store unavailable: {e}"))
 }
 
-/// A parsed payment event: the /v2/assess body plus event_id and an optional PRAMAAN request.
+/// A parsed payment event: the /v2/assess body plus event_id and an optional account-takeover check request.
 pub struct Event {
     pub id: String,
     pub a: AssessIn,
@@ -830,7 +830,7 @@ fn ingest_redis(app: &crate::Shared, du: &Durable, ev: &Event, ready: Result<(),
             return Err(store_err(e));
         }
     };
-    // P2, state lock: 3-4 (PRAMAAN only raises, so an allow without a PRAMAAN request stays unchained)
+    // P2, state lock: 3-4 (the account-takeover check only raises, so an allow without its request stays unchained)
     let chained = decision_rank(r["final_decision"].as_str().unwrap_or("Approve")) > 0 || ev.auth.is_some();
     // (held to the end, so live:ledger receives the chained entries in desk order)
     let _order = chained.then(|| lock(&du.ledger_order));
@@ -913,9 +913,9 @@ fn stored(v: Option<String>) -> Result<(Value, bool), ApiError> {
     }
 }
 
-/// 2-4: score with the engine, apply PRAMAAN, open the alert, append the ledger entry. Returns (record, alert, entry).
+/// 2-4: score with the engine, apply the account-takeover check, open the alert, append the ledger entry. Returns (record, alert, entry).
 /// `scored` is the bank-scale result in Redis mode (scored before the state lock); in memory mode None, or the abstention
-/// of a payment the model must not score. An abstention only PRAMAAN can raise; not raised, it opens no alert.
+/// of a payment the model must not score. An abstention only the account-takeover check can raise; not raised, it opens no alert.
 fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64, scored: Option<&Value>) -> Result<(Value, Option<Value>, Value), ApiError> {
     let inputs = ev.a.dump_without_message();
     // 2. score: in memory the full /v2/assess path (cascade, hardening, pair window, lures, context, session, alert);
@@ -941,8 +941,8 @@ fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64
                     "context_band": r["context_band"], "context": {"ruleset": RULESET_VERSION}}), None, json!([]))
         }
     };
-    // 3. PRAMAAN account-takeover check when the event carries one: challenge asks for verification, block blocks
-    let mut pramaan = Value::Null;
+    // 3. account-takeover check when the event carries one: challenge asks for verification, block blocks
+    let mut account_takeover = Value::Null;
     if let (Some(req), Some(a)) = (ev.auth.as_ref(), s.auth.as_mut()) {
         let r = a.authenticate(req, format!("ev-{}", ev.id));
         let rank = match r["decision"].as_str() { Some("block") => 3, Some("challenge") => 1, _ => 0 };
@@ -950,13 +950,13 @@ fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64
         if rank > cur {
             assessed["final_decision"] = json!(DECISIONS[rank]);
             if cur == 0 {
-                assessed["raised_by_pramaan"] = json!(true); // nothing else raised it: the STR draft must not name the score
+                assessed["raised_by_account_takeover"] = json!(true); // nothing else raised it: the STR draft must not name the score
             }
             if let Some(aid) = &alert_id {
                 s.desk.set_field(aid, "shown_decision", json!(if rank == 3 { "Hold + recommend block" } else { DECISIONS[rank] }));
             }
         }
-        pramaan = json!({"decision": r["decision"], "decision_id": r["decision_id"], "risk_score": r["risk_score"], "raised": rank > cur});
+        account_takeover = json!({"decision": r["decision"], "decision_id": r["decision_id"], "risk_score": r["risk_score"], "raised": rank > cur});
     }
     // 4. act: a person looks at anything above allow (the desk opens the alert); every decision gets a ledger entry
     if alert_id.is_none() {
@@ -989,7 +989,7 @@ fn decide(s: &mut AppState, ev: &Event, d: &rusetect::payment::Payment, seq: u64
     let durable = s.live.configured();
     let rec = json!({"event_id": ev.id, "seq": seq, "source": "live", "received_at": utc_now_z(), "action": action,
                      "final_decision": final_decision, "payment_decision": assessed["payment_decision"], "risk": assessed["risk"],
-                     "unscored": assessed["unscored"], "context_band": assessed["context_band"], "reasons": reasons, "pramaan": pramaan, "alert_id": alert_id,
+                     "unscored": assessed["unscored"], "context_band": assessed["context_band"], "reasons": reasons, "account_takeover": account_takeover, "alert_id": alert_id,
                      "ledger": {"seq": entry["seq"], "hash": entry["hash"]}, "payment": payment, "durable": durable,
                      "store": if durable { "redis" } else { "memory" }});
     Ok((rec, alert, entry))

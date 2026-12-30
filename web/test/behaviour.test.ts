@@ -1,6 +1,6 @@
 import {describe, it, expect} from "vitest";
 import {ApiError} from "../src/lib/api";
-import {customerView, digraphsOf, duressRecord, failText, formOf, identityBody, onboardBody, onboardProblem, pillOf, pramaanBody, pramaanProblem, PRESETS, sessionRows,
+import {customerView, digraphsOf, duressRecord, failText, formOf, identityBody, onboardBody, onboardProblem, pillOf, takeoverBody, takeoverProblem, PRESETS, sessionRows,
   rhythm, synthetic, typedSample, typingKind, enrolStatus} from "../src/lib/behaviour";
 import {simulation, typingTest} from "../src/lib/behaviourFacts";
 
@@ -36,16 +36,16 @@ describe("typing capture", () => {
 });
 
 describe("request bodies", () => {
-  it("PRAMAAN: blank SIM is null, ts is passed through, numbers are numbers", () => {
-    const b = pramaanBody("u", 1000, PRESETS.swap) as any;
+  it("account takeover: blank SIM is null, ts is passed through, numbers are numbers", () => {
+    const b = takeoverBody("u", 1000, PRESETS.swap) as any;
     expect([b.user_id, b.ts, b.device.device_id, b.device.sim_change_hours, b.behaviour.input_events, b.transaction.amount]).toEqual(["u", 1000, "attacker-phone", 1, 2, 60000]);
-    expect((pramaanBody("u", 1, PRESETS.owner) as any).device.sim_change_hours).toBeNull();
+    expect((takeoverBody("u", 1, PRESETS.owner) as any).device.sim_change_hours).toBeNull();
   });
-  it("PRAMAAN: refuses a negative amount and a bad SIM, in the old wording", () => {
-    expect(pramaanProblem({...PRESETS.owner, amount: "-1"})).toBe("Amount must be a number of 0 or more.");
-    expect(pramaanProblem({...PRESETS.owner, events: ""})).toBe("Input events must be a number of 0 or more.");
-    expect(pramaanProblem({...PRESETS.owner, sim: "x"})).toBe("SIM change hours must be a number of 0 or more.");
-    expect(pramaanProblem(PRESETS.coached)).toBeNull();
+  it("account takeover: refuses a negative amount and a bad SIM, in the old wording", () => {
+    expect(takeoverProblem({...PRESETS.owner, amount: "-1"})).toBe("Amount must be a number of 0 or more.");
+    expect(takeoverProblem({...PRESETS.owner, events: ""})).toBe("Input events must be a number of 0 or more.");
+    expect(takeoverProblem({...PRESETS.owner, sim: "x"})).toBe("SIM change hours must be a number of 0 or more.");
+    expect(takeoverProblem(PRESETS.coached)).toBeNull();
   });
   it("identity: splits the enrolled list and nulls the blanks", () => {
     expect(identityBody({dev: " ", enrolled: "a, b,,c", sim: ""})).toEqual({device_hash: null, enrolled_device_hashes: ["a", "b", "c"], sim_swap_hours: null});
@@ -91,10 +91,10 @@ describe("session signals and errors", () => {
 });
 
 describe("figures come from the result files", () => {
-  it("reads the typing verifier test and the PRAMAAN simulation, each with its file", () => {
+  it("reads the typing verifier test and the account-takeover simulation, each with its file", () => {
     expect(typingTest.one.auc).toMatchObject({source: "results/aalto_eval.json", key: "test.verifier_gbm.1_sentence.roc_auc"});
     expect(typingTest.three.auc.v).toBeGreaterThan(typingTest.one.auc.v);
-    expect(simulation.pramaan.stopped.source).toBe("research/out/pramaan_eval.json");
+    expect(simulation.check.stopped.source).toBe("research/out/pramaan_eval.json");
     expect(simulation.scenarios.length).toBeGreaterThan(0);
   });
 });

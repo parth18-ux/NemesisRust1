@@ -407,7 +407,7 @@ def products():
         ("Payee check", "yes, made-up names", data("name_matching_cases"), f"{src(pc)}, v1 is served because v2 failed its rule, {get(pc, 'date')}, fresh test",
          f"same person gets match or close match {pct(p['same_match_or_close'])}; precision of match {pct(p['match_precision'])}",
          f"{num(p['different_labelled_match'])} different people were called a match; {pct(p['different_close_match_share'])} of different people get close match. Real bank names: {NM}", "Warns the payer before a payment. The payer decides"),
-        ("PRAMAAN login check", "yes, simulated logins", data("pramaan_sessions"), f"{src(pr)}, model `{get('service/models/auth_config.json', 'version')}`, the case without behaviour data",
+        ("Account-takeover check", "yes, simulated logins", data("pramaan_sessions"), f"{src(pr)}, model `{get('service/models/auth_config.json', 'version')}`, the case without behaviour data",
          f"stops {pct(pram['attack_requests_stopped'])} of attack requests, challenges {pct(pram['genuine_challenged'])} of good requests",
          f"weakest attack is {weak} ({pct(st[weak])}); good requests refused {pct(pram['genuine_refused'])}. The simulator belongs to the same project as the model. Real logins: {NM}", "Allows a login, asks for a stronger step or refuses it. It does not decide on a payment"),
         ("Challenge (message and context rules)", "yes, cases written by us", data("challenge_probes"), f"{src(ch)}, rules {cs['ruleset']}; the code now has {rules}",

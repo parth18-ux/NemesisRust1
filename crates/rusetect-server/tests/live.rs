@@ -81,9 +81,9 @@ async fn blocked_event(app: &axum::Router, tag: &str) -> Value {
     e1["auth"] = auth(1.767e9, 60000.0);
     let (s, r1, _) = send(app, &e1, now(), None).await;
     assert_eq!(s, StatusCode::OK, "{r1}");
-    assert_eq!(r1["pramaan"]["decision"], "challenge", "{r1}");
+    assert_eq!(r1["account_takeover"]["decision"], "challenge", "{r1}");
     assert_ne!(r1["action"], "allow", "a challenge asks for verification at least");
-    let v = post(app, "/api/v2/challenge/verify", json!({"decision_id": r1["pramaan"]["decision_id"], "passed": false})).await;
+    let v = post(app, "/api/v2/challenge/verify", json!({"decision_id": r1["account_takeover"]["decision_id"], "passed": false})).await;
     assert_eq!(v["decision"], "block", "{v}");
     let mut e2 = event(&format!("{tag}-2"), &format!("{tag}A"));
     e2["timestamp"] = json!("2022-09-09 10:05");
@@ -182,7 +182,7 @@ async fn bad_signature_and_stale_timestamp_are_refused() {
 async fn block_decision_opens_an_alert_and_a_ledger_entry() {
     let (app, shared) = app();
     let r = blocked_event(&app, "blk").await;
-    assert_eq!((r["action"].as_str(), r["pramaan"]["decision"].as_str()), (Some("block"), Some("block")), "{r}");
+    assert_eq!((r["action"].as_str(), r["account_takeover"]["decision"].as_str()), (Some("block"), Some("block")), "{r}");
     assert_eq!(r["final_decision"], "Block + STR draft");
     let aid = r["alert_id"].as_str().expect("alert opened").to_string();
     let st = shared.state.lock().unwrap();
@@ -286,9 +286,9 @@ async fn an_unknown_rail_is_stored_unscored_in_redis() {
     assert_eq!(redis::cmd("KEYS").arg("un:*UNONLY*").query::<Vec<String>>(&mut con).unwrap(), Vec::<String>::new());
 }
 
-/// PRAMAAN still runs on an unscored event: it can raise it, which opens an alert, but there is still no score.
+/// The account-takeover check still runs on an unscored event: it can raise it, which opens an alert, but there is still no score.
 #[tokio::test]
-async fn pramaan_raises_an_unscored_event() {
+async fn account_takeover_raises_an_unscored_event() {
     let mem = app();
     let r = redis_server();
     let mut apps = vec![mem];
@@ -300,7 +300,7 @@ async fn pramaan_raises_an_unscored_event() {
         let mut e = upi_event("UP-1", "UP");
         e["auth"] = auth(1.767e9, 60000.0);
         let (s, r, _) = send(&app, &e, now(), None).await;
-        assert_eq!((s, r["pramaan"]["raised"].as_bool()), (StatusCode::OK, Some(true)), "{r}");
+        assert_eq!((s, r["account_takeover"]["raised"].as_bool()), (StatusCode::OK, Some(true)), "{r}");
         assert_eq!((r["action"].as_str(), r["final_decision"].as_str(), r["payment_decision"].as_str()), (Some("verify"), Some("Step-up verification"), Some("Not scored")));
         assert!(r["risk"].is_null() && r["unscored"].is_string(), "{r}");
         let aid = r["alert_id"].as_str().expect("an alert");
@@ -312,7 +312,7 @@ async fn pramaan_raises_an_unscored_event() {
         let mut e = event("UP-2", "UP2");
         e["auth"] = auth(1.767e9, 60000.0);
         let (_, r, _) = send(&app, &e, now(), None).await;
-        assert_eq!((r["payment_decision"].as_str(), r["pramaan"]["raised"].as_bool()), (Some("Approve"), Some(true)), "{r}");
+        assert_eq!((r["payment_decision"].as_str(), r["account_takeover"]["raised"].as_bool()), (Some("Approve"), Some(true)), "{r}");
         let draft = get(&app, &format!("/api/v2/alerts/{}/str", r["alert_id"].as_str().unwrap())).await;
         assert!(draft["sections"]["D_grounds_of_suspicion"][0].as_str().unwrap().ends_with("raised by the account-takeover check alone"), "{draft}");
     }
@@ -651,7 +651,7 @@ async fn concurrent_duplicates_commit_once() {
     assert_eq!(get_int(&mut con, "cd:live:seq"), 1, "a replay does not advance live:seq");
 }
 
-/// 200 events from 16 concurrent senders, a quarter from one payer, some raised by PRAMAAN: sequence numbers are unique
+/// 200 events from 16 concurrent senders, a quarter from one payer, some raised by the account-takeover check: sequence numbers are unique
 /// and gap-free, every event has one ledger entry, the shared payer's count is exact, and the chained entries reach
 /// live:ledger in chain order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -690,7 +690,7 @@ async fn concurrent_events_keep_ledger_and_state_consistent() {
     let ledger: Vec<String> = redis::cmd("LRANGE").arg("cc:live:ledger").arg(0).arg(-1).query(&mut con).unwrap();
     let st = shared.state.lock().unwrap();
     let chained: Vec<Value> = ledger.iter().map(|x| serde_json::from_str::<Value>(x).unwrap()).filter(|e| !e["seq"].is_null()).collect();
-    assert!(chained.len() >= 20, "the PRAMAAN-raised events are chained: {}", chained.len());
+    assert!(chained.len() >= 20, "the events raised by the account-takeover check are chained: {}", chained.len());
     let mut last = 0;
     for e in &chained {
         let n = e["seq"].as_u64().unwrap();

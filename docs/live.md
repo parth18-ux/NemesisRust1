@@ -24,7 +24,7 @@ openssl rand -hex 32
 `POST /api/v2/events/payment` with:
 
 - body: the `/api/v2/assess` body (payment fields, optional `message`, `consent`, `session`) plus `event_id`
-  (your unique id, 1 to 128 characters) and, optionally, `auth`: a PRAMAAN request (`user_id`, `ts` and the
+  (your unique id, 1 to 128 characters) and, optionally, `auth`: an account-takeover request (`user_id`, `ts` and the
   `device`, `network`, `behaviour`, `transaction` objects, as for `/api/v2/authenticate`);
 - `X-RuseTect-Timestamp`: the current time in epoch seconds;
 - `X-RuseTect-Signature`: `v1=` + hex HMAC-SHA256 of `{timestamp}.{raw body}` with the secret. Several comma separated
@@ -87,7 +87,7 @@ async function send(event, url) {
 | `final_decision`, `payment_decision` | the engine's band names (`Approve`, `Step-up verification`, `Hold for analyst`, `Block + STR draft`) after and before the context layer; `Not scored` with `shadow_review` |
 | `risk`, `context_band`, `reasons` | engine risk (null when the L1 gatekeeper cleared it or the payment was not scored), context band, top reasons (in-memory mode) |
 | `unscored` | null, or why the payment model did not score it: the unknown fields and their values |
-| `pramaan` | null, or the account-takeover decision (`allow`/`challenge`/`block`), its `decision_id` and whether it `raised` the action |
+| `account_takeover` | null, or the account-takeover decision (`allow`/`challenge`/`block`), its `decision_id` and whether it `raised` the action |
 | `alert_id` | the review alert opened for verify/hold/block (null for allow and `shadow_review`); analysts act on it at `/api/v2/alerts/{id}/review` |
 | `ledger` | `seq` (the entry's position in this server's hash-chained log) and `hash` of the ledger entry written for this decision; the entry carries the event's `seq` as `event_seq`. With Redis, `allow` decisions and unscored events are written to `live:ledger` only, unchained, with `seq` null |
 | `payment`, `received_at`, `latency_ms`, `source` | what was decided on, when, how long it took; `source` is `live` |
@@ -103,7 +103,7 @@ the reason in `unscored`.
 - **It is not an allow and not a hold.** RuseTect has no opinion. Continue with the bank's own process.
 - It opens no alert. Analysts see these payments on the Pilot health page and in
   `GET /api/v2/live?action=shadow_review`.
-- The PRAMAAN check still runs when the event has `auth`. It can raise the action to `verify` or `block` and open an
+- The account-takeover check still runs when the event has `auth`. It can raise the action to `verify` or `block` and open an
   alert. `risk` stays null and `unscored` stays filled.
 - The `message` and `session` fields of such an event are not checked.
 - The payment does not enter account history. Later payments of these accounts are scored as if it never happened, so
@@ -325,7 +325,7 @@ full page, the API rebuilds the response from one authoritative snapshot.
 
 - With Redis, scoring uses the bank-scale path (the streaming workers' code): the payment cascade, hardening, the 24 h
   pair window and the context layer from account history. The message, session and lure signals, per-feature
-  reasons and temporal-motif reasons are applied only in memory mode, and PRAMAAN's per-user history is kept per function instance.
+  reasons and temporal-motif reasons are applied only in memory mode, and the account-takeover check's per-user history is kept per function instance.
 - The ledger is hash chained within one server process; with Redis, entries from several instances are ordered by
   `event_seq`, not chained to each other, and `allow` decisions and unscored events are not chained at all: they are only in
   `live:ledger`, which keeps the latest 100,000.
@@ -345,12 +345,12 @@ full page, the API rebuilds the response from one authoritative snapshot.
   alert again, evicts it from its pending list (`MAX_UNSETTLED`), or restarts: the stored alert is then the authority on which actions stood. Triage and case work take no version yet. If any error stops a published block's `published` record from being saved, the review answers `200` with `warning: "published_record_not_saved"`, not `409`. Open: a crash between the publish and that write-back leaves a published block whose alert has no `published` record, and publishing is not idempotent (a retry of the record could publish twice). The pause-screen, re-verification and duress routes change only the instance's copy and are not written back.
 - With Redis, scoring and Redis calls run outside the server's state lock on a small connection pool
   (`RUSETECT_LIVE_POOL`, default 2 x logical CPUs); payments that share a payer or a payee are scored one at a time
-  (both accounts' stripes), and the state lock is held only for PRAMAAN, the alert and the desk chain
+  (both accounts' stripes), and the state lock is held only for the account-takeover check, the alert and the desk chain
   (`docs/SCALING.md` section 3c). Reading, listing and reviewing live alerts and the live feed also run their Redis calls
   outside the state lock. On Vercel an instance serves one request at a time anyway.
 - Known limits, left as they are: when a commit's outcome is unknown and the retry lands on another instance, the
   first instance's desk-chain entries for the attempt stay unvoided there (its alert copy is dropped; live alerts are
-  read from Redis); a retry rescored after `seen:` expired (26 h) is scored from current state; PRAMAAN's per-user
+  read from Redis); a retry rescored after `seen:` expired (26 h) is scored from current state; the account-takeover check's per-user
   history and the drift monitor see each scored attempt (demo replay has a drift window of its own and never enters the
   live one, `docs/DRIFT.md`); with Redis an instance holds two engines in memory (the desk's and the stateless one
   the Redis path scores with).

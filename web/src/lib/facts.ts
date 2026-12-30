@@ -85,7 +85,7 @@ export const latencyConcurrency = fact("results/e2e_bench.json", e2e, ["results"
 
 const P = "research/out/pramaan_eval.json";
 export const takeover = {
-  pramaan: fact(P, pramaan, ["without_behaviour", "pramaan", "attack_requests_stopped"]),
+  check: fact(P, pramaan, ["without_behaviour", "pramaan", "attack_requests_stopped"]),
   rule: fact(P, pramaan, ["without_behaviour", "rusetect", "attack_requests_stopped"]),
 };
 

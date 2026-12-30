@@ -1,4 +1,4 @@
-"""Reference decisions from PRAMAAN's own Python engine, for checking the Rust port (crates/rusetect/src/pramaan.rs).
+"""Reference decisions from PRAMAAN's own Python engine, for checking the Rust port (crates/rusetect/src/account_takeover.rs).
 
     python3 -I research/pramaan/reference.py <PRAMAAN checkout> <out.jsonl> [n_users]
 

@@ -127,7 +127,7 @@ describe("assess signals and live facts", () => {
   });
   it("a live event's extra facts are shown when stored, else null", () => {
     expect(liveFacts({}).map(([, v]) => v)).toEqual([null, null, null, null]);
-    expect(liveFacts({received_at: "2026-01-01T00:00:00Z", payment_decision: "Approve", context_band: "high", pramaan: {decision: "deny_otp_reverify", risk_score: 0.8123, raised: true}}).map(([, v]) => v))
+    expect(liveFacts({received_at: "2026-01-01T00:00:00Z", payment_decision: "Approve", context_band: "high", account_takeover: {decision: "deny_otp_reverify", risk_score: 0.8123, raised: true}}).map(([, v]) => v))
       .toEqual(["2026-01-01T00:00:00Z", "Approve", "high", "deny otp reverify · risk 0.812 · raised the final decision"]);
   });
 });

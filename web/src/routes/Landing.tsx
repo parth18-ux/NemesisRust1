@@ -110,7 +110,7 @@ export default function Landing() {
           <Row tag="Campaigns" title="See one scam hitting many people">Alerts link when they share a payee, a payee identifier from the messages, or a near identical script, with the reason shown for every link.</Row>
           <Row tag="Across banks" title="Catch a mule once, flag it everywhere">A payee blocked by two analysts is published to a signed ledger as a token other banks can match without learning anything else.</Row>
           <Row tag="Analysts" title="Signed in, four eyes, STR drafted">Analysts act with their own keys, a block needs two different people, and a draft report is built without sending data to any outside AI service.</Row>
-          <Row tag="PRAMAAN" title="Pick the step-up the attacker cannot pass" value={fmt.pct(takeover.pramaan.v)} unit={`of simulated takeover attempts stopped, against ${fmt.pct(takeover.rule.v)} for the earlier rules; assumed challenge success`} facts={[takeover.pramaan]}>Reads behaviour, device and payment signals and decides allow, challenge or block. After a SIM swap it asks for a passkey, never an SMS code.</Row>
+          <Row tag="Takeover" title="Pick the step-up the attacker cannot pass" value={fmt.pct(takeover.check.v)} unit={`of simulated takeover attempts stopped, against ${fmt.pct(takeover.rule.v)} for the earlier rules; assumed challenge success`} facts={[takeover.check]}>Reads behaviour, device and payment signals and decides allow, challenge or block. After a SIM swap it asks for a passkey, never an SMS code.</Row>
         </ol>
       </section>
 

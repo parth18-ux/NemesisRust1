@@ -88,9 +88,9 @@ async fn blocked(app: &axum::Router, tag: &str) -> Value {
     let mut e1 = pay(&format!("{tag}-1"), "2022-09-09 10:00", ("070", &format!("{tag}A")), ("011", "LM1"), 9000.0);
     e1["auth"] = auth(1.767e9, 60000.0);
     let (s, r1) = send(app, &e1).await;
-    assert_eq!((s, r1["pramaan"]["decision"].as_str()), (StatusCode::OK, Some("challenge")), "{r1}");
+    assert_eq!((s, r1["account_takeover"]["decision"].as_str()), (StatusCode::OK, Some("challenge")), "{r1}");
     let (_, v) = call(app, Request::builder().method("POST").uri("/api/v2/challenge/verify").header("content-type", "application/json")
-        .body(Body::from(json!({"decision_id": r1["pramaan"]["decision_id"], "passed": false}).to_string())).unwrap()).await;
+        .body(Body::from(json!({"decision_id": r1["account_takeover"]["decision_id"], "passed": false}).to_string())).unwrap()).await;
     assert_eq!(v["decision"], "block", "{v}");
     let mut e2 = pay(&format!("{tag}-2"), "2022-09-09 10:05", ("070", &format!("{tag}A")), ("011", "LM1"), 9000.0);
     e2["auth"] = auth(1.767e9 + 60.0, 100.0);
@@ -294,7 +294,7 @@ async fn normal_suspicious_duplicate_and_malformed_inputs() {
     let t = ok(&app, "/api/v2/transactions?band=block").await;
     assert_eq!((t["total"].as_u64(), &t["transactions"][0]["id"], &t["transactions"][0]["alert_id"]), (Some(1), &b["event_id"], &b["alert_id"]));
     assert_eq!(t["transactions"][0]["alert_status"], "open", "flagged for a person: the engine blocks nothing on its own");
-    assert_eq!(ok(&app, "/api/v2/transactions/sus-2").await["transaction"]["pramaan"]["decision"], "block");
+    assert_eq!(ok(&app, "/api/v2/transactions/sus-2").await["transaction"]["account_takeover"]["decision"], "block");
     // malformed and missing fields: the event is refused and nothing is stored
     let before = ok(&app, "/api/v2/transactions").await["total"].clone();
     let mut bad = pay("bad-1", "2022-09-09 10:00", ("070", "X"), ("011", "Y"), 10.0);

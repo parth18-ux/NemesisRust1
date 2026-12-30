@@ -151,7 +151,7 @@ function Health({h, drift}: {h: any; drift: Res}) {
       <ul className="checks">
         {row("Payment engine", h.engine_loaded, h.engine_loaded ? (h.hardened ? "loaded, hardened" : "loaded") : "not loaded")}
         {row("Message model", h.message_model, h.message_model ? "loaded" : "not loaded")}
-        {row("PRAMAAN", h.pramaan, h.pramaan ? "loaded" : "not loaded")}
+        {row("Account-takeover check", h.account_takeover, h.account_takeover ? "loaded" : "not loaded")}
         {row("Sanctions screen", h.sanctions, h.sanctions ? "loaded" : "not loaded")}
         {row("Payee check", h.payee_check, h.payee_check ? "loaded" : "not loaded")}
         {row("Store", h.store?.reachable !== false && (h.durable ? true : "warn"), `${h.store?.kind ?? "n/a"}${h.durable ? ", durable" : ", not durable"}`)}

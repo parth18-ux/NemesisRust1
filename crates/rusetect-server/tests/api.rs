@@ -865,7 +865,7 @@ fn duress_registration_cannot_be_overwritten_and_locks_out() {
     assert_eq!(v.confirm("X", "1234")["result"], "locked");
 }
 
-/// PRAMAAN account-takeover authentication: an everyday payment from the owner's own device passes; a SIM swap on a
+/// Account-takeover check: an everyday payment from the owner's own device passes; a SIM swap on a
 /// new device is never sent an SMS code; a failed challenge blocks the next attempt.
 #[tokio::test]
 async fn authenticate_owner_and_sim_swap() {
@@ -900,7 +900,7 @@ async fn authenticate_owner_and_sim_swap() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
-/// RuseTect's consortium mule registry feeds PRAMAAN's payee-risk signal.
+/// RuseTect's consortium mule registry feeds the account-takeover check's payee-risk signal.
 #[tokio::test]
 async fn consortium_flag_raises_payee_risk_in_authentication() {
     let t = T::new();

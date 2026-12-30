@@ -64,8 +64,8 @@ in time order (`score_admitted`) and gives the lock back every few milliseconds 
 
 ## An account-takeover check: `POST /api/v2/authenticate`
 
-`v2_authenticate` (validates user_id, ts, object parts) → `pramaan::AuthEngine::authenticate`:
-`pramaan::build` (27 features from the request and `AuthState`, read before any write) → `XgbBooster::contributions`
+`v2_authenticate` (validates user_id, ts, object parts) → `account_takeover::AuthEngine::authenticate`:
+`account_takeover::build` (27 features from the request and `AuthState`, read before any write) → `XgbBooster::contributions`
 (monotone XGBoost, exact tree-SHAP) → prior shift to real-world prevalence → `AuthPolicy::decide` (`choose_challenge`
 picks passkey / bank call-back / cool-off / SMS OTP; expected cost of allow, challenge, block; hard rules: recent failed
 challenge, emulator on a hosting IP, new-device binding) → `AuthState::record_attempt`, then `commit` (allowed) or a
