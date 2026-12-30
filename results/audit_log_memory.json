@@ -1,0 +1,216 @@
+{
+  "what": "Memory of the server and of its audit log at a steady rate (G-25). A short run on one machine, not the protocol of P-03 and no answer to its rule b_server_memory_stable",
+  "generated_by": "crates/rusetect-server/examples/e2e_bench/load.rs (e2e_bench load memory <name>)",
+  "before": {
+    "finished_at": "2026-12-30T20:09:14Z",
+    "machine": {
+      "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+      "logical_cpus": 4,
+      "os": "Linux 6.18.44-fc-v5796",
+      "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "redis_server": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6"
+    },
+    "server_binary_sha256": "0568050e8f34cb996d3c6a0d6d5ca153cb383e45a89fc00906454662f2b3b5e6",
+    "rate_per_s": 1700.0,
+    "by_minute": [
+      {
+        "minute": 1,
+        "server_rss_mb": 1254.96,
+        "audit_entries_stored": 23264,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.02,
+          "p95": 3.26,
+          "p99": 4.08,
+          "max": 23.53
+        }
+      },
+      {
+        "minute": 2,
+        "server_rss_mb": 1293.48,
+        "audit_entries_stored": 43188,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.24,
+          "p95": 4.07,
+          "p99": 11.64,
+          "max": 30.16
+        }
+      },
+      {
+        "minute": 3,
+        "server_rss_mb": 1335.35,
+        "audit_entries_stored": 59702,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.12,
+          "p95": 3.38,
+          "p99": 4.71,
+          "max": 60.68
+        }
+      },
+      {
+        "minute": 4,
+        "server_rss_mb": 1370.46,
+        "audit_entries_stored": 76266,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.22,
+          "p95": 3.65,
+          "p99": 6.26,
+          "max": 65.17
+        }
+      },
+      {
+        "minute": 5,
+        "server_rss_mb": 1401.5,
+        "audit_entries_stored": 95024,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.1,
+          "p95": 3.34,
+          "p99": 4.55,
+          "max": 34.6
+        }
+      }
+    ],
+    "gate": {
+      "green": true,
+      "events_sent": 511000,
+      "sent_again_after_a_refusal_or_no_answer": 0,
+      "in_ledger_once": 511000,
+      "ledger_entries": 511000,
+      "stored_result_missing_or_different": 0,
+      "different_sequence_numbers": 511000,
+      "payments_in_account_history": 511000,
+      "alerts_answered": 47512,
+      "alerts_stored": 47512,
+      "alert_ids_match": true,
+      "replays_sent": 1022,
+      "replays_not_identical": 0,
+      "ledger_entries_written_by_replays": 0
+    },
+    "growth_from_minute": 2,
+    "growth_to_minute": 5,
+    "server_rss_grew_mb": 108.02,
+    "audit_entries_added": 51836.0,
+    "bytes_per_audit_entry_in_a_desk_that_keeps_all": 2664.01,
+    "mb_these_entries_take_in_such_a_desk": 131.69
+  },
+  "after": {
+    "finished_at": "2026-12-30T20:21:58Z",
+    "machine": {
+      "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+      "logical_cpus": 4,
+      "os": "Linux 6.18.44-fc-v5796",
+      "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+      "redis_server": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6"
+    },
+    "server_binary_sha256": "e93911c0eee353db6f732c772a34324f904cb2e71438e8bb18fc591d1610a04c",
+    "rate_per_s": 1700.0,
+    "by_minute": [
+      {
+        "minute": 1,
+        "server_rss_mb": 1233.59,
+        "audit_entries_stored": 23264,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 1.92,
+          "p95": 3.14,
+          "p99": 3.89,
+          "max": 18.25
+        }
+      },
+      {
+        "minute": 2,
+        "server_rss_mb": 1247.55,
+        "audit_entries_stored": 43188,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.01,
+          "p95": 3.34,
+          "p99": 5.92,
+          "max": 89.66
+        }
+      },
+      {
+        "minute": 3,
+        "server_rss_mb": 1254.46,
+        "audit_entries_stored": 59702,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 1.93,
+          "p95": 3.15,
+          "p99": 3.98,
+          "max": 38.04
+        }
+      },
+      {
+        "minute": 4,
+        "server_rss_mb": 1258.1,
+        "audit_entries_stored": 76266,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.01,
+          "p95": 3.41,
+          "p99": 6.73,
+          "max": 58.62
+        }
+      },
+      {
+        "minute": 5,
+        "server_rss_mb": 1259.55,
+        "audit_entries_stored": 95024,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 1.97,
+          "p95": 3.22,
+          "p99": 4.38,
+          "max": 39.1
+        }
+      }
+    ],
+    "gate": {
+      "green": true,
+      "events_sent": 511000,
+      "sent_again_after_a_refusal_or_no_answer": 0,
+      "in_ledger_once": 511000,
+      "ledger_entries": 511000,
+      "stored_result_missing_or_different": 0,
+      "different_sequence_numbers": 511000,
+      "payments_in_account_history": 511000,
+      "alerts_answered": 47512,
+      "alerts_stored": 47512,
+      "alert_ids_match": true,
+      "replays_sent": 1022,
+      "replays_not_identical": 0,
+      "ledger_entries_written_by_replays": 0
+    },
+    "growth_from_minute": 2,
+    "growth_to_minute": 5,
+    "server_rss_grew_mb": 12.0,
+    "audit_entries_added": 51836.0,
+    "bytes_per_audit_entry_in_a_desk_that_keeps_all": 2663.84,
+    "mb_these_entries_take_in_such_a_desk": 131.69
+  }
+}

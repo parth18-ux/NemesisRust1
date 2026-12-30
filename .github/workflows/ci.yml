@@ -104,6 +104,11 @@ jobs:
           if grep -q "redis-server not installed" test.log; then echo "Redis tests were skipped"; exit 1; fi
         shell: bash -eo pipefail {0} # -e: without it the step passed although a test failed
 
+      # The tests built both programs. About 25 s on a real server and Redis: refusals are told, everything sent is stored once.
+      # A runner is shared and noisy, so speed has no rule of its own; a server below about 50 events a second fails, as it never reaches its limit.
+      - name: Load guard (P-03)
+        run: target/release/examples/e2e_bench load guard
+
       # The root crate depends on every other, so its list holds all crates of the server.
       # After the tests: one of them reads every .json file in the tree.
       - name: SBOM (CycloneDX)

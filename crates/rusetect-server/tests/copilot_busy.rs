@@ -14,8 +14,9 @@ use std::time::Duration;
 use tower::ServiceExt;
 
 const KEY: &str = "analyst-key-0123456789";
-/// Its own key, so its places do not race the other tests of this process.
+/// One key per test: the tests of this process run together, and a key has only two places.
 const KEY2: &str = "analyst-key-9876543210";
+const KEY3: &str = "analyst-key-1122334455";
 
 /// A provider whose call never answers, like a slow model.
 struct Hang;
@@ -45,7 +46,8 @@ fn post_as(app: &axum::Router, key: &str) -> impl std::future::Future<Output = a
 }
 
 fn app_with(p: Arc<dyn Provider>) -> axum::Router {
-    std::env::set_var("RUSETECT_ANALYST_KEYS", r#"{"analyst-key-0123456789": {"analyst": "asha", "role": "analyst"}, "analyst-key-9876543210": {"analyst": "ravi", "role": "analyst"}}"#);
+    std::env::set_var("RUSETECT_ANALYST_KEYS", r#"{"analyst-key-0123456789": {"analyst": "asha", "role": "analyst"}, "analyst-key-9876543210": {"analyst": "ravi", "role": "analyst"},
+        "analyst-key-1122334455": {"analyst": "mina", "role": "analyst"}}"#);
     std::env::set_var("RUSETECT_RATE_LIMIT", "1000000");
     let caps = json!({"stream": true, "structured": true, "tools": true, "forced_tool_choice": false, "image": false, "pdf": false, "citations": false});
     let models = json!([{"provider": "anthropic", "model": "claude-opus-5-5", "caps": caps, "context": 1000000, "max_out": 128000}]);
@@ -83,7 +85,7 @@ async fn a_third_turn_is_busy_and_a_dropped_client_frees_its_place_mid_call() {
 async fn a_failed_turn_gives_its_place_back() {
     let app = app_with(Arc::new(MockProvider::new("anthropic", vec![Err(AiError::Unavailable("down".into(), None))])));
     for i in 0..4 {
-        let r = post(&app).await;
+        let r = post_as(&app, KEY3).await;
         assert_eq!(r.status(), StatusCode::OK, "turn {i} is not refused: earlier failed turns left no count behind");
         let text = String::from_utf8_lossy(&r.into_body().collect().await.unwrap().to_bytes()).into_owned();
         assert!(text.contains("event: error"), "{text}");

@@ -399,7 +399,8 @@ first entry). Pass `before=next` until `next` is `null` to read every entry. A b
 - `chain_signed`: `true` when the signed end of each chain was checked too (Redis and `RUSETECT_SIGNING_KEY`).
 
 What the check finds and what it cannot find: [live.md](live.md), "The audit log". `GET /api/health` has `audit.stored` (the log is
-kept in Redis) and `audit.unsaved` (entries that wait because Redis is down).
+kept in Redis) and `audit.unsaved` (entries that wait because Redis is down or
+its record of this chain was changed).
 
 ## Memory and Redis
 

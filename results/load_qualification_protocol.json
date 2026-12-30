@@ -1,0 +1,69 @@
+{
+  "what": "Pre-registered protocol for the load qualification (roadmap P-03): the signed Redis webhook, POST /api/v2/events/payment, on one machine, with the current code and the alert index on",
+  "registered_before": "any measurement. Before this file was written, the harness was tried once in a cut-down form to find errors in it: 20 to 90 events a second, one fill of 20,000 events, and output outside the repository. That trial is not used. This file is not changed after the first measurement; a rule that fails stays failed.",
+  "generated_by": "crates/rusetect-server/examples/e2e_bench/load.rs (target/release/examples/e2e_bench load)",
+  "output": "results/load_qualification.json",
+  "harness": {
+    "client": "open loop, keep-alive HTTP/1.1 on loopback. Every event has a planned send time and its latency counts from that time, so time spent waiting for a free connection counts too. The timer of the load generator is exact to about 1 ms, which is part of every latency.",
+    "workload": "400 payers, 300 payees, payment times one minute apart, every event signed and with its own event_id (as in results/e2e_bench_s1_protocol.json)",
+    "server": "one rusetect-server, release build of an unchanged commit, RUSETECT_ALERT_INDEX=1, RUSETECT_LIVE_POOL unset (default)",
+    "redis": "one local redis-server on a free port, append only file written to disk every second",
+    "fresh_processes": "new server and new Redis for each repetition of a, for each run of c, and for b; d goes on with the store of b",
+    "warm_up": "200 events a second for 5 s on each fresh store",
+    "no_answer": "a sender waits 15 s for an answer, as tools/pilot_sender.py does. An event that is refused or gets no answer is sent again at the end until it is answered 200",
+    "ledger": "the server keeps the newest 100,000 ledger entries, so the harness takes the entries out of Redis every 5 to 6 s and counts them. This costs Redis some time, and the Redis memory figures leave most of the ledger out",
+    "memory_guard": "the load stops when the machine has less than 2,000 MB of memory left; the run then says so",
+    "recorded": [
+      "answered rate",
+      "queue lag: from the planned time to the moment the event is sent",
+      "latency p50, p95, p99, max of answered events",
+      "answers by status",
+      "events unanswered at the end of a window and the time to drain them",
+      "CPU and memory of server and Redis, CPU of the load generator",
+      "commit, binary sha256, machine"
+    ]
+  },
+  "rate_limit": "RUSETECT_RATE_LIMIT counts requests per client in 10 s, and the webhook has its own count (docs/RUNBOOK.md section 8). In a, b and d it is raised to 1,000,000,000, so it never refuses. In c the first run sets it by the rule of the runbook: 10 times the peak rate of the sender with headroom; here the sender's normal rate is half of the capacity, and the limit is 10 times the capacity",
+  "parts": {
+    "a_open_loop": {
+      "rates_per_s": "500, 1000, 1500, ... up to 10000, 15 s each, 256 connections; stops after two rates in a row that do not hold",
+      "repetitions": 3,
+      "a_rate_holds_when": "every answer is 200, at least 99% of the offered rate is answered inside the window, and the last answer comes less than 1 s after the window",
+      "capacity": "the highest rate up to which every rate holds; the median of the 3 repetitions is used in b and c"
+    },
+    "b_sustained": {
+      "rate": "half of the capacity, rounded down to 100",
+      "minutes": 20,
+      "connections": 256,
+      "note": "this is not a 24 h soak"
+    },
+    "c_overload": {
+      "steps": "half of the capacity for 30 s, 1.5 times the capacity for 20 s, half of the capacity for 90 s",
+      "runs": [
+        "with the rate limit above, 256 connections",
+        "without a rate limit, 4,000 connections: many senders that are each below their own limit"
+      ],
+      "normal_again": "from this 5 s slice on, every slice has only 200 answers and p95 at most the larger of 50 ms and twice the p95 before the step"
+    },
+    "d_reads": {
+      "store": "the store of b, then filled by 32 senders as fast as they go until 1,000,000 alerts or 28 minutes since the start of b; the number reached is reported",
+      "first": "the first alert list request, which reads the whole store into the index (up to 5 tries, all reported)",
+      "window": "60 s with 2 requests a second for GET /api/v2/alerts?limit=20 and 2 for GET /api/v2/alerts/{id}/evidence over the whole range of alerts, next to 60 events a second"
+    }
+  },
+  "rules": {
+    "gate": "in every run of a, c, and b with d: every event sent is in the ledger exactly once and nothing else is; its stored result has the sequence number and alert id that the sender was told; no sequence number is used twice; the alerts in the store are exactly the alerts that senders were told; the account history counts every payment once; one event in 500 sent again gets Idempotent-Replayed: true and the same bytes, and writes nothing",
+    "a_capacity": "the median over the repetitions of the highest rate up to which every rate holds with p99 below 50 ms is at least 3,000 events a second (the bar of results/e2e_bench_s1_protocol.json, now in an open loop)",
+    "b_keeps_up": "the rate holds over the 20 minutes, and the memory guard did not stop the run",
+    "b_latency_stable": "the median of the p99 of the last 5 minutes is at most 1.5 times that of minutes 1 to 5",
+    "b_server_memory_stable": "server memory in the last minute is at most 1.1 times that in minute 5",
+    "b_redis_memory_per_event_stable": "Redis keeps every result for 7 days, so its memory must grow; the memory for each event in the second half is at most 1.2 times that in the first half",
+    "c_refusals_are_told": "in both runs every event is answered 200, 429 or 503, and none stays without an answer; with the rate limit some are refused with 429",
+    "c_recovers": "in both runs the webhook is normal again at most 45 s after the step",
+    "d_first_list": "the first alert list request is answered 200 at the first try",
+    "d_reads": "every list and page request is answered 200, with p95 below 1 s for each",
+    "d_webhook_next_to_reads": "every event next to the reads is answered 200"
+  },
+  "pass": "all rules; each is also reported on its own",
+  "scope": "one shared machine: load generator, server and Redis share 4 logical CPUs; loopback, no TLS, one server instance; not the Vercel deployment and not a production capacity figure"
+}

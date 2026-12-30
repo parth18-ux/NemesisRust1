@@ -6,6 +6,7 @@
 //!   target/release/examples/e2e_bench [requests per level, default 5000]
 //!   target/release/examples/e2e_bench s1 baseline|after   (S1 protocol, results/e2e_bench_s1_protocol.json)
 //!   target/release/examples/e2e_bench read [--candidate-alert-index=main|baseline]   (ReviewDesk read endpoints)
+//!   target/release/examples/e2e_bench load [b|guard|memory <name>]   (load qualification, results/load_qualification_protocol.json; guard is the short CI check)
 //!
 //! One machine: client, server and redis-server share its CPUs. This is not a measurement of the Vercel deployment.
 use hmac::{Hmac, Mac};
@@ -42,9 +43,13 @@ fn cmd_out(c: &str, args: &[&str]) -> Option<String> {
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
+/// Epoch seconds of payment 0. The server refuses a payment time more than a day in the future, so with one payment a minute
+/// a run of more than about two million events must begin earlier (load.rs does).
+static FIRST_PAYMENT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1_661_990_400);
+
 /// Payment `i`: 400 payers, 300 payees, one minute apart, so state stays bounded and timestamps rise.
 fn payment(i: usize) -> Value {
-    let t = chrono::DateTime::from_timestamp(1_661_990_400 + 60 * i as i64, 0).unwrap();
+    let t = chrono::DateTime::from_timestamp(FIRST_PAYMENT.load(Ordering::Relaxed) + 60 * i as i64, 0).unwrap();
     json!({"timestamp": t.format("%Y-%m-%d %H:%M").to_string(), "from_bank": "070", "from_account": format!("B{:04}", i % 400),
            "to_bank": "011", "to_account": format!("P{:04}", (i * 7) % 300), "amount_paid": 500 + (i * 37) % 20_000,
            "payment_format": FORMATS[i % 5]})
@@ -195,6 +200,11 @@ async fn server(redis_url: Option<&str>) -> (Kill, u16) {
 
 /// As `server`, on a given port.
 async fn server_on(port: u16, redis_url: Option<&str>) -> (Kill, u16) {
+    server_with(port, redis_url, &[]).await
+}
+
+/// As `server_on`, with `env` set last, so it wins over the settings below.
+async fn server_with(port: u16, redis_url: Option<&str>, env: &[(&str, String)]) -> (Kill, u16) {
     let exe = std::env::current_exe().unwrap();
     let bin = exe.parent().unwrap().parent().unwrap().join("rusetect-server");
     assert!(bin.exists(), "{} not found: run `cargo build --release -p rusetect-server --bins --examples` first", bin.display());
@@ -207,6 +217,7 @@ async fn server_on(port: u16, redis_url: Option<&str>) -> (Kill, u16) {
     if let Some(u) = redis_url {
         c.env("REDIS_URL", u).env("RUSETECT_REDIS_PREFIX", "bench:");
     }
+    c.envs(env.iter().map(|(k, v)| (k, v)));
     let child = Kill(c.spawn().expect("start rusetect-server"));
     let health = format!("GET /api/health HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\n\r\n").into_bytes();
     for _ in 0..600 {
@@ -242,6 +253,9 @@ async fn main() {
     if std::env::args().nth(1).as_deref() == Some("f1") {
         return f1::main(std::env::args().nth(2).as_deref()).await;
     }
+    if std::env::args().nth(1).as_deref() == Some("load") {
+        return load::main(std::env::args().nth(2).as_deref()).await;
+    }
     if std::env::args().nth(1).as_deref() == Some("read") {
         return readbench::main().await;
     }
@@ -276,6 +290,9 @@ async fn main() {
     std::fs::write(&path, serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
     eprintln!("wrote {}", path.display());
 }
+
+#[path = "e2e_bench/load.rs"]
+mod load;
 
 /// S1 protocol (results/e2e_bench_s1_protocol.json): 5 levels, 20,000 requests each after a 1,000 request warm-up, 3
 /// repetitions on fresh processes, a correctness gate after every Redis level, medians next to every repetition.
@@ -461,18 +478,18 @@ mod f1 {
     }
 
     /// CPU seconds (user + system) used so far by a process.
-    fn cpu_s(pid: &str) -> f64 {
+    pub(super) fn cpu_s(pid: &str) -> f64 {
         let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
         let f: Vec<&str> = s.rsplit_once(')').map(|(_, r)| r.split_whitespace().collect()).unwrap_or_default();
         (f.get(11).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) + f.get(12).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0)) / ticks()
     }
 
-    fn status_kb(pid: &str, key: &str) -> u64 {
+    pub(super) fn status_kb(pid: &str, key: &str) -> u64 {
         std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default().lines()
             .find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 
-    fn redis_used(con: &mut redis::Connection) -> u64 {
+    pub(super) fn redis_used(con: &mut redis::Connection) -> u64 {
         let info: String = redis::cmd("INFO").arg("memory").query(con).unwrap_or_default();
         info.lines().find_map(|l| l.strip_prefix("used_memory:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
     }

@@ -261,6 +261,16 @@ running process sends its own missing entries again with its next entry, and say
 `false`; then the running processes check the whole log again, once a minute at most, and answer `true`. The entries of a process that has ended cannot
 come back: a running process that had read them keeps answering `false`.
 
+**What stays in memory.** With Redis, a process keeps the entries that are not stored yet and the newest 10,000 stored ones
+(`TAIL`, `crates/rusetect/src/review.rs`). It reads older ones from Redis. If Redis loses more than those 10,000, the older lost entries cannot come back,
+and nothing can follow them in their chain. The process then starts a new chain. Its first entry is `audit_chain_restarted`: the old chain
+(`after_chain`), how many of its entries Redis kept (`entries_kept`) and how many are lost (`entries_lost`). After it come the entries that
+were still in memory, with new `seq` and `hash`; `was` holds the old ones. An evidence pack does not say that entries are lost, so read the audit log after a failover.
+
+**A changed head.** Before a process counts an entry as stored, it compares the stored head of its chain with its own entries, or checks the
+signature when the entry is no longer in memory. If the head is not its own, nothing is written: the entries wait, `audit.unsaved` grows and the
+server log says so. They are stored once the head is repaired. If the process ends before that, they are lost.
+
 **The check.** `GET /api/v2/audit` answers `chain_valid`. The server reads entries it has not checked yet, up to 50,000 in
 one call, and older entries again in turn, up to 2,000 in one call. `true` means: each entry matches its hash and follows the
 one before it in its chain, no place is missing, the index names every entry, and each chain ends at its signed head.
@@ -288,11 +298,11 @@ What the check does not find:
 - A change to an old entry in a large log is found when the check comes to it again, or after a restart, not at once.
 
 **Alerts of `/api/v2/assess`** exist in one process only, and another process can use the same number (`A00001`). Their
-evidence pack and case rows therefore read only the entries of the process that answers. They are not in the `linked_alerts` of
+evidence pack and case rows therefore read only the entries that the answering process wrote. They are not in the `linked_alerts` of
 a live alert, so every instance signs the same pack.
 
 **Memory mode and the demo** (`RUSETECT_DEMO=1`, also with Redis) store no audit log. They show the log of the process, and it
-is gone after a restart.
+is gone after a restart. The log has no limit there: it grows with every entry until the process ends.
 
 **The first start after the upgrade** begins with an empty stored log. Entries of earlier versions lived only in process
 memory and are not in it. During a rolling upgrade, instances of the older version do not store theirs.
@@ -349,7 +359,8 @@ full page, the API rebuilds the response from one authoritative snapshot.
   and `concurrent_outage_fails_closed` cover Redis down for every instance). It checks one stored decision per event,
   every `2xx` stored as answered, every `503` absent until retried, stored analyst actions equal to the ledger entries
   that stand across both instances, both chains valid with voided entries kept, and evidence pack signatures valid.
-  Not covered: Redis replica or Sentinel failover (production Redis is provisioned by its owner), a partition while an
+  A failover to a replica is rehearsed by `tools/recovery_rehearsal.py` (`docs/RUNBOOK.md`, sections 1 and 5).
+  Not covered: Sentinel or managed failover (production Redis is provisioned by its owner), a partition while an
   ingest holds its claim (covered by the claim expiry above). The audit log over a restart, an outage, a lost reply and
   a changed store has its own tests in the same file (`the_audit_log_survives_a_restart_and_is_shared_by_every_instance`
   and the audit tests after it, with a Redis that never answers, a stop signal and a failover), and `tools/standalone_restore.py` checks it over a restore.
@@ -358,6 +369,12 @@ full page, the API rebuilds the response from one authoritative snapshot.
   per client, over all instances with Redis. When Redis is down or slow, each instance uses its own count.
 - With Redis an analyst action needs Redis to check its `X-Nonce`. When Redis does not answer within a second (`NONCE_LIMIT`), the action
   is refused with `503`, also an action that needs nothing else from Redis. Reads go on.
+- With Redis, `/payment`, `/assess`, `/payments/batch`, `/payments/confirm`, `/authenticate`, `/challenge/verify`, `/identity/check` and
+  `/alerts/{id}/reverify` answer only when Redis has just taken a write, although they read only the memory of the instance. The request
+  count is that write; when it fails or was skipped, one test write (key `probe`) follows, with a limit of one second
+  (`PROBE_LIMIT`). When it fails they answer `503`: Redis down, hung, full or a read-only replica. This holds for a demo with Redis too. The
+  payee, sanctions and consortium checks go on: they do not decide. So does `/alerts/{id}/customer`; its audit entry waits in memory and is lost
+  if the process ends before Redis is back.
 - A batch upload (`POST /api/v2/payments/batch`) lets other requests in while it runs, but many senders at once get fewer events
   through than without it (`webhook_50_senders` in `results/security_repro.json`). Send large batches when few events arrive. Payments of others can enter account history
   between two payments of the batch. The batch itself is still all or nothing: once it has started, it is scored to its end.

@@ -1,0 +1,2432 @@
+{
+  "what": "Load qualification of the signed Redis webhook on one machine (roadmap P-03), protocol in results/load_qualification_protocol.json",
+  "generated_by": "crates/rusetect-server/examples/e2e_bench/load.rs (e2e_bench load)",
+  "protocol_sha256": "5ca50f7bf0608a59f054cf11ec7573a39efa6f7a0c5323b22bbfe6a3a85db747",
+  "started_at": "2026-12-30T18:11:35Z",
+  "git_head": "bc0186a-dirty",
+  "server_binary_sha256": "0568050e8f34cb996d3c6a0d6d5ca153cb383e45a89fc00906454662f2b3b5e6",
+  "scope": "One machine: load generator, server and Redis share 4 CPUs. Loopback, no TLS, one server instance. Not the Vercel deployment, not a 24 h soak, not a production capacity figure.",
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "logical_cpus": 4,
+    "os": "Linux 6.18.44-fc-v5796",
+    "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+    "redis_server": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6"
+  },
+  "rusetect_live_pool": null,
+  "a_open_loop": {
+    "repetitions": [
+      {
+        "capacity_per_s": 4000.0,
+        "capacity_with_p99_under_50_ms_per_s": 2500.0,
+        "server_commit": "bc0186a4b2e34c2cfcefa04ccf2956768e0afc8a",
+        "levels": [
+          {
+            "offered_per_s": 500.0,
+            "answered_200_per_s": 500.0,
+            "events": 7500,
+            "status": {
+              "200": 7500
+            },
+            "latency_ms": {
+              "p50": 1.84,
+              "p95": 2.97,
+              "p99": 3.4,
+              "max": 5.14
+            },
+            "queue_lag_ms": {
+              "p50": 0.78,
+              "p95": 1.24,
+              "p99": 1.3,
+              "max": 2.45
+            },
+            "unanswered_at_end": 0,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.33,
+              "redis": 0.16,
+              "load_generator": 0.04
+            },
+            "server_rss_mb": 1201.59,
+            "redis_used_memory_mb": 15.41,
+            "holds": true
+          },
+          {
+            "offered_per_s": 1000.0,
+            "answered_200_per_s": 999.93,
+            "events": 15000,
+            "status": {
+              "200": 15000
+            },
+            "latency_ms": {
+              "p50": 1.9,
+              "p95": 2.91,
+              "p99": 3.35,
+              "max": 5.98
+            },
+            "queue_lag_ms": {
+              "p50": 0.85,
+              "p95": 1.59,
+              "p99": 1.67,
+              "max": 2.82
+            },
+            "unanswered_at_end": 1,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.56,
+              "redis": 0.3,
+              "load_generator": 0.09
+            },
+            "server_rss_mb": 1204.0,
+            "redis_used_memory_mb": 35.88,
+            "holds": true
+          },
+          {
+            "offered_per_s": 1500.0,
+            "answered_200_per_s": 1499.73,
+            "events": 22500,
+            "status": {
+              "200": 22500
+            },
+            "latency_ms": {
+              "p50": 2.13,
+              "p95": 3.28,
+              "p99": 3.94,
+              "max": 15.08
+            },
+            "queue_lag_ms": {
+              "p50": 1.05,
+              "p95": 1.93,
+              "p99": 2.08,
+              "max": 3.97
+            },
+            "unanswered_at_end": 4,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.8,
+              "redis": 0.44,
+              "load_generator": 0.12
+            },
+            "server_rss_mb": 1210.3,
+            "redis_used_memory_mb": 70.52,
+            "holds": true
+          },
+          {
+            "offered_per_s": 2000.0,
+            "answered_200_per_s": 1999.73,
+            "events": 30000,
+            "status": {
+              "200": 30000
+            },
+            "latency_ms": {
+              "p50": 2.04,
+              "p95": 3.23,
+              "p99": 3.99,
+              "max": 8.8
+            },
+            "queue_lag_ms": {
+              "p50": 0.95,
+              "p95": 1.8,
+              "p99": 1.98,
+              "max": 3.54
+            },
+            "unanswered_at_end": 4,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.99,
+              "redis": 0.52,
+              "load_generator": 0.14
+            },
+            "server_rss_mb": 1225.89,
+            "redis_used_memory_mb": 109.78,
+            "holds": true
+          },
+          {
+            "offered_per_s": 2500.0,
+            "answered_200_per_s": 2499.67,
+            "events": 37500,
+            "status": {
+              "200": 37500
+            },
+            "latency_ms": {
+              "p50": 1.91,
+              "p95": 3.34,
+              "p99": 5.53,
+              "max": 15.28
+            },
+            "queue_lag_ms": {
+              "p50": 0.72,
+              "p95": 1.46,
+              "p99": 1.84,
+              "max": 3.16
+            },
+            "unanswered_at_end": 5,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 1.17,
+              "redis": 0.61,
+              "load_generator": 0.15
+            },
+            "server_rss_mb": 1245.52,
+            "redis_used_memory_mb": 161.59,
+            "holds": true
+          },
+          {
+            "offered_per_s": 3000.0,
+            "answered_200_per_s": 2999.53,
+            "events": 45000,
+            "status": {
+              "200": 45000
+            },
+            "latency_ms": {
+              "p50": 2.04,
+              "p95": 6.91,
+              "p99": 62.33,
+              "max": 74.86
+            },
+            "queue_lag_ms": {
+              "p50": 0.76,
+              "p95": 1.4,
+              "p99": 1.73,
+              "max": 6.48
+            },
+            "unanswered_at_end": 7,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 1.35,
+              "redis": 0.66,
+              "load_generator": 0.16
+            },
+            "server_rss_mb": 1273.81,
+            "redis_used_memory_mb": 222.91,
+            "holds": true
+          },
+          {
+            "offered_per_s": 3500.0,
+            "answered_200_per_s": 3499.07,
+            "events": 52500,
+            "status": {
+              "200": 52500
+            },
+            "latency_ms": {
+              "p50": 2.77,
+              "p95": 52.1,
+              "p99": 80.63,
+              "max": 94.03
+            },
+            "queue_lag_ms": {
+              "p50": 0.92,
+              "p95": 1.69,
+              "p99": 7.31,
+              "max": 19.59
+            },
+            "unanswered_at_end": 14,
+            "drain_s": 0.01,
+            "cpu_cores": {
+              "server": 1.53,
+              "redis": 0.76,
+              "load_generator": 0.16
+            },
+            "server_rss_mb": 1293.54,
+            "redis_used_memory_mb": 299.37,
+            "holds": true
+          },
+          {
+            "offered_per_s": 4000.0,
+            "answered_200_per_s": 3994.6,
+            "events": 60000,
+            "status": {
+              "200": 60000
+            },
+            "latency_ms": {
+              "p50": 82.26,
+              "p95": 629.5,
+              "p99": 714.95,
+              "max": 745.19
+            },
+            "queue_lag_ms": {
+              "p50": 18.34,
+              "p95": 565.65,
+              "p99": 650.98,
+              "max": 678.46
+            },
+            "unanswered_at_end": 81,
+            "drain_s": 0.02,
+            "cpu_cores": {
+              "server": 1.75,
+              "redis": 0.81,
+              "load_generator": 0.16
+            },
+            "server_rss_mb": 1313.11,
+            "redis_used_memory_mb": 376.17,
+            "holds": true
+          },
+          {
+            "offered_per_s": 4500.0,
+            "answered_200_per_s": 4126.73,
+            "events": 67500,
+            "status": {
+              "200": 67500
+            },
+            "latency_ms": {
+              "p50": 83.99,
+              "p95": 1266.84,
+              "p99": 1279.21,
+              "max": 1285.38
+            },
+            "queue_lag_ms": {
+              "p50": 26.24,
+              "p95": 1209.96,
+              "p99": 1222.25,
+              "max": 1227.17
+            },
+            "unanswered_at_end": 5599,
+            "drain_s": 1.13,
+            "cpu_cores": {
+              "server": 1.78,
+              "redis": 0.79,
+              "load_generator": 0.15
+            },
+            "server_rss_mb": 1341.6,
+            "redis_used_memory_mb": 456.43,
+            "holds": false
+          },
+          {
+            "offered_per_s": 5000.0,
+            "answered_200_per_s": 4277.8,
+            "events": 75000,
+            "status": {
+              "200": 75000
+            },
+            "latency_ms": {
+              "p50": 1123.29,
+              "p95": 2875.15,
+              "p99": 3171.15,
+              "max": 3225.77
+            },
+            "queue_lag_ms": {
+              "p50": 1070.67,
+              "p95": 2797.23,
+              "p99": 3107.08,
+              "max": 3154.73
+            },
+            "unanswered_at_end": 10833,
+            "drain_s": 3.22,
+            "cpu_cores": {
+              "server": 1.84,
+              "redis": 0.85,
+              "load_generator": 0.15
+            },
+            "server_rss_mb": 1363.32,
+            "redis_used_memory_mb": 567.98,
+            "holds": false
+          }
+        ],
+        "gate": {
+          "green": true,
+          "events_sent": 413500,
+          "sent_again_after_a_refusal_or_no_answer": 0,
+          "in_ledger_once": 413500,
+          "ledger_entries": 413500,
+          "stored_result_missing_or_different": 0,
+          "different_sequence_numbers": 413500,
+          "payments_in_account_history": 413500,
+          "alerts_answered": 38559,
+          "alerts_stored": 38559,
+          "alert_ids_match": true,
+          "replays_sent": 827,
+          "replays_not_identical": 0,
+          "ledger_entries_written_by_replays": 0
+        }
+      },
+      {
+        "capacity_per_s": 3000.0,
+        "capacity_with_p99_under_50_ms_per_s": 2500.0,
+        "server_commit": "bc0186a4b2e34c2cfcefa04ccf2956768e0afc8a",
+        "levels": [
+          {
+            "offered_per_s": 500.0,
+            "answered_200_per_s": 499.93,
+            "events": 7500,
+            "status": {
+              "200": 7500
+            },
+            "latency_ms": {
+              "p50": 2.33,
+              "p95": 3.55,
+              "p99": 4.05,
+              "max": 6.41
+            },
+            "queue_lag_ms": {
+              "p50": 1.12,
+              "p95": 1.63,
+              "p99": 1.68,
+              "max": 2.52
+            },
+            "unanswered_at_end": 1,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.35,
+              "redis": 0.18,
+              "load_generator": 0.05
+            },
+            "server_rss_mb": 291.3,
+            "redis_used_memory_mb": 15.59,
+            "holds": true
+          },
+          {
+            "offered_per_s": 1000.0,
+            "answered_200_per_s": 999.87,
+            "events": 15000,
+            "status": {
+              "200": 15000
+            },
+            "latency_ms": {
+              "p50": 2.31,
+              "p95": 3.37,
+              "p99": 3.88,
+              "max": 9.08
+            },
+            "queue_lag_ms": {
+              "p50": 1.21,
+              "p95": 1.99,
+              "p99": 2.07,
+              "max": 2.84
+            },
+            "unanswered_at_end": 2,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.58,
+              "redis": 0.31,
+              "load_generator": 0.09
+            },
+            "server_rss_mb": 300.14,
+            "redis_used_memory_mb": 36.23,
+            "holds": true
+          },
+          {
+            "offered_per_s": 1500.0,
+            "answered_200_per_s": 1499.87,
+            "events": 22500,
+            "status": {
+              "200": 22500
+            },
+            "latency_ms": {
+              "p50": 2.28,
+              "p95": 3.55,
+              "p99": 8.01,
+              "max": 17.9
+            },
+            "queue_lag_ms": {
+              "p50": 1.07,
+              "p95": 1.82,
+              "p99": 2.09,
+              "max": 5.69
+            },
+            "unanswered_at_end": 2,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.88,
+              "redis": 0.5,
+              "load_generator": 0.13
+            },
+            "server_rss_mb": 336.9,
+            "redis_used_memory_mb": 70.28,
+            "holds": true
+          },
+          {
+            "offered_per_s": 2000.0,
+            "answered_200_per_s": 1999.73,
+            "events": 30000,
+            "status": {
+              "200": 30000
+            },
+            "latency_ms": {
+              "p50": 2.11,
+              "p95": 3.36,
+              "p99": 4.58,
+              "max": 15.31
+            },
+            "queue_lag_ms": {
+              "p50": 0.87,
+              "p95": 1.55,
+              "p99": 1.82,
+              "max": 4.8
+            },
+            "unanswered_at_end": 4,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 1.08,
+              "redis": 0.59,
+              "load_generator": 0.15
+            },
+            "server_rss_mb": 368.87,
+            "redis_used_memory_mb": 110.55,
+            "holds": true
+          },
+          {
+            "offered_per_s": 2500.0,
+            "answered_200_per_s": 2499.67,
+            "events": 37500,
+            "status": {
+              "200": 37500
+            },
+            "latency_ms": {
+              "p50": 2.5,
+              "p95": 7.75,
+              "p99": 21.58,
+              "max": 27.96
+            },
+            "queue_lag_ms": {
+              "p50": 0.82,
+              "p95": 1.51,
+              "p99": 1.78,
+              "max": 5.75
+            },
+            "unanswered_at_end": 5,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 1.37,
+              "redis": 0.71,
+              "load_generator": 0.17
+            },
+            "server_rss_mb": 399.77,
+            "redis_used_memory_mb": 162.77,
+            "holds": true
+          },
+          {
+            "offered_per_s": 3000.0,
+            "answered_200_per_s": 2989.27,
+            "events": 45000,
+            "status": {
+              "200": 45000
+            },
+            "latency_ms": {
+              "p50": 3.17,
+              "p95": 106.21,
+              "p99": 122.8,
+              "max": 129.72
+            },
+            "queue_lag_ms": {
+              "p50": 0.79,
+              "p95": 21.03,
+              "p99": 37.35,
+              "max": 42.69
+            },
+            "unanswered_at_end": 161,
+            "drain_s": 0.05,
+            "cpu_cores": {
+              "server": 1.62,
+              "redis": 0.78,
+              "load_generator": 0.17
+            },
+            "server_rss_mb": 435.03,
+            "redis_used_memory_mb": 224.58,
+            "holds": true
+          },
+          {
+            "offered_per_s": 3500.0,
+            "answered_200_per_s": 3399.07,
+            "events": 52500,
+            "status": {
+              "200": 52500
+            },
+            "latency_ms": {
+              "p50": 119.93,
+              "p95": 414.24,
+              "p99": 454.55,
+              "max": 465.0
+            },
+            "queue_lag_ms": {
+              "p50": 44.71,
+              "p95": 323.84,
+              "p99": 381.03,
+              "max": 389.89
+            },
+            "unanswered_at_end": 1514,
+            "drain_s": 0.44,
+            "cpu_cores": {
+              "server": 1.74,
+              "redis": 0.84,
+              "load_generator": 0.16
+            },
+            "server_rss_mb": 459.14,
+            "redis_used_memory_mb": 299.36,
+            "holds": false
+          },
+          {
+            "offered_per_s": 4000.0,
+            "answered_200_per_s": 3772.2,
+            "events": 60000,
+            "status": {
+              "200": 60000
+            },
+            "latency_ms": {
+              "p50": 50.54,
+              "p95": 884.34,
+              "p99": 1160.0,
+              "max": 1196.73
+            },
+            "queue_lag_ms": {
+              "p50": 1.02,
+              "p95": 797.65,
+              "p99": 1064.79,
+              "max": 1117.04
+            },
+            "unanswered_at_end": 3417,
+            "drain_s": 1.19,
+            "cpu_cores": {
+              "server": 1.83,
+              "redis": 0.85,
+              "load_generator": 0.16
+            },
+            "server_rss_mb": 482.72,
+            "redis_used_memory_mb": 377.81,
+            "holds": false
+          }
+        ],
+        "gate": {
+          "green": true,
+          "events_sent": 271000,
+          "sent_again_after_a_refusal_or_no_answer": 0,
+          "in_ledger_once": 271000,
+          "ledger_entries": 271000,
+          "stored_result_missing_or_different": 0,
+          "different_sequence_numbers": 271000,
+          "payments_in_account_history": 271000,
+          "alerts_answered": 27044,
+          "alerts_stored": 27044,
+          "alert_ids_match": true,
+          "replays_sent": 542,
+          "replays_not_identical": 0,
+          "ledger_entries_written_by_replays": 0
+        }
+      },
+      {
+        "capacity_per_s": 3500.0,
+        "capacity_with_p99_under_50_ms_per_s": 3000.0,
+        "server_commit": "bc0186a4b2e34c2cfcefa04ccf2956768e0afc8a",
+        "levels": [
+          {
+            "offered_per_s": 500.0,
+            "answered_200_per_s": 500.0,
+            "events": 7500,
+            "status": {
+              "200": 7500
+            },
+            "latency_ms": {
+              "p50": 1.79,
+              "p95": 3.03,
+              "p99": 3.51,
+              "max": 4.71
+            },
+            "queue_lag_ms": {
+              "p50": 0.6,
+              "p95": 1.07,
+              "p99": 1.12,
+              "max": 1.7
+            },
+            "unanswered_at_end": 0,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.36,
+              "redis": 0.19,
+              "load_generator": 0.05
+            },
+            "server_rss_mb": 286.76,
+            "redis_used_memory_mb": 15.58,
+            "holds": true
+          },
+          {
+            "offered_per_s": 1000.0,
+            "answered_200_per_s": 1000.0,
+            "events": 15000,
+            "status": {
+              "200": 15000
+            },
+            "latency_ms": {
+              "p50": 1.61,
+              "p95": 2.7,
+              "p99": 3.45,
+              "max": 13.55
+            },
+            "queue_lag_ms": {
+              "p50": 0.47,
+              "p95": 1.25,
+              "p99": 1.32,
+              "max": 3.13
+            },
+            "unanswered_at_end": 0,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.61,
+              "redis": 0.33,
+              "load_generator": 0.09
+            },
+            "server_rss_mb": 298.07,
+            "redis_used_memory_mb": 36.29,
+            "holds": true
+          },
+          {
+            "offered_per_s": 1500.0,
+            "answered_200_per_s": 1499.73,
+            "events": 22500,
+            "status": {
+              "200": 22500
+            },
+            "latency_ms": {
+              "p50": 1.93,
+              "p95": 3.24,
+              "p99": 6.35,
+              "max": 34.75
+            },
+            "queue_lag_ms": {
+              "p50": 0.82,
+              "p95": 1.7,
+              "p99": 1.87,
+              "max": 2.69
+            },
+            "unanswered_at_end": 4,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 0.83,
+              "redis": 0.46,
+              "load_generator": 0.12
+            },
+            "server_rss_mb": 333.26,
+            "redis_used_memory_mb": 70.24,
+            "holds": true
+          },
+          {
+            "offered_per_s": 2000.0,
+            "answered_200_per_s": 1999.73,
+            "events": 30000,
+            "status": {
+              "200": 30000
+            },
+            "latency_ms": {
+              "p50": 2.02,
+              "p95": 3.25,
+              "p99": 5.1,
+              "max": 21.83
+            },
+            "queue_lag_ms": {
+              "p50": 0.85,
+              "p95": 1.56,
+              "p99": 1.84,
+              "max": 2.82
+            },
+            "unanswered_at_end": 4,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 1.06,
+              "redis": 0.55,
+              "load_generator": 0.15
+            },
+            "server_rss_mb": 370.38,
+            "redis_used_memory_mb": 110.46,
+            "holds": true
+          },
+          {
+            "offered_per_s": 2500.0,
+            "answered_200_per_s": 2499.53,
+            "events": 37500,
+            "status": {
+              "200": 37500
+            },
+            "latency_ms": {
+              "p50": 2.26,
+              "p95": 3.84,
+              "p99": 12.86,
+              "max": 35.2
+            },
+            "queue_lag_ms": {
+              "p50": 0.89,
+              "p95": 1.57,
+              "p99": 1.89,
+              "max": 3.4
+            },
+            "unanswered_at_end": 7,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 1.28,
+              "redis": 0.66,
+              "load_generator": 0.16
+            },
+            "server_rss_mb": 398.0,
+            "redis_used_memory_mb": 162.56,
+            "holds": true
+          },
+          {
+            "offered_per_s": 3000.0,
+            "answered_200_per_s": 2999.67,
+            "events": 45000,
+            "status": {
+              "200": 45000
+            },
+            "latency_ms": {
+              "p50": 2.51,
+              "p95": 6.66,
+              "p99": 9.57,
+              "max": 18.65
+            },
+            "queue_lag_ms": {
+              "p50": 0.92,
+              "p95": 1.6,
+              "p99": 1.9,
+              "max": 2.79
+            },
+            "unanswered_at_end": 5,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 1.45,
+              "redis": 0.71,
+              "load_generator": 0.16
+            },
+            "server_rss_mb": 427.2,
+            "redis_used_memory_mb": 224.2,
+            "holds": true
+          },
+          {
+            "offered_per_s": 3500.0,
+            "answered_200_per_s": 3499.6,
+            "events": 52500,
+            "status": {
+              "200": 52500
+            },
+            "latency_ms": {
+              "p50": 3.61,
+              "p95": 120.12,
+              "p99": 137.77,
+              "max": 145.68
+            },
+            "queue_lag_ms": {
+              "p50": 0.99,
+              "p95": 46.89,
+              "p99": 64.68,
+              "max": 70.8
+            },
+            "unanswered_at_end": 6,
+            "drain_s": 0.0,
+            "cpu_cores": {
+              "server": 1.65,
+              "redis": 0.79,
+              "load_generator": 0.17
+            },
+            "server_rss_mb": 448.07,
+            "redis_used_memory_mb": 301.18,
+            "holds": true
+          },
+          {
+            "offered_per_s": 4000.0,
+            "answered_200_per_s": 3898.8,
+            "events": 60000,
+            "status": {
+              "200": 60000
+            },
+            "latency_ms": {
+              "p50": 6.87,
+              "p95": 480.42,
+              "p99": 519.85,
+              "max": 532.73
+            },
+            "queue_lag_ms": {
+              "p50": 1.1,
+              "p95": 416.51,
+              "p99": 456.28,
+              "max": 468.11
+            },
+            "unanswered_at_end": 1518,
+            "drain_s": 0.36,
+            "cpu_cores": {
+              "server": 1.75,
+              "redis": 0.81,
+              "load_generator": 0.17
+            },
+            "server_rss_mb": 470.25,
+            "redis_used_memory_mb": 376.09,
+            "holds": false
+          },
+          {
+            "offered_per_s": 4500.0,
+            "answered_200_per_s": 4302.73,
+            "events": 67500,
+            "status": {
+              "200": 67500
+            },
+            "latency_ms": {
+              "p50": 37.39,
+              "p95": 599.55,
+              "p99": 851.69,
+              "max": 881.0
+            },
+            "queue_lag_ms": {
+              "p50": 1.34,
+              "p95": 469.37,
+              "p99": 774.47,
+              "max": 816.67
+            },
+            "unanswered_at_end": 2959,
+            "drain_s": 0.88,
+            "cpu_cores": {
+              "server": 1.85,
+              "redis": 0.83,
+              "load_generator": 0.17
+            },
+            "server_rss_mb": 499.44,
+            "redis_used_memory_mb": 461.49,
+            "holds": false
+          }
+        ],
+        "gate": {
+          "green": true,
+          "events_sent": 338500,
+          "sent_again_after_a_refusal_or_no_answer": 0,
+          "in_ledger_once": 338500,
+          "ledger_entries": 338500,
+          "stored_result_missing_or_different": 0,
+          "different_sequence_numbers": 338500,
+          "payments_in_account_history": 338500,
+          "alerts_answered": 32374,
+          "alerts_stored": 32374,
+          "alert_ids_match": true,
+          "replays_sent": 677,
+          "replays_not_identical": 0,
+          "ledger_entries_written_by_replays": 0
+        }
+      }
+    ],
+    "capacity_per_s": 3500.0
+  },
+  "server_commit": "bc0186a4b2e34c2cfcefa04ccf2956768e0afc8a",
+  "c_overload": {
+    "with_the_rate_limit": {
+      "rate_limit_per_10_s": 35000,
+      "connections": 256,
+      "before": {
+        "offered_per_s": 1750.0,
+        "answered_200_per_s": 1749.93,
+        "events": 52500,
+        "status": {
+          "200": 52500
+        },
+        "latency_ms": {
+          "p50": 1.89,
+          "p95": 3.14,
+          "p99": 3.86,
+          "max": 12.81
+        },
+        "queue_lag_ms": {
+          "p50": 0.84,
+          "p95": 1.77,
+          "p99": 1.98,
+          "max": 2.87
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.89,
+          "redis": 0.47,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1229.91,
+        "redis_used_memory_mb": 81.14
+      },
+      "overload": {
+        "offered_per_s": 5250.0,
+        "answered_200_per_s": 3499.9,
+        "events": 105000,
+        "status": {
+          "200": 69997,
+          "429": 35003
+        },
+        "latency_ms": {
+          "p50": 187.3,
+          "p95": 820.88,
+          "p99": 1034.33,
+          "max": 1067.02
+        },
+        "queue_lag_ms": {
+          "p50": 1.82,
+          "p95": 717.1,
+          "p99": 960.77,
+          "max": 989.14
+        },
+        "unanswered_at_end": 8,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 1.61,
+          "redis": 0.7,
+          "load_generator": 0.18
+        },
+        "server_rss_mb": 1279.82,
+        "redis_used_memory_mb": 176.45
+      },
+      "after": {
+        "offered_per_s": 1750.0,
+        "answered_200_per_s": 1749.99,
+        "events": 157500,
+        "status": {
+          "200": 157500
+        },
+        "latency_ms": {
+          "p50": 1.91,
+          "p95": 3.15,
+          "p99": 3.96,
+          "max": 14.69
+        },
+        "queue_lag_ms": {
+          "p50": 0.84,
+          "p95": 1.74,
+          "p99": 1.98,
+          "max": 3.92
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.92,
+          "redis": 0.47,
+          "load_generator": 0.12
+        },
+        "server_rss_mb": 1345.13,
+        "redis_used_memory_mb": 389.41
+      },
+      "recovered_after_s": 0,
+      "slices_of_5_s": [
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.1,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1204.46
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.0,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1206.35
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.16,
+          "unanswered_at_end": 4,
+          "server_rss_mb": 1211.28
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.31,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1218.84
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.17,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1224.68
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.15,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1229.91
+        },
+        {
+          "status": {
+            "200": 26250
+          },
+          "p95_ms": 558.0,
+          "unanswered_at_end": 2938,
+          "server_rss_mb": 1259.59
+        },
+        {
+          "status": {
+            "200": 8751,
+            "429": 17499
+          },
+          "p95_ms": 546.1,
+          "unanswered_at_end": 4,
+          "server_rss_mb": 1263.73
+        },
+        {
+          "status": {
+            "200": 23929,
+            "429": 2321
+          },
+          "p95_ms": 605.89,
+          "unanswered_at_end": 2794,
+          "server_rss_mb": 1269.72
+        },
+        {
+          "status": {
+            "200": 11067,
+            "429": 15183
+          },
+          "p95_ms": 1034.82,
+          "unanswered_at_end": 8,
+          "server_rss_mb": 1279.82
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.33,
+          "unanswered_at_end": 4,
+          "server_rss_mb": 1283.9
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.25,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1289.84
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.2,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1297.93
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.11,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1302.82
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.2,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1307.66
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.14,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1311.51
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.16,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1314.61
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.06,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1317.31
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.38,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1320.09
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.1,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1322.74
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.15,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1325.93
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.03,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1328.79
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.04,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1331.55
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.42,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1334.29
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.13,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1337.38
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.06,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1340.04
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.03,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1342.53
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.05,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1345.13
+        }
+      ],
+      "gate": {
+        "green": true,
+        "events_sent": 316000,
+        "sent_again_after_a_refusal_or_no_answer": 35003,
+        "in_ledger_once": 316000,
+        "ledger_entries": 316000,
+        "stored_result_missing_or_different": 0,
+        "different_sequence_numbers": 316000,
+        "payments_in_account_history": 316000,
+        "alerts_answered": 26683,
+        "alerts_stored": 26683,
+        "alert_ids_match": true,
+        "replays_sent": 632,
+        "replays_not_identical": 0,
+        "ledger_entries_written_by_replays": 0
+      }
+    },
+    "without_a_rate_limit": {
+      "rate_limit_per_10_s": 1000000000,
+      "connections": 4000,
+      "before": {
+        "offered_per_s": 1750.0,
+        "answered_200_per_s": 1749.93,
+        "events": 52500,
+        "status": {
+          "200": 52500
+        },
+        "latency_ms": {
+          "p50": 1.9,
+          "p95": 3.1,
+          "p99": 3.81,
+          "max": 10.06
+        },
+        "queue_lag_ms": {
+          "p50": 0.8,
+          "p95": 1.67,
+          "p99": 1.93,
+          "max": 4.0
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.92,
+          "redis": 0.49,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1317.38,
+        "redis_used_memory_mb": 80.73
+      },
+      "overload": {
+        "offered_per_s": 5250.0,
+        "answered_200_per_s": 4264.0,
+        "events": 105000,
+        "status": {
+          "200": 105000
+        },
+        "latency_ms": {
+          "p50": 1902.35,
+          "p95": 4831.85,
+          "p99": 4855.67,
+          "max": 4909.36
+        },
+        "queue_lag_ms": {
+          "p50": 1018.55,
+          "p95": 4032.51,
+          "p99": 4071.13,
+          "max": 4076.91
+        },
+        "unanswered_at_end": 19722,
+        "drain_s": 4.91,
+        "cpu_cores": {
+          "server": 1.87,
+          "redis": 0.83,
+          "load_generator": 0.16
+        },
+        "server_rss_mb": 1423.82,
+        "redis_used_memory_mb": 193.76
+      },
+      "after": {
+        "offered_per_s": 1750.0,
+        "answered_200_per_s": 1969.11,
+        "events": 157500,
+        "status": {
+          "200": 157500
+        },
+        "latency_ms": {
+          "p50": 1.97,
+          "p95": 2075.48,
+          "p99": 4332.85,
+          "max": 4909.81
+        },
+        "queue_lag_ms": {
+          "p50": 0.83,
+          "p95": 1222.84,
+          "p99": 3472.47,
+          "max": 4066.45
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 1.02,
+          "redis": 0.5,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1489.35,
+        "redis_used_memory_mb": 437.98
+      },
+      "recovered_after_s": 10,
+      "slices_of_5_s": [
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.09,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1275.96
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.01,
+          "unanswered_at_end": 3,
+          "server_rss_mb": 1283.67
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.2,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1293.08
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.15,
+          "unanswered_at_end": 3,
+          "server_rss_mb": 1303.53
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.16,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1311.38
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.01,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1317.38
+        },
+        {
+          "status": {
+            "200": 26250
+          },
+          "p95_ms": 661.8,
+          "unanswered_at_end": 3247,
+          "server_rss_mb": 1374.21
+        },
+        {
+          "status": {
+            "200": 26250
+          },
+          "p95_ms": 1826.65,
+          "unanswered_at_end": 8722,
+          "server_rss_mb": 1401.79
+        },
+        {
+          "status": {
+            "200": 26250
+          },
+          "p95_ms": 3356.34,
+          "unanswered_at_end": 14811,
+          "server_rss_mb": 1413.84
+        },
+        {
+          "status": {
+            "200": 26250
+          },
+          "p95_ms": 4848.17,
+          "unanswered_at_end": 19722,
+          "server_rss_mb": 1423.82
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 4748.54,
+          "unanswered_at_end": 8305,
+          "server_rss_mb": 1435.83
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 1598.77,
+          "unanswered_at_end": 5,
+          "server_rss_mb": 1441.13
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 4.51,
+          "unanswered_at_end": 5,
+          "server_rss_mb": 1444.32
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.41,
+          "unanswered_at_end": 3,
+          "server_rss_mb": 1448.98
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.07,
+          "unanswered_at_end": 3,
+          "server_rss_mb": 1452.04
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.12,
+          "unanswered_at_end": 4,
+          "server_rss_mb": 1455.92
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.02,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1459.08
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.18,
+          "unanswered_at_end": 3,
+          "server_rss_mb": 1462.07
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.06,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1464.55
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.1,
+          "unanswered_at_end": 3,
+          "server_rss_mb": 1467.16
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.04,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1470.31
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.07,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1473.69
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.11,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1476.76
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 3.43,
+          "unanswered_at_end": 3,
+          "server_rss_mb": 1479.87
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 2.98,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1482.53
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 2.98,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1484.91
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 2.94,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1487.34
+        },
+        {
+          "status": {
+            "200": 8750
+          },
+          "p95_ms": 2.94,
+          "unanswered_at_end": 2,
+          "server_rss_mb": 1489.35
+        }
+      ],
+      "gate": {
+        "green": true,
+        "events_sent": 316000,
+        "sent_again_after_a_refusal_or_no_answer": 0,
+        "in_ledger_once": 316000,
+        "ledger_entries": 316000,
+        "stored_result_missing_or_different": 0,
+        "different_sequence_numbers": 316000,
+        "payments_in_account_history": 316000,
+        "alerts_answered": 30516,
+        "alerts_stored": 30516,
+        "alert_ids_match": true,
+        "replays_sent": 632,
+        "replays_not_identical": 0,
+        "ledger_entries_written_by_replays": 0
+      }
+    }
+  },
+  "deviation": {
+    "what": "Parts b and d were run twice. In the first run the fill of part d passed the point where the payment times of the harness (one minute apart, from 2022-09-01) lay more than a day in the future. The server refused those events with 422, as it must, and the harness sent them again and again, so it was stopped before the gate. That is a fault of the harness, not of the server. Now the payment times of b and d begin on 2012-01-01, and an event refused with 422 is not sent again. Protocol, rules and server binary are unchanged. Parts a and c were complete and are not run again. The part `sizing` was added by a script after the run: it is calculated from the measured values of b_sustained, and nothing was measured for it.",
+    "written": "before the second run of b and d",
+    "first_run_of_b_from_its_log": {
+      "p99_ms": {
+        "minutes_1_to_5": 3.88,
+        "last_5_minutes": 4.11
+      },
+      "server_rss_mb": {
+        "minute_5": 1378.8,
+        "last_minute": 1944.15
+      },
+      "redis_bytes_per_event": {
+        "first_half": 1472.23,
+        "second_half": 1472.16
+      },
+      "gate": "not reached"
+    },
+    "first_run_of_d_from_its_log": {
+      "first_list_request": {
+        "status": 200,
+        "ms": 3033
+      },
+      "reads": "not recorded"
+    }
+  },
+  "b_and_d_started_at": "2026-12-30T19:08:24Z",
+  "b_sustained": {
+    "rate_per_s": 1700.0,
+    "minutes": 20,
+    "stopped_early_for_memory": false,
+    "whole": {
+      "offered_per_s": 1700.0,
+      "answered_200_per_s": 1699.99,
+      "events": 2040000,
+      "status": {
+        "200": 2040000
+      },
+      "latency_ms": {
+        "p50": 2.06,
+        "p95": 3.37,
+        "p99": 5.0,
+        "max": 94.65
+      },
+      "queue_lag_ms": {
+        "p50": 0.88,
+        "p95": 1.69,
+        "p99": 1.98,
+        "max": 11.33
+      },
+      "unanswered_at_end": 7,
+      "drain_s": 0.0,
+      "cpu_cores": {
+        "server": 0.96,
+        "redis": 0.5,
+        "load_generator": 0.13
+      },
+      "server_rss_mb": 1942.4,
+      "redis_used_memory_mb": 2870.81
+    },
+    "p50_ms": {
+      "minutes_1_to_5": 1.96,
+      "last_5_minutes": 2.04
+    },
+    "p99_ms": {
+      "minutes_1_to_5": 4.29,
+      "last_5_minutes": 4.0
+    },
+    "server_rss_mb": {
+      "minute_5": 1386.3,
+      "last_minute": 1942.4
+    },
+    "redis_bytes_per_event": {
+      "first_half": 1469.91,
+      "second_half": 1475.95
+    },
+    "by_minute": [
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.97,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 1.96,
+          "p95": 3.3,
+          "p99": 5.38,
+          "max": 26.03
+        },
+        "queue_lag_ms": {
+          "p50": 0.86,
+          "p95": 1.77,
+          "p99": 2.0,
+          "max": 4.19
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.9,
+          "redis": 0.47,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1268.14,
+        "redis_used_memory_mb": 151.61
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.0,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 1.92,
+          "p95": 3.16,
+          "p99": 3.93,
+          "max": 19.98
+        },
+        "queue_lag_ms": {
+          "p50": 0.85,
+          "p95": 1.79,
+          "p99": 2.0,
+          "max": 3.96
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.88,
+          "redis": 0.46,
+          "load_generator": 0.12
+        },
+        "server_rss_mb": 1301.34,
+        "redis_used_memory_mb": 296.93
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.97,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 1.93,
+          "p95": 3.22,
+          "p99": 4.55,
+          "max": 25.8
+        },
+        "queue_lag_ms": {
+          "p50": 0.86,
+          "p95": 1.79,
+          "p99": 2.0,
+          "max": 3.28
+        },
+        "unanswered_at_end": 4,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.9,
+          "redis": 0.45,
+          "load_generator": 0.12
+        },
+        "server_rss_mb": 1333.63,
+        "redis_used_memory_mb": 430.19
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.03,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.0,
+          "p95": 3.26,
+          "p99": 4.09,
+          "max": 19.39
+        },
+        "queue_lag_ms": {
+          "p50": 0.87,
+          "p95": 1.73,
+          "p99": 1.99,
+          "max": 4.38
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.92,
+          "redis": 0.49,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1357.94,
+        "redis_used_memory_mb": 580.26
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.98,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 1.99,
+          "p95": 3.26,
+          "p99": 4.29,
+          "max": 73.19
+        },
+        "queue_lag_ms": {
+          "p50": 0.86,
+          "p95": 1.73,
+          "p99": 2.0,
+          "max": 5.1
+        },
+        "unanswered_at_end": 3,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.93,
+          "redis": 0.47,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1386.3,
+        "redis_used_memory_mb": 717.24
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.02,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 1.97,
+          "p95": 3.15,
+          "p99": 3.82,
+          "max": 26.55
+        },
+        "queue_lag_ms": {
+          "p50": 0.86,
+          "p95": 1.73,
+          "p99": 2.0,
+          "max": 4.37
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.93,
+          "redis": 0.48,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1430.47,
+        "redis_used_memory_mb": 852.62
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.97,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.0,
+          "p95": 3.27,
+          "p99": 4.19,
+          "max": 15.52
+        },
+        "queue_lag_ms": {
+          "p50": 0.87,
+          "p95": 1.75,
+          "p99": 1.99,
+          "max": 11.33
+        },
+        "unanswered_at_end": 4,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.9,
+          "redis": 0.5,
+          "load_generator": 0.12
+        },
+        "server_rss_mb": 1473.8,
+        "redis_used_memory_mb": 1054.85
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.0,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.05,
+          "p95": 3.38,
+          "p99": 4.74,
+          "max": 66.82
+        },
+        "queue_lag_ms": {
+          "p50": 0.87,
+          "p95": 1.69,
+          "p99": 1.99,
+          "max": 5.52
+        },
+        "unanswered_at_end": 4,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.95,
+          "redis": 0.49,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1508.72,
+        "redis_used_memory_mb": 1163.97
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.03,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.08,
+          "p95": 3.31,
+          "p99": 4.89,
+          "max": 30.2
+        },
+        "queue_lag_ms": {
+          "p50": 0.88,
+          "p95": 1.66,
+          "p99": 1.99,
+          "max": 5.41
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.99,
+          "redis": 0.51,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1544.65,
+        "redis_used_memory_mb": 1301.38
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.0,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.17,
+          "p95": 3.62,
+          "p99": 8.48,
+          "max": 74.69
+        },
+        "queue_lag_ms": {
+          "p50": 0.9,
+          "p95": 1.65,
+          "p99": 1.96,
+          "max": 4.89
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 1.0,
+          "redis": 0.52,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1579.8,
+        "redis_used_memory_mb": 1435.08
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.97,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.03,
+          "p95": 3.19,
+          "p99": 3.96,
+          "max": 14.92
+        },
+        "queue_lag_ms": {
+          "p50": 0.87,
+          "p95": 1.66,
+          "p99": 1.98,
+          "max": 6.89
+        },
+        "unanswered_at_end": 4,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.97,
+          "redis": 0.5,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1615.38,
+        "redis_used_memory_mb": 1573.91
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.0,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.15,
+          "p95": 3.57,
+          "p99": 6.06,
+          "max": 59.62
+        },
+        "queue_lag_ms": {
+          "p50": 0.89,
+          "p95": 1.64,
+          "p99": 1.97,
+          "max": 5.56
+        },
+        "unanswered_at_end": 4,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.96,
+          "redis": 0.51,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1650.84,
+        "redis_used_memory_mb": 1712.28
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.0,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.08,
+          "p95": 3.21,
+          "p99": 4.06,
+          "max": 52.48
+        },
+        "queue_lag_ms": {
+          "p50": 0.89,
+          "p95": 1.64,
+          "p99": 1.97,
+          "max": 4.15
+        },
+        "unanswered_at_end": 4,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.99,
+          "redis": 0.51,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1699.43,
+        "redis_used_memory_mb": 1850.96
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.95,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.25,
+          "p95": 4.54,
+          "p99": 75.41,
+          "max": 94.65
+        },
+        "queue_lag_ms": {
+          "p50": 0.91,
+          "p95": 1.64,
+          "p99": 1.95,
+          "max": 3.67
+        },
+        "unanswered_at_end": 7,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.99,
+          "redis": 0.53,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1754.98,
+        "redis_used_memory_mb": 2129.4
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.05,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.35,
+          "p95": 4.44,
+          "p99": 10.26,
+          "max": 59.77
+        },
+        "queue_lag_ms": {
+          "p50": 0.92,
+          "p95": 1.65,
+          "p99": 1.93,
+          "max": 4.19
+        },
+        "unanswered_at_end": 4,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 1.05,
+          "redis": 0.62,
+          "load_generator": 0.14
+        },
+        "server_rss_mb": 1788.62,
+        "redis_used_memory_mb": 2201.3
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.03,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.13,
+          "p95": 3.23,
+          "p99": 4.0,
+          "max": 10.83
+        },
+        "queue_lag_ms": {
+          "p50": 0.9,
+          "p95": 1.62,
+          "p99": 1.94,
+          "max": 2.63
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 1.02,
+          "redis": 0.53,
+          "load_generator": 0.14
+        },
+        "server_rss_mb": 1824.11,
+        "redis_used_memory_mb": 2340.02
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.98,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.06,
+          "p95": 3.31,
+          "p99": 4.33,
+          "max": 52.74
+        },
+        "queue_lag_ms": {
+          "p50": 0.87,
+          "p95": 1.69,
+          "p99": 1.98,
+          "max": 4.05
+        },
+        "unanswered_at_end": 3,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.95,
+          "redis": 0.48,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1858.13,
+        "redis_used_memory_mb": 2473.0
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1700.02,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.04,
+          "p95": 3.28,
+          "p99": 4.31,
+          "max": 38.99
+        },
+        "queue_lag_ms": {
+          "p50": 0.87,
+          "p95": 1.65,
+          "p99": 1.98,
+          "max": 5.03
+        },
+        "unanswered_at_end": 2,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.97,
+          "redis": 0.49,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1879.38,
+        "redis_used_memory_mb": 2604.55
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.97,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.02,
+          "p95": 3.17,
+          "p99": 3.9,
+          "max": 10.4
+        },
+        "queue_lag_ms": {
+          "p50": 0.87,
+          "p95": 1.67,
+          "p99": 1.98,
+          "max": 3.22
+        },
+        "unanswered_at_end": 4,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.98,
+          "redis": 0.49,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1905.02,
+        "redis_used_memory_mb": 2735.51
+      },
+      {
+        "offered_per_s": 1700.0,
+        "answered_200_per_s": 1699.95,
+        "events": 102000,
+        "status": {
+          "200": 102000
+        },
+        "latency_ms": {
+          "p50": 2.03,
+          "p95": 3.18,
+          "p99": 3.93,
+          "max": 22.65
+        },
+        "queue_lag_ms": {
+          "p50": 0.88,
+          "p95": 1.68,
+          "p99": 1.99,
+          "max": 3.62
+        },
+        "unanswered_at_end": 7,
+        "drain_s": 0.0,
+        "cpu_cores": {
+          "server": 0.97,
+          "redis": 0.49,
+          "load_generator": 0.13
+        },
+        "server_rss_mb": 1942.4,
+        "redis_used_memory_mb": 2870.81
+      }
+    ]
+  },
+  "d_reads": {
+    "alerts_in_store": 328401,
+    "events_in_store": 3721000,
+    "one_million_alerts_reached": false,
+    "stopped_for_memory": false,
+    "minutes_since_the_start_of_b": 29.14,
+    "first_list_requests": [
+      {
+        "status": 200,
+        "ms": 6599.05,
+        "bytes": 10383
+      }
+    ],
+    "GET /api/v2/alerts?limit=20": {
+      "requests": 120,
+      "status": {
+        "200": 120
+      },
+      "latency_ms": {
+        "p50": 317.31,
+        "p95": 432.21,
+        "p99": 482.25,
+        "max": 495.87
+      },
+      "mean_bytes": 10375
+    },
+    "GET /api/v2/alerts/{id}/evidence": {
+      "requests": 120,
+      "status": {
+        "200": 120
+      },
+      "latency_ms": {
+        "p50": 8.61,
+        "p95": 10.3,
+        "p99": 12.15,
+        "max": 15.2
+      },
+      "mean_bytes": 89781
+    },
+    "webhook_next_to_the_reads": {
+      "offered_per_s": 60.0,
+      "answered_200_per_s": 60.0,
+      "events": 3600,
+      "status": {
+        "200": 3600
+      },
+      "latency_ms": {
+        "p50": 3.77,
+        "p95": 6.11,
+        "p99": 9.48,
+        "max": 14.24
+      },
+      "queue_lag_ms": {
+        "p50": 1.09,
+        "p95": 1.77,
+        "p99": 1.92,
+        "max": 2.64
+      },
+      "unanswered_at_end": 0,
+      "drain_s": 0.0,
+      "cpu_cores": {
+        "server": 0.77,
+        "redis": 0.05,
+        "load_generator": 0.01
+      },
+      "server_rss_mb": 4403.37,
+      "redis_used_memory_mb": 5268.53
+    },
+    "gate_of_b_and_d": {
+      "green": true,
+      "events_sent": 3724600,
+      "sent_again_after_a_refusal_or_no_answer": 0,
+      "in_ledger_once": 3724600,
+      "ledger_entries": 3724600,
+      "stored_result_missing_or_different": 0,
+      "different_sequence_numbers": 3724600,
+      "payments_in_account_history": 3724600,
+      "alerts_answered": 328766,
+      "alerts_stored": 328766,
+      "alert_ids_match": true,
+      "replays_sent": 7450,
+      "replays_not_identical": 0,
+      "ledger_entries_written_by_replays": 0
+    }
+  },
+  "pass": false,
+  "rules": [
+    {
+      "rule": "gate",
+      "pass": true,
+      "seen": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "rule": "a_capacity",
+      "pass": false,
+      "seen": {
+        "median_per_s": 2500.0
+      }
+    },
+    {
+      "rule": "b_keeps_up",
+      "pass": true,
+      "seen": {
+        "status": {
+          "200": 2040000
+        },
+        "answered_200_per_s": 1699.99
+      }
+    },
+    {
+      "rule": "b_latency_stable",
+      "pass": true,
+      "seen": {
+        "minutes_1_to_5": 4.29,
+        "last_5_minutes": 4.0
+      }
+    },
+    {
+      "rule": "b_server_memory_stable",
+      "pass": false,
+      "seen": {
+        "minute_5": 1386.3,
+        "last_minute": 1942.4
+      }
+    },
+    {
+      "rule": "b_redis_memory_per_event_stable",
+      "pass": true,
+      "seen": {
+        "first_half": 1469.91,
+        "second_half": 1475.95
+      }
+    },
+    {
+      "rule": "c_refusals_are_told",
+      "pass": true,
+      "seen": [
+        {
+          "200": 69997,
+          "429": 35003
+        },
+        {
+          "200": 105000
+        }
+      ]
+    },
+    {
+      "rule": "c_recovers",
+      "pass": true,
+      "seen": [
+        0,
+        10
+      ]
+    },
+    {
+      "rule": "d_first_list",
+      "pass": true,
+      "seen": [
+        {
+          "status": 200,
+          "ms": 6599.05,
+          "bytes": 10383
+        }
+      ]
+    },
+    {
+      "rule": "d_reads",
+      "pass": true,
+      "seen": {
+        "list_p95_ms": 432.21,
+        "page_p95_ms": 10.3
+      }
+    },
+    {
+      "rule": "d_webhook_next_to_reads",
+      "pass": true,
+      "seen": {
+        "200": 3600
+      }
+    }
+  ],
+  "finished_at": "2026-12-30T19:38:07Z",
+  "sizing": {
+    "computed_from": "b_sustained; the last two lines assume that the growth goes on in the same way, which was not measured",
+    "server_and_redis_cpu_seconds_per_1000_events": 0.86,
+    "redis_gb_per_million_events": 1.48,
+    "server_mb_per_million_events": 363.46,
+    "redis_gb_after_26_hours_at_this_rate": 234.85,
+    "server_gb_more_per_day_at_this_rate": 52.13
+  }
+}
