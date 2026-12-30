@@ -37,9 +37,20 @@ The status is re-read every `CHECK_EVERY` observations. On a change the server w
 ```
 
 Route it with the host's log pipeline (a Vercel log drain, journald, a container log shipper) and alert on
-`event = drift_status` with `to` in `warn`, `alert`. To poll instead, watch `/api/health` `drift` and act on a status
-that persists. Each instance has its own window and its own log lines; in Redis mode the window holds risk and band
-only, so input PSI is not available there.
+`event = drift_status` with `to` in `warn`, `alert`. To poll instead, run `tools/watch.py` ([RUNBOOK.md](RUNBOOK.md) section 0):
+it alerts only on a status that lasts, and prints the reasons. In Redis mode the window holds risk and band only, so input
+PSI is not available there.
+
+**Several instances.** Each instance has its own window and its own log lines, also with Redis. Redis cannot give one shared
+window today: `live:ledger` has every decision but no risk, `live:feed` has the risk of the newest payments only, and the
+stored events have no order and expire. So the watcher reports each instance that drifts, and its exit code follows the
+worst one. That is not the drift of all traffic together: an instance with little traffic can alert alone, and a small shift
+that is spread over all instances shows only when it is large enough on one of them. On Vercel an address reaches any of the
+instances, so use the log lines there.
+
+An alert never changes a model or a threshold. A person decides ([RUNBOOK.md](RUNBOOK.md) section 7). The alarm was tried with
+shifted payments on one of two local servers: [monitoring_drill.json](../results/monitoring_drill.json) (`tools/monitoring_drill.py`,
+synthetic payments and a reference of its own; it does not say how fast real drift is found).
 
 ## The reference is pinned
 

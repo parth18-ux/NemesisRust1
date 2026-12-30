@@ -22,6 +22,76 @@ database or key prefix (`RUSETECT_REDIS_PREFIX`), never one a real deployment wr
 Logs are not exported to a SIEM (open gap, `docs/THREAT_MODEL.md`). Vercel keeps runtime logs for a short time only, so
 copy what an incident needs into its post-mortem while it is still there.
 
+### Run the watcher
+
+`tools/watch.py` checks every server once and exits. It needs Python 3 and nothing else. It only reads: it changes no payment,
+case, model or threshold. Run it on another machine than the servers, or nobody hears about it when that machine stops.
+
+1. Make an API key with the role `viewer` for the watcher (`RUSETECT_ANALYST_KEYS`, section 4).
+2. Write a file `/etc/rusetect/watch.env` that only the watcher's user can read (`chmod 600`):
+
+   ```sh
+   RUSETECT_WATCH_KEY='<the viewer key>'
+   # optional: an https address that gets a JSON POST {"status", "text"} when the lasting findings change
+   RUSETECT_WATCH_URL='<https address>'
+   ```
+
+   Keep the single quotes. Without them the shell cuts an address at `&`.
+
+3. Make a directory for its state that this user can write to, for example `/var/lib/rusetect`.
+4. Run it once by hand. Give the address of every instance, with `https` unless the server is on the same machine, because the key
+   goes with each request:
+
+   ```sh
+   set -a; . /etc/rusetect/watch.env; set +a
+   python3 -I tools/watch.py https://server-a https://server-b --state /var/lib/rusetect/watch.json; echo "exit code $?"
+   ```
+
+5. No output and `exit code 0` mean that all is well. Now let cron run it every minute, with the real folder of the repository:
+
+   ```
+   * * * * * set -a; . /etc/rusetect/watch.env; flock -n /var/lib/rusetect/watch.lock python3 -I /opt/rusetect/tools/watch.py https://server-a https://server-b --state /var/lib/rusetect/watch.json >> /var/lib/rusetect/watch.log 2>&1
+   ```
+
+   `flock` skips a run while the last one still works. A run takes 20 seconds at most for each server that hangs, and 10 for the
+   message, so with more than two servers use a longer interval.
+
+   A systemd timer or a monitoring product works too: it needs only the exit code, `0` ok, `1` warn, `2` alert.
+6. Test the way to a person: stop a test server, wait for the message, start the server again and wait for the message "ok".
+
+Each finding is one JSON line. `problem` says what is wrong, `server` says where, and `runbook` names the section to open here.
+
+- A finding that a short, normal event can cause only warns at first. It counts in full when it was there in `needed` runs in a row,
+  and only then a message goes out. `RULES` in `tools/watch.py` has the number for each finding and the reason.
+- After a planned deployment, save `/api/health` of a server that you checked: `curl -sS https://server-a/api/health > good.json`. With
+  `--expected good.json` the watcher compares `commit` and `models_sha256` with that file. Without it, it compares the servers with each
+  other, and cannot see that all of them are wrong. Save the file again at the next deployment.
+- When a server does not answer, or refuses the watcher, its earlier findings stay until they can be checked again.
+- If a message cannot be delivered, the watcher warns and tries again in the next run.
+- `the watcher itself failed` means that it checked nothing or could not save its state. Look at the state directory, the disk and
+  `--expected`. This message goes out in every run until it is repaired.
+
+What it does not see:
+
+- A Redis that answers reads but refuses writes (full, or a read-only replica), as long as no audit entry waits. Watch the `503`
+  answers too (section 1).
+- Which instance has a problem, when one address stands for several. On Vercel each run reaches one instance, and nobody chooses which.
+- Drift on an instance that has scored too few payments (`warming_up`, section 7).
+- Its own end. Silence is not proof that all is well: cron may have stopped, or the message address may no longer work. A service that
+  expects a sign of life from the scheduler every few minutes closes this gap. If one is used, and which, is Parth's choice.
+
+`tools/monitoring_drill.py` makes real faults on local servers and checks that the watcher names each one, is silent after the repair
+and is silent with normal traffic. Result: [monitoring_drill.json](../results/monitoring_drill.json).
+
+### A server does not answer
+
+1. `curl -sS https://<server>/api/health` from another network too. If it works there, the fault is on the way to the server.
+2. Self-hosted: look at the process (`docker compose ps`, or `systemctl status`) and at its log. `refusing to start` in the log names the
+   variable that is wrong (section 9). On Vercel: look at the last deployment and its log.
+3. If it stopped after a deployment, roll back (section 5). If not, start it again. Audit entries that waited in its memory are lost
+   (section 5, audit log): write the time in the incident log.
+4. Tell the senders to keep their events and send them again (section 6).
+
 ## 1. Redis down
 
 Signals: the webhook answers `503` with `detail` starting `durable store unavailable:` and a `Retry-After` header;
@@ -55,7 +125,8 @@ Steps:
    a cold start.
 
 A server without traffic does not notice that Redis is gone: `ready` stays `true` until its next Redis command. So do not trust
-`/api/health` alone on a quiet server. Read `GET /api/v2/live` with an API key first, then read `/api/health`.
+`/api/health` alone on a quiet server. Read `GET /api/v2/live` with an API key first, then read `/api/health`. The watcher
+(section 0) does this.
 
 ### Failover to a replica (self-hosted)
 
@@ -268,7 +339,8 @@ the last N payments this instance scored (N in `window.capacity`; `RUSETECT_DRIF
 PSI of the served risk and of five payment inputs against HI-Small validation (`service/models/drift_reference.json`),
 and each band's alert rate over its validation rate. Each instance has its own window: on Vercel with Redis, different
 instances can disagree, and a cold instance reports `warming_up` until it has enough payments. In Redis mode the window
-holds risk and band only, so input PSI is not available there.
+holds risk and band only, so input PSI is not available there. The watcher (section 0) reads the instances one by one and names
+those that drift; its exit code follows the worst one.
 
 Steps:
 1. Read `reasons`. Input PSI (amount, format, currency, cross bank, round amount) means the traffic itself changed:

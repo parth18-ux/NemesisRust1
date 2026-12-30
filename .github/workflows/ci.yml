@@ -95,6 +95,12 @@ jobs:
       - name: Pilot evaluation tests
         run: python3 -I tools/test_pilot_evaluation.py
 
+      - name: Watcher rules and helpers of the rehearsals (P-05, G-02)
+        run: |
+          python3 -I tools/test_watch.py
+          python3 -I tools/test_recovery_rehearsal.py
+          python3 -I tools/test_model_rollback_rehearsal.py
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
