@@ -1452,7 +1452,8 @@ time limit, so forgetting a pair after 24 h would turn a known payee into a new 
 the same. The module is `account_takeover.rs`. In the API, the field `pramaan` of a live event, of `/api/v2/transactions/{id}` and of the
 dashboard's `health` is now `account_takeover`, `raised_by_pramaan` on an alert is `raised_by_account_takeover`, and the evidence id
 `model.pramaan` of a narrative is `model.account_takeover`. There is no alias: no bank uses the API yet, and the public demo stores
-nothing. A Redis store with older alerts would show no account-takeover result on them, so start with an empty one. Older entries of this log,
+nothing. A Redis store with older alerts must be emptied first: they would show no account-takeover
+result, and the STR draft of an alert that only this check raised would wrongly name the payment score. Older entries of this log,
 `research/pramaan/`, `examples/pramaan_parity.rs` and `research/out/pramaan_eval.json` keep the name, because they
 are about PRAMAAN itself. Its authors and licence are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 

@@ -5,7 +5,7 @@
 Traffic: PRAMAAN's simulator (simulated customers and attacks). Both designs are scored on the same requests, and a
 challenge succeeds or fails with PRAMAAN's assumed efficacies (ml/auth/policy.py EFFICACY, GENUINE_PASS), drawn from
 one seeded stream so both designs face the same luck.
-  pramaan    the ported engine (crates/rusetect/src/pramaan.rs; its decisions equal PRAMAAN's Python engine, which
+  pramaan    the ported engine (crates/rusetect/src/account_takeover.rs; its decisions equal PRAMAAN's Python engine, which
              research/pramaan/reference.py recorded)
   rusetect   RuseTect's identity rule (crates/rusetect/src/session_signals.rs identity_check): a device never seen on
              the account within SIM_SWAP_RECENT_H of a SIM change -> no OTP, re-verify (scored as a bank call-back);

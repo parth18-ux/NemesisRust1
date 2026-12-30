@@ -1,7 +1,13 @@
 # Third-party notices
 
-Code and model files in this repository that come from another project. Cargo and npm packages are not listed here: CI writes
-their list (SBOM) and checks their licences ([deny.toml](deny.toml)).
+Files in this repository that come from another project. Cargo and npm packages are not listed here. CI checks their licences and
+writes a list (SBOM) of the Cargo ones.
+
+| What | Licence |
+|---|---|
+| Cytoscape.js, `service/static/assets/vendor/cytoscape.esm.min.js` | MIT: [cytoscape.LICENSE.txt](service/static/assets/vendor/cytoscape.LICENSE.txt) |
+| Fonts in `service/static/assets/fonts/` | SIL Open Font License: [OFL.txt](service/static/assets/fonts/OFL.txt) |
+| PRAMAAN, the account-takeover check | MIT: below |
 
 ## PRAMAAN
 
