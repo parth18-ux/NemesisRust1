@@ -16,7 +16,7 @@ it is held down, sent as one-letter names in the same list. Only a to z, 20 to 1
 Attempts, as in results/aalto_eval.json: a person enrols with 8 sentences. Genuine: the next 6, one at a time and as two
 groups of 3. Impostor: 6 sentences and 2 groups of 3 from other people of the same part.
 Candidates, all with the 13 features of crates/rusetect/src/behaviour.rs:
-  served         service/models/typing_verifier.json before this change, on letter pairs only: the check as it is today
+  served         service/models/typing_verifier.json before this change (read from git), on letter pairs only
   served_holds   the same model, not retrained, on pairs and holds
   aalto_holds    LightGBM with the settings of the served model, trained on the 4,000 people. Every attempt is in training
                  twice, with and without holds, because a bank may go on sending pairs only
@@ -40,7 +40,8 @@ dropped the 24,704 of 64,000 test attempts that pairs alone cannot score, becaus
 owner's sentences. With holds nearly all of them can be scored, and the live check will score them. So holds now train on, set the
 threshold on and report all attempts that they can score ("with_holds_all_attempts"); the choice still compares the same attempts.
 (2) Since the first run had read its 4,000 test people, the test now uses 4,000 other people that no run has read. The rule is
-the same. The first run chose aalto_holds too; its file is in the commit before this change.
+the same. The first run chose aalto_holds too; its file is in the commit before this change. (3) Added the
+false alarms of the chosen model on the CMU people ("chosen_on_cmu_people"), after the choice.
 """
 import csv, io, json, os, random, sys, warnings, zipfile
 from multiprocessing import Pool
@@ -191,9 +192,7 @@ def main(path, cmu_path, adopt):
     cmu = c.timings(pd.read_csv(cmu_path))
     cm, (cX, cH) = c.attempts(cmu, sorted(cmu), np.random.default_rng(300), [c.SETS[""], c.SETS["_letter_holds"]])
     cp = Part(cm, cX, cH)
-    served_file = json.load(open(MODEL))
-    old = served_file.get("trained_on", "")
-    assert old.startswith("Aalto 136M Keystrokes, 2,867"), "the served model must be the one before this change"
+    served_file = c.model_before()
     served = c.booster(served_file["booster"])
     models = {"served_holds": served}
     trained = {"aalto_holds": data["train"].fit(), "cmu_holds": cp.fit()}
@@ -241,7 +240,7 @@ def main(path, cmu_path, adopt):
     res = {"dataset": "Aalto 136M Keystrokes (real; desktop, laptop and phone keyboards)", "source": "https://userinterfaces.aalto.fi/136Mkeystrokes/",
            "citation": "Dhakal, Feit, Kristensson, Oulasvirta. Observations on Typing from 136 Million Keystrokes. CHI 2018.",
            "licence": "non-commercial use with attribution", "people": {g: len(d) for g, d in groups.items()}, "enrol_sentences": ENROL, "test_scored": t.scored,
-           "validation": val, "chosen": pick, "rule": rule, "adopt": bool(passed), "thresholds": {"served": thr0} | {k: round(v, 4) for k, v in threshold.items()},
+           "validation": val, "chosen": pick, "rule": rule, "adopt": bool(passed), "chosen_on_cmu_people": cp.numbers(models[pick], threshold[pick]), "thresholds": {"served": thr0} | {k: round(v, 4) for k, v in threshold.items()},
            "test": test, "test_false_alarms_by_group": fairness, "extra_groups": more}
     json.dump(res, open(os.path.join(c.ROOT, "research", "out", "typing_holds_eval.json"), "w"), indent=1)
     print(json.dumps(res, indent=1))

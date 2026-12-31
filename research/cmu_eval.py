@@ -13,7 +13,7 @@ practised password). Genuine: all 200 repetitions of sessions 5 to 8, which are 
 of 3 in a row. Impostor: as many of each, drawn at random from sessions 5 to 8 of other people of the same group.
 Scorers, all on the same attempts:
   median_z       the fallback of the live check, no training
-  served_aalto   service/models/typing_verifier.json, as it is
+  served_aalto   service/models/typing_verifier.json as served until 31 December 2026 (read from git, commit BEFORE)
   cmu_lr, cmu_gbm  logistic regression and LightGBM with the settings of the served model, trained on CMU people only
 Split. Five folds by person (seed 0). A CMU model scores only people it was not trained on, and impostors come from the
 same fold, so an impostor was not seen in training either. Metrics are on the attempts of all folds together.
@@ -34,7 +34,7 @@ The name says the model (served_aalto is not retrained) and the timings:
   _all_pairs      all 10 key pairs of the password, also those with the dot, the digit and Return
   _everything     all 10 key pairs and the hold time of all 11 keys
 """
-import hashlib, json, os, sys
+import hashlib, json, os, subprocess, sys
 import numpy as np
 import pandas as pd
 import lightgbm as lgb
@@ -43,6 +43,7 @@ from sklearn.metrics import roc_auc_score, roc_curve
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHA = "b11d23538b1865fa6ecf4e8b78567caa312e9c1027604bb022fcc6ad7eaa7a33"
+BEFORE = "ded47ca9d3bee14a4a401f11756b5b3fed34f3cb"  # the last commit with the typing model that typing_holds_eval.py replaced
 PAIRS = {"ti": "DD.t.i", "ie": "DD.i.e", "ro": "DD.Shift.r.o", "oa": "DD.o.a", "an": "DD.a.n", "nl": "DD.n.l"}
 HOLDS = ["H.t", "H.i", "H.e", "H.Shift.r", "H.o", "H.a", "H.n", "H.l"]
 SETS = {"": np.arange(6), "_letter_holds": np.arange(14), "_all_pairs": np.r_[0:6, 14:18], "_everything": np.arange(21)}
@@ -67,6 +68,10 @@ def features(enrol, att):
         k / (~np.isnan(full)).sum(1), med, np.abs(med), np.nanmean(np.abs(r), 1), np.nanmedian(np.abs(r - med[:, None]), 1),
         np.nanmedian(np.where(has, sd / mu, np.nan), 1), np.log(np.nanmedian(full, 1)), np.log(np.nanmedian(np.where(has, mu, np.nan), 1))])
     return out
+
+
+def model_before():
+    return json.loads(subprocess.check_output(["git", "-C", ROOT, "show", f"{BEFORE}:service/models/typing_verifier.json"]))
 
 
 def booster(dump):
@@ -162,7 +167,7 @@ def main(path):
     data = timings(df)
     people = np.random.default_rng(0).permutation(sorted(data))
     folds = np.array_split(people, FOLDS)
-    served = json.load(open(os.path.join(ROOT, "service", "models", "typing_verifier.json")))
+    served = model_before()
     assert served["features"] == FEATURES
     aalto = booster(served["booster"])
     parts = []

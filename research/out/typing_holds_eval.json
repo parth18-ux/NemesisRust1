@@ -208,6 +208,59 @@
   "shows_on_cmu": true
  },
  "adopt": true,
+ "chosen_on_cmu_people": {
+  "with_holds": {
+   "mean_roc_auc": 0.9383,
+   "1_sentence": {
+    "attempts": 20394,
+    "roc_auc": 0.9288,
+    "equal_error_rate": 0.156,
+    "false_alarm_rate": 0.1017,
+    "impostors_caught": 0.7839
+   },
+   "3_sentence": {
+    "attempts": 6732,
+    "roc_auc": 0.9479,
+    "equal_error_rate": 0.1298,
+    "false_alarm_rate": 0.0511,
+    "impostors_caught": 0.7546
+   }
+  },
+  "with_holds_all_attempts": {
+   "mean_roc_auc": 0.9383,
+   "1_sentence": {
+    "attempts": 20400,
+    "roc_auc": 0.9288,
+    "equal_error_rate": 0.156,
+    "false_alarm_rate": 0.1018,
+    "impostors_caught": 0.7839
+   },
+   "3_sentence": {
+    "attempts": 6732,
+    "roc_auc": 0.9479,
+    "equal_error_rate": 0.1298,
+    "false_alarm_rate": 0.0511,
+    "impostors_caught": 0.7546
+   }
+  },
+  "pairs_only": {
+   "mean_roc_auc": 0.8517,
+   "1_sentence": {
+    "attempts": 20394,
+    "roc_auc": 0.8414,
+    "equal_error_rate": 0.2438,
+    "false_alarm_rate": 0.0792,
+    "impostors_caught": 0.5456
+   },
+   "3_sentence": {
+    "attempts": 6732,
+    "roc_auc": 0.8621,
+    "equal_error_rate": 0.225,
+    "false_alarm_rate": 0.0559,
+    "impostors_caught": 0.5279
+   }
+  }
+ },
  "thresholds": {
   "served": 0.68840874039325,
   "served_holds": 0.7022,

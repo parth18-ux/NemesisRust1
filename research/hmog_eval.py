@@ -15,7 +15,8 @@ come from the same fold.
 
 A. Typing on the phone. Writing sessions, key down and key up of the letters. 50 key presses in a row are one sample ("sentence").
    Attempts as in typing_holds_eval.py: enrol with the first 8 samples of the person, genuine are the last 6, which come from a later session.
-   served        service/models/typing_verifier.json, with and without holds. It has never seen HMOG or this phone
+   served        service/models/typing_verifier.json with key hold times (typing_holds_eval.py), given pairs only or pairs and holds. It
+                 has never seen HMOG or this phone
    hmog_trained  LightGBM with the same settings, trained on HMOG people
 B. Touch. Reading sessions, one finger. A swipe is a touch that moves 50 pixels or more; it becomes 12 numbers (time, start, end, travel,
    straightness, speed, contact size). Enrolment: 100 swipes spread over the first half of the person's reading sessions. Attempts:
@@ -27,6 +28,9 @@ B. Touch. Reading sessions, one finger. A swipe is a touch that moves 50 pixels 
 RuseTect serves no touch model today, so B has no served number to beat. The account-takeover check takes a touch deviation from the bank.
 Uncertainty. 95% intervals over 1,000 resamples of whole people (owners).
 Result: research/out/hmog_eval.json
+Changes after the first run. That run enrolled everybody from one sitting ("enrolled_in_one_session") and gave many false alarms in the
+later session. A bank enrols over several sessions, so the same attempts are also scored after enrolling with 2 samples from each of the
+first four writing sessions ("enrolled_over_four_sessions"). Nothing else changed.
 """
 import json, os, sys, warnings, zipfile
 from multiprocessing import Pool
@@ -185,11 +189,13 @@ def main(folder):
     paths = sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".zip"))
     with Pool(4) as p:
         got = p.map(read, paths, chunksize=1)
-    typed, touched = {}, {}
+    typed, spread, touched = {}, {}, {}
     for person, sessions, reading in got:
         first, last = [x for s in sessions[:-1] for x in s], sessions[-1] if sessions else []
         if len(first) >= t.ENROL and len(last) >= t.NEED - t.ENROL:
             typed[person] = first[:t.ENROL] + last[-(t.NEED - t.ENROL):]
+            if len(sessions) >= 5 and all(len(s) >= 2 for s in sessions[:4]):
+                spread[person] = [x for s in sessions[:4] for x in s[:2]] + typed[person][t.ENROL:]
         half = len(reading) // 2
         early = np.vstack(reading[:half]) if half else np.empty((0, len(SWIPE)))
         late = [s[i:i + WINDOW] for s in reading[half:] for i in range(0, len(s) - WINDOW + 1, WINDOW)]
@@ -200,7 +206,8 @@ def main(folder):
         warnings.simplefilter("ignore")
         res = {"dataset": "HMOG (real people, one phone model)", "source": "https://hmog-dataset.github.io/hmog/", "licence": "non-commercial research only, no redistribution; nothing trained here is served",
                "citation": "Sitova et al. HMOG: New Behavioral Biometric Features for Continuous Authentication of Smartphone Users. IEEE TIFS 2016.",
-               "people_in_data": len(paths), "typing_on_phone": typing(typed), "touch_swipes": touch(touched)}
+               "people_in_data": len(paths), "served_model": json.load(open(t.MODEL))["trained_on"],
+               "typing_on_phone": {"enrolled_in_one_session": typing(typed), "enrolled_over_four_sessions": typing(spread)}, "touch_swipes": touch(touched)}
     json.dump(res, open(os.path.join(c.ROOT, "research", "out", "hmog_eval.json"), "w"), indent=1)
     print(json.dumps(res, indent=1))
 
