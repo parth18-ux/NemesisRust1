@@ -344,13 +344,13 @@ function Figures() {
       <div className="grid cols-eq">
         <div>
           <h3>Typing verifier, test people</h3>
-          <p className="small">{t.chosen.v} on {fmt.int(t.people.v)} people not used in training; each enrolled with 8 sentences and was then tested on one or three.</p>
-          <div className="table-wrap"><table id="bh-typing-fig"><caption className="sr">Typing verifier test result by number of sentences typed</caption>
+          <p className="small">{t.chosen.v} on {fmt.int(t.people.v)} people, each scored by a model not trained on them; the live model is trained on all of them. Each enrolled with 8 samples of 60 keystrokes, about a sentence, and was tested on one or three from a second session.</p>
+          <div className="table-wrap"><table id="bh-typing-fig"><caption className="sr">Typing verifier test result by number of samples typed</caption>
             <thead><tr><th scope="col">Typed</th><th scope="col" className="r">ROC AUC</th><th scope="col" className="r">Equal error</th><th scope="col" className="r">False alarms</th><th scope="col" className="r">Impostors caught</th></tr></thead>
-            <tbody>{([["1 sentence", t.one], ["3 sentences", t.three]] as const).map(([n, r]) => <tr key={n}><td>{n} <span className="small muted">({fmt.int(r.attempts.v)} attempts)</span></td>
+            <tbody>{([["1 sample", t.one], ["3 samples", t.three]] as const).map(([n, r]) => <tr key={n}><td>{n} <span className="small muted">({fmt.int(r.attempts.v)} attempts)</span></td>
               <td className="num r">{fmt.dec(r.auc.v, 4)}</td><td className="num r">{fmt.dec(r.eer.v, 4)}</td><td className="num r">{pct(r.falseAlarm.v)}</td><td className="num r">{pct(r.caught.v)}</td></tr>)}</tbody></table></div>
-          <Src facts={[t.chosen, t.people, t.one.auc, t.one.eer, t.one.falseAlarm, t.one.caught, t.three.auc, t.three.caught, t.otherDays]} list={BH_SOURCES} />
-          <p className="small muted">Collected in one sitting on a typing test website ({t.dataset.v}). When people came back on other days to type one password, false alarms were {pct(t.otherDays.v)}. Phone banking typing needs its own pilot data.</p>
+          <Src facts={[t.chosen, t.people, t.one.auc, t.one.eer, t.one.falseAlarm, t.one.caught, t.three.auc, t.three.caught, t.few, t.password]} list={BH_SOURCES} />
+          <p className="small muted">People copied text in two sessions ({t.dataset.v}), and the threshold was set for about 5% false alarms on them. Enrolled with only 3 samples, as in the demo above, one sample caught {pct(t.few.v)} of impostors. On other people, who came back on other days to type one password, false alarms were {pct(t.password.v)}. Phone banking typing needs its own pilot data.</p>
         </div>
         <div>
           <h3>Account-takeover check in simulation, with behaviour</h3>

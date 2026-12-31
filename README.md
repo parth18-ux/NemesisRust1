@@ -9,7 +9,7 @@ evidence: a question to the customer, a short pause, an analyst review, or a blo
 Live demo: [nemesis-rust1.vercel.app](https://nemesis-rust1.vercel.app) · Author: Parth Sharma
 
 > RuseTect is a research project. Its models are trained and evaluated on public datasets that are synthetic or
-> collected outside banking (IBM AMLworld, Feedzai BAF, PaySim, Aalto keystrokes, Balabit mouse data). The results below show
+> collected outside banking (IBM AMLworld, Feedzai BAF, PaySim, KeyRecs keystrokes, Balabit mouse data). The results below show
 > how the methods behave on that data, not performance on real bank traffic.
 
 ## How it works
@@ -74,7 +74,7 @@ pipeline; the Rust port serves the same models, so the live path reproduces them
 | Payee name check (v1 served) | Synthetic people and businesses, entered name against account name ([research/out/payee_check_eval.json](research/out/payee_check_eval.json)) | test match precision 1.000 on 866 pairs; same payee given match or close match 98.0%; 20.9% of different payees given close match |
 | Account opening | Feedzai BAF Base and Variants I to V, months 6 to 7 | mean ROC-AUC 0.888 over six populations; false alarm parity between age groups 0.93 on Base |
 | Messages | Synthetic Indian scam messages from templates held out of training | 0.95 precision at 68% recall for push warnings; no false alarms on genuine OTP, bank, bill and delivery messages |
-| Typing rhythm, with key hold times | Aalto 136M Keystrokes, 4,000 people never seen in training ([research/out/typing_holds_eval.json](research/out/typing_holds_eval.json)) | After 8 enrolment sentences: ROC-AUC 0.938 from one sentence, 0.974 from three; 74% of impostors caught at 3.9% false alarms (women 4.4%, men 2.9%). Weaker on other days: 10.2% false alarms on one password (CMU); on a phone (HMOG) ROC-AUC 0.794, 48% caught, 9.1% false alarms, 13.1% if enrolled in one sitting |
+| Typing rhythm, with key hold times | KeyRecs, 98 people, each scored by a model not trained on them, and 51 other people (CMU) ([research/out/keyrecs_eval.json](research/out/keyrecs_eval.json)) | After 8 enrolment samples of 60 keystrokes, in a second session soon after: ROC-AUC 0.918 from one sample, 0.952 from three; 67% of impostors caught, with the threshold set for 5% false alarms on these people. Independent check on one password typed on other days (CMU): 78% caught at 9.2% false alarms, 17.3% after only 3 enrolment samples. Not tested on phones |
 | Mouse dynamics | Balabit Mouse Dynamics Challenge, labelled impostor sessions | median per user ROC-AUC 0.915 from 20 mouse actions |
 | End to end scenarios | 480 authored, randomised runs through the API | 280 of 280 scam payments stopped before money moved; 1 of 200 genuine payments interrupted |
 | Mobile money | PaySim, 6.36M transactions, last 20% of time as test | PR-AUC 0.52 from account history alone; near perfect once balances are used, because every simulated fraud empties the account ([note](docs/datasets.md)) |
@@ -216,7 +216,8 @@ The Python scripts in `research/` need the packages pinned in `research/requirem
 |---|---|
 | IBM AMLworld HI-Small and LI-Small | [Kaggle: ealtman2019/ibm-transactions-for-anti-money-laundering-aml](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml) |
 | Feedzai Bank Account Fraud (Base, Variants I to V) | [Kaggle: sgpjesus/bank-account-fraud-dataset-neurips-2022](https://www.kaggle.com/datasets/sgpjesus/bank-account-fraud-dataset-neurips-2022) |
-| Aalto 136M Keystrokes | [userinterfaces.aalto.fi/136Mkeystrokes](https://userinterfaces.aalto.fi/136Mkeystrokes/) |
+| KeyRecs keystrokes (typing check) | [Zenodo: 7886743](https://zenodo.org/records/7886743) |
+| Aalto 136M Keystrokes (typing check until 31 December 2026, non-commercial) | [userinterfaces.aalto.fi/136Mkeystrokes](https://userinterfaces.aalto.fi/136Mkeystrokes/) |
 | CMU Keystroke Dynamics Benchmark | [Kaggle: carnegiecylab/keystroke-dynamics-benchmark-data-set](https://www.kaggle.com/datasets/carnegiecylab/keystroke-dynamics-benchmark-data-set) |
 | HMOG (non-commercial research only) | [hmog-dataset.github.io/hmog](https://hmog-dataset.github.io/hmog/) |
 | Balabit Mouse Dynamics Challenge | [github.com/balabit/Mouse-Dynamics-Challenge](https://github.com/balabit/Mouse-Dynamics-Challenge) |
@@ -274,7 +275,7 @@ Redis state layer or a feature store.
 ## Acknowledgements
 
 Datasets by IBM Research (AMLworld, Altman et al., NeurIPS 2023), Feedzai (Bank Account Fraud, Jesus et al., NeurIPS
-2022), Aalto University (Dhakal, Feit, Kristensson and Oulasvirta, "Observations on Typing from 136 Million
+2022), Dias, Vitorino, Maia, Sousa and Praca (KeyRecs, Data in Brief 2023), Aalto University (Dhakal, Feit, Kristensson and Oulasvirta, "Observations on Typing from 136 Million
 Keystrokes", CHI 2018), Carnegie Mellon University (Killourhy and Maxion, keystroke benchmark, DSN 2009), the College of William and
 Mary (HMOG, Sitova et al., IEEE TIFS 2016; the college is not responsible for our analysis), Balabit (Mouse Dynamics Challenge) and Lopez-Rojas, Elmir and Axelsson (PaySim, 2016).
 

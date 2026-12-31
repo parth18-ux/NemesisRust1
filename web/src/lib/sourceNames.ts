@@ -22,7 +22,7 @@ const NAMES: Record<string, string> = {
   "results/retrain_extended.json": "Extended retraining run",
   "results/audit_exceptions.json": "Accepted dependency advisories",
   "research/out/pramaan_eval.json": "Account takeover simulation",
-  "research/out/typing_holds_eval.json": "Typing check on real typists it never saw",
+  "research/out/keyrecs_eval.json": "Typing check on real typists, each scored by a model that never saw them",
   "research/out/sanctions_eval_v2.json": "Sanctions name matching evaluation",
   "research/out/payee_check_eval_v2.json": "Payee name check evaluation",
 };

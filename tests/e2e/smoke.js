@@ -2476,7 +2476,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator("#bh-typing-fig tbody tr").count() === 2 && await page.locator("#bh-sim-fig tbody tr").count() >= 3, "figure tables");
     assert(await page.locator("#bh-figs .src a[href^='#src-']").count() >= 2, "figure captions cite a source");
     const panel = await page.textContent(".sources-panel");
-    assert(/research\/out\/typing_holds_eval\.json/.test(panel) && /research\/out\/pramaan_eval\.json/.test(panel), "sources panel lists the result files");
+    assert(/research\/out\/keyrecs_eval\.json/.test(panel) && /research\/out\/pramaan_eval\.json/.test(panel), "sources panel lists the result files");
   });
   await check("behaviour: unavailable signals are labelled and no console error", async () => {
     const mouse = await page.textContent('#bh-na [data-na="mouse"]');

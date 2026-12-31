@@ -9,6 +9,24 @@ writes a list (SBOM) of the Cargo ones.
 | Fonts in `service/static/assets/fonts/` | SIL Open Font License: [OFL.txt](service/static/assets/fonts/OFL.txt) |
 | PRAMAAN, the account-takeover check | MIT: below |
 
+## Data
+
+Files made from data of others, and the licence of that data as its publisher states it. The registry of every data set used, with the page read and the
+date, is `research/out/payment_baseline.json`.
+
+| Data | Used in | Licence |
+|---|---|---|
+| IBM AMLworld (Altman et al., "Realistic Synthetic Financial Transactions for Anti-Money Laundering Models", NeurIPS 2023) | `service/models/demo_stream.csv.gz` holds a sample of its HI-Small payments and is shared under the same licence; the payment models learned from it | [CDLA-Sharing-1.0](https://cdla.dev/sharing-1-0/) |
+| KeyRecs (Dias, Vitorino, Maia, Sousa and Praca, 2023, https://zenodo.org/records/7886743) | `service/models/typing_verifier.json` learned from it | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| SMS Spam Collection (Almeida and Gomez Hidalgo, 2011, UCI Machine Learning Repository, https://doi.org/10.24432/C5CC84) | `service/models/message_model.json` learned from it | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| PaySim (Lopez-Rojas, Elmir and Axelsson, 2016) | `service/models/hardening_xgb.json` learned from it, with others | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Feedzai Bank Account Fraud (Jesus et al., NeurIPS 2022) | `service/models/l0_onboarding_lgbm.json` learned from it; `service/models/sample_applications.json` holds two of its made-up applications | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
+| AMLgentex (MIT), Sparkov (CC0), IBM TabFormer (Apache-2.0) | `service/models/hardening_xgb.json` learned from them, with others | as named; TabFormer's is the licence of its repository, the data has no statement of its own |
+
+**Not for commercial use.** Three served models learned from data whose licence forbids commercial use or is not confirmed, and must be replaced or switched off before RuseTect is
+sold: `service/models/hardening_xgb.json` (SAML-D and BankSim are CC BY-NC-SA 4.0; the rules of IEEE-CIS are not confirmed), `service/models/auth_xgb.json` (HMOG, non-commercial
+research only) and `service/models/l0_onboarding_lgbm.json` with its two sample applications (Feedzai Bank Account Fraud, CC BY-NC-SA 4.0). See `docs/decision.md` 8bc.
+
 ## PRAMAAN
 
 The account-takeover check is a Rust port of PRAMAAN (github.com/abhinavtop1G/PayPal_AI_Hackathon_Pramaan) by Team

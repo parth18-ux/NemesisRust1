@@ -1,0 +1,224 @@
+{
+ "trees": 555,
+ "train": {
+  "requests": 91987,
+  "attack_requests": 1196,
+  "attack_share": 0.013
+ },
+ "real_prior": 0.002,
+ "served_model": "auth-sim-s7",
+ "served_trained_on": "ml.auth.sim (synthetic) + HMOG touch",
+ "top_inputs": [
+  "fails_24h",
+  "new_city",
+  "geo_speed",
+  "payee_risk",
+  "n_devices_30d",
+  "device_new",
+  "screen_share_active",
+  "spend_24h_z",
+  "unknown_call_active",
+  "amt_z"
+ ],
+ "tests": {
+  "same_with_deviations": {
+   "requests": 92583,
+   "attack_requests": 1382,
+   "served": {
+    "roc_auc": 0.9907,
+    "pr_auc": 0.8996,
+    "attack_requests_stopped": 0.8907,
+    "genuine_challenged": 0.0672,
+    "genuine_refused": 0.0024,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.971,
+     "bot": 1.0,
+     "coerced": 0.43,
+     "remote_access": 0.827,
+     "sim_swap": 0.988
+    }
+   },
+   "new": {
+    "roc_auc": 0.9988,
+    "pr_auc": 0.9807,
+    "attack_requests_stopped": 0.9421,
+    "genuine_challenged": 0.0429,
+    "genuine_refused": 0.0014,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.984,
+     "bot": 1.0,
+     "coerced": 0.694,
+     "remote_access": 0.92,
+     "sim_swap": 0.992
+    }
+   },
+   "identity_rule": {
+    "attack_requests_stopped": 0.3973,
+    "genuine_challenged": 0.0567,
+    "genuine_refused": 0.0018,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.465,
+     "bot": 0.911,
+     "coerced": 0.0,
+     "remote_access": 0.013,
+     "sim_swap": 0.269
+    }
+   }
+  },
+  "same_without_deviations": {
+   "requests": 94169,
+   "attack_requests": 1380,
+   "served": {
+    "roc_auc": 0.9862,
+    "pr_auc": 0.8682,
+    "attack_requests_stopped": 0.8493,
+    "genuine_challenged": 0.0716,
+    "genuine_refused": 0.0024,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.94,
+     "bot": 1.0,
+     "coerced": 0.236,
+     "remote_access": 0.714,
+     "sim_swap": 0.986
+    }
+   },
+   "new": {
+    "roc_auc": 0.9986,
+    "pr_auc": 0.9748,
+    "attack_requests_stopped": 0.9297,
+    "genuine_challenged": 0.0449,
+    "genuine_refused": 0.0015,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.984,
+     "bot": 1.0,
+     "coerced": 0.592,
+     "remote_access": 0.873,
+     "sim_swap": 0.996
+    }
+   },
+   "identity_rule": {
+    "attack_requests_stopped": 0.3978,
+    "genuine_challenged": 0.0566,
+    "genuine_refused": 0.0017,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.472,
+     "bot": 0.864,
+     "coerced": 0.0,
+     "remote_access": 0.0,
+     "sim_swap": 0.306
+    }
+   }
+  },
+  "harder_with_deviations": {
+   "requests": 92963,
+   "attack_requests": 1261,
+   "served": {
+    "roc_auc": 0.9814,
+    "pr_auc": 0.8181,
+    "attack_requests_stopped": 0.816,
+    "genuine_challenged": 0.0741,
+    "genuine_refused": 0.0024,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.956,
+     "bot": 1.0,
+     "coerced": 0.253,
+     "remote_access": 0.645,
+     "sim_swap": 0.974
+    }
+   },
+   "new": {
+    "roc_auc": 0.9983,
+    "pr_auc": 0.9614,
+    "attack_requests_stopped": 0.9033,
+    "genuine_challenged": 0.0487,
+    "genuine_refused": 0.0014,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.973,
+     "bot": 1.0,
+     "coerced": 0.593,
+     "remote_access": 0.831,
+     "sim_swap": 0.995
+    }
+   },
+   "identity_rule": {
+    "attack_requests_stopped": 0.3957,
+    "genuine_challenged": 0.0622,
+    "genuine_refused": 0.0019,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.494,
+     "bot": 0.926,
+     "coerced": 0.0,
+     "remote_access": 0.017,
+     "sim_swap": 0.26
+    }
+   }
+  },
+  "harder_without_deviations": {
+   "requests": 92221,
+   "attack_requests": 1358,
+   "served": {
+    "roc_auc": 0.9816,
+    "pr_auc": 0.8157,
+    "attack_requests_stopped": 0.8233,
+    "genuine_challenged": 0.0762,
+    "genuine_refused": 0.0027,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.934,
+     "bot": 1.0,
+     "coerced": 0.299,
+     "remote_access": 0.587,
+     "sim_swap": 0.988
+    }
+   },
+   "new": {
+    "roc_auc": 0.9961,
+    "pr_auc": 0.9574,
+    "attack_requests_stopped": 0.9087,
+    "genuine_challenged": 0.0504,
+    "genuine_refused": 0.0019,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.961,
+     "bot": 1.0,
+     "coerced": 0.614,
+     "remote_access": 0.832,
+     "sim_swap": 0.988
+    }
+   },
+   "identity_rule": {
+    "attack_requests_stopped": 0.3807,
+    "genuine_challenged": 0.0631,
+    "genuine_refused": 0.0022,
+    "stopped_by_scenario": {
+     "ato_new_device": 0.464,
+     "bot": 0.905,
+     "coerced": 0.0,
+     "remote_access": 0.011,
+     "sim_swap": 0.265
+    }
+   }
+  }
+ },
+ "rba": {
+  "logins": 176108,
+  "takeovers": 141,
+  "takeover_victims": 138,
+  "new": {
+   "roc_auc": 0.6077,
+   "takeovers_caught_at_1pct_false_alarms": 0.0213
+  },
+  "served": {
+   "roc_auc": 0.6222,
+   "takeovers_caught_at_1pct_false_alarms": 0.0
+  },
+  "roc_auc_change_95": [
+   -0.0478,
+   0.0238
+  ]
+ },
+ "note": "our own simulated customers and attacks with assumed challenge success; harder: attackers hide twice as often as in training",
+ "checks": {
+  "T1": true,
+  "T2": false
+ },
+ "not_worse": false
+}

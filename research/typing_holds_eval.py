@@ -36,6 +36,7 @@ Extra groups, test only: people on phone screens and people aged 50 or over (fir
 three parts), with impostors from the test people. Some were in the extra groups of the earlier run, which chose nothing.
 Uncertainty. 95% intervals over 1,000 resamples of whole people (owners).
 Result: research/out/typing_holds_eval.json
+Its model was served only on 31 December 2026: Aalto may not be used commercially, so research/keyrecs_eval.py replaced it. Do not use --adopt again.
 Changes after the first run. (0) A crash while reading a broken line was fixed before any score was computed. (1) That run
 dropped the 24,704 of 64,000 test attempts that pairs alone cannot score, because fewer than 5 pairs were typed in 3 of the
 owner's sentences. With holds nearly all of them can be scored, and the live check will score them. So holds now train on, set the

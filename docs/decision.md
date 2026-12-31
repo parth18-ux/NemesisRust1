@@ -1484,6 +1484,48 @@ Licences. HMOG allows non-commercial research only; Parth accepted its terms on 
 questions if RuseTect is sold, like the payment model's sources (8aw). No such limit is stated for the CMU file (the page is CC BY-ND 2.0), so a model trained on it with hold
 times is the first fallback to look at for the typing check. It is weaker: 0.937, 48% of impostors caught from one sentence against 74%, and worse than the old model without hold times. The College of William and Mary is not responsible for this analysis of HMOG.
 
+**8bc. Models that may be sold (2026-12-31).** Parth decided that RuseTect is meant to be sold. Some served models learned from data whose licence forbids that, so each licence was read again
+at its source (`research/out/payment_baseline.json`) and the models concerned are trained again on data that allows commercial use.
+
+| Served model | Data that blocks a sale | Now |
+|---|---|---|
+| Typing check | Aalto: research and non-commercial use only | **replaced**, see below |
+| Account-takeover check | HMOG: non-commercial research only | a new model exists, Parth decides, see below |
+| Payment second opinion | SAML-D and BankSim: CC BY-NC-SA 4.0; IEEE-CIS: rules not confirmed | a new model passed every rule, Parth decides, see below |
+| Account opening gate | Feedzai Bank Account Fraud: CC BY-NC-SA 4.0. This was not noticed before: the registry said "not recorded" | open: no replacement data found |
+
+The other models are not affected: the payment cascade (IBM, CDLA-Sharing-1.0), the message model (UCI SMS, CC BY 4.0, and our own messages), names and rules. What we owe the
+publishers is in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). This is our reading, not legal advice.
+
+Typing (`research/keyrecs_eval.py`, `research/out/keyrecs_eval.json`). Trained on KeyRecs, CC BY 4.0, 98 people, with the recipe of the model before. Rule: switch without asking only if the mean ROC-AUC with hold times
+is at most 0.005 lower on KeyRecs people (five folds by person) and on the 51 CMU people. Result: -0.0015 (95% interval -0.0045 to 0.0012) and 0.000 (-0.003 to 0.003); for callers that send letter pairs only
++0.015 and +0.010. The way there was not straight, so this switch was put to Parth all the same. (1) The first run chose a logistic regression, which missed the rule by 0.0004, and by the rule as first written Parth decides then.
+The choice had not looked at callers that send pairs only, for whom it was clearly worse, so the choice rule was changed and LightGBM was taken: after reading the KeyRecs scores of both, but before LightGBM was scored
+on the CMU people. (2) An independent review found that attempts which pairs alone cannot score (about 9% of single samples) had been left out with hold times too. They are in now and the model was trained again. With them the choice
+rule as first written takes LightGBM too, narrowly (the logistic regression is 0.0053 lower, 0.005 was the limit), and the switch rule holds. LightGBM had been scored on the
+CMU people once before this second training; nothing was changed because of it. (3) The threshold is stricter about false alarms than before: in a second session soon after the first 5.0% against 11.3%, and 67% of impostors caught against 80%; on other days (CMU) 9.2% against 10.2%, and 78% caught by both. A bank can set its own.
+Not used: IKDD (no licence stated), BB-MAS (CC BY 4.0, with phones and tablets, but it needs an IEEE account), CMU (CC BY-ND page; kept as the independent test).
+
+Account takeover (`research/takeover_train.py`, `examples/takeover_replay.rs`, `research/out/takeover_train.json`). No public login data with takeovers may be used to train a product: RBA's page asks not to. So the
+candidate learned from our own simulation only. In four simulated tests it stops more attacks than the served model with fewer challenges (90.9% against 82.3%, and 5.0% of genuine requests challenged against 7.6%, where attackers hide
+twice as often and no typing or touch data is sent), but it has an advantage there, because it learned from the same simulator. That world is also too easy: ROC-AUC is 0.996 or more, the input it uses
+most is the number of failed challenges in 24 hours, and an attacker who was stopped once counts again with every further try. The older identity rule stops 38% to 40% there. On the RBA logins, which favour neither, ROC-AUC is 0.608 against 0.622: 0.014 lower, more than the 0.01 the rule allowed, with 141 takeovers and an interval of
+-0.048 to 0.024. Both are weak there: RBA has no phones, payments or SIM changes. The rule says that Parth decides, so `auth_xgb.json` is unchanged.
+
+Payment second opinion (`research/commercial_payment.py`, `research/out/commercial_payment.json`). The recipe of the served model without a change, on the ten of its 13 sets that allow commercial use: the six IBM sets, AMLgentex,
+Sparkov, PaySim and TabFormer. One candidate, rules fixed before training, compared on the validation parts; no row of a test part was used. All three rules hold.
+- **What it gains.** On HI-Small it is about equal: PR-AUC 0.660 against 0.647, and 0.621 against 0.604 when laundering switches to the worst payment format. The new model's map was fitted on the very sample that is scored, though; on its
+  own sample the served score had 0.656 and 0.613 (`pooled_hardening.json`). The block band catches 64.8% of the laundering with 1,439 alerts, against 64.7% with 1,408; the hold band 78.4% with 4,633, against 79.1% with 4,810.
+  On the other nine sets mean ROC-AUC is 0.021 higher. The gain is on HI-Large, LI-Large and AMLgentex; the largest loss is 0.007 on TabFormer, whose PR-AUC is not lower. The interval (0.020 to 0.021) covers the draw of
+  payments, not another training run: there was one seed, the cause of the gain was not studied, and on LI-Large the recipe is unstable (13 more inputs once moved its test ROC-AUC from 0.861 to 0.751).
+- **What it loses.** Most of what it knew about fraud like that of the three sets left out. This was not measured on the new model, because their licences are the reason they are left out. In an earlier study (`unified_train.json`) a model that had not
+  seen SAML-D found 18% instead of 98% of its laundering in the top 0.5% of payments (PR-AUC 0.02 instead of 0.96); on BankSim 4% instead of 45% (0.10 instead of 0.85); on IEEE-CIS, the only set with real payments, 1% instead of 3% (0.04 instead of 0.06), where no model is good.
+  Those models had still learned from the other two of the three sets, so the new model may do worse.
+- **What a lawyer must check.** PaySim is CC BY-SA 4.0: does its share-alike clause reach a trained model? A fit without PaySim is as good on the other sets, but on PaySim itself ROC-AUC falls from 0.901 to 0.285. TabFormer's data
+  has no licence statement of its own; Apache-2.0 is the licence of the repository that holds it.
+
+The promotion gate in `payment_baseline.json` keeps the served model until Parth decides.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).

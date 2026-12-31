@@ -15,7 +15,7 @@ come from the same fold.
 
 A. Typing on the phone. Writing sessions, key down and key up of the letters. 50 key presses in a row are one sample ("sentence").
    Attempts as in typing_holds_eval.py: enrol with the first 8 samples of the person, genuine are the last 6, which come from a later session.
-   served        service/models/typing_verifier.json with key hold times (typing_holds_eval.py), given pairs only or pairs and holds. It
+   served        the typing model with key hold times served on 31 December 2026 (typing_holds_eval.py), given pairs only or pairs and holds. It
                  has never seen HMOG or this phone
    hmog_trained  LightGBM with the same settings, trained on HMOG people
 B. Touch. Reading sessions, one finger. A swipe is a touch that moves 50 pixels or more; it becomes 12 numbers (time, start, end, travel,
@@ -32,7 +32,7 @@ Changes after the first run. That run enrolled everybody from one sitting ("enro
 later session. A bank enrols over several sessions, so the same attempts are also scored after enrolling with 2 samples from each of the
 first four writing sessions ("enrolled_over_four_sessions"). Nothing else changed.
 """
-import json, os, sys, warnings, zipfile
+import json, os, subprocess, sys, warnings, zipfile
 from multiprocessing import Pool
 import numpy as np
 import pandas as pd
@@ -45,6 +45,11 @@ import typing_holds_eval as t  # noqa: E402
 
 PRESSES, WINDOW, ENROL_SWIPES, MAX_TRIES = 50, 10, 100, 20
 SWIPE = ["log_time", "x0", "y0", "x1", "y1", "dx", "dy", "log_travel", "straightness", "log_speed", "size_mean", "size_max"]
+
+
+def served_then():
+    """The typing model served on 31 December 2026, before research/keyrecs_eval.py replaced it"""
+    return json.loads(subprocess.check_output(["git", "-C", c.ROOT, "show", "5bb0986:service/models/typing_verifier.json"]))
 
 
 def table(z, person, session, name, cols, use):
@@ -140,7 +145,7 @@ def summary(m, s):
 
 
 def typing(people):
-    served_file = json.load(open(t.MODEL))
+    served_file = served_then()
     served = c.booster(served_file["booster"])
     folds = np.array_split(np.random.default_rng(0).permutation(sorted(people)), c.FOLDS)
     rows = []
@@ -206,7 +211,7 @@ def main(folder):
         warnings.simplefilter("ignore")
         res = {"dataset": "HMOG (real people, one phone model)", "source": "https://hmog-dataset.github.io/hmog/", "licence": "non-commercial research only, no redistribution; nothing trained here is served",
                "citation": "Sitova et al. HMOG: New Behavioral Biometric Features for Continuous Authentication of Smartphone Users. IEEE TIFS 2016.",
-               "people_in_data": len(paths), "served_model": json.load(open(t.MODEL))["trained_on"],
+               "people_in_data": len(paths), "served_model": served_then()["trained_on"],
                "typing_on_phone": {"enrolled_in_one_session": typing(typed), "enrolled_over_four_sessions": typing(spread)}, "touch_swipes": touch(touched)}
     json.dump(res, open(os.path.join(c.ROOT, "research", "out", "hmog_eval.json"), "w"), indent=1)
     print(json.dumps(res, indent=1))

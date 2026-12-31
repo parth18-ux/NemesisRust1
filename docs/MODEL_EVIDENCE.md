@@ -321,10 +321,10 @@ None of them approves, blocks or releases a payment, or closes a case. A HIGH re
 ### Session: typing
 
 * Simulated data: no, real people.
-* Data: Aalto 136M Keystrokes, https://userinterfaces.aalto.fi/136Mkeystrokes/ (labels: who typed the sentence (real)).
-* Evaluation: [typing_holds_eval.json](../research/out/typing_holds_eval.json), aalto_holds, test people.
-* Result: ROC-AUC 0.9376 on one sentence with key hold times; finds 73.8% of other typists at 3.9% false alarms. Without hold times: ROC-AUC 0.8619 on the 48.8% of single sentences that can be scored. All after 8 enrolment sentences; after 3, where a profile becomes ready, it finds 45.6%.
-* Known errors: the owner's sentences were typed in one sitting. On other days one sample gives more false alarms: 10.2% on one password (CMU people, same file) and 9.1% on a phone ([hmog_eval.json](../research/out/hmog_eval.json); 13.1% when enrolled in one sitting). On that phone it is much weaker: ROC-AUC 0.7942, 48.0% found. Women get more false alarms than men: 4.4% against 2.9%. Typing in a bank app: not measured.
+* Data: KeyRecs free text (Dias et al., Data in Brief 2023), https://zenodo.org/records/7886743 (labels: who typed the text (real)).
+* Evaluation: [keyrecs_eval.json](../research/out/keyrecs_eval.json), keyrecs_gbm, 98 people, each scored by a model that was not trained on them.
+* Result: enrolled with 8 samples of 60 keystrokes, then a second session soon after: ROC-AUC 0.9176 from one sample with key hold times, finds 66.9% of other typists at 5.0% false alarms; 0.9524 from three samples. After 3 enrolment samples, where a profile becomes ready, it finds 44.2%. Without hold times: ROC-AUC 0.8689 from one, on the 91.0% of samples that can be scored. On the CMU password, typed by other people on other days: 0.9289, 77.7% found at 9.2% false alarms, 17.3% after 3 enrolment samples.
+* Known errors: the threshold was set on the same 98 people for about 5% false alarms. Women get more false alarms than men: 5.0% against 1.6%. Not tested on phones; the model served before was much weaker there ([hmog_eval.json](../research/out/hmog_eval.json)). Typing in a bank app: not measured.
 * Intended use: A supporting signal. It never holds a payment alone.
 
 ### Session: whole flow

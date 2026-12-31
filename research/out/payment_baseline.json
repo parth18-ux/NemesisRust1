@@ -111,8 +111,8 @@
         }
       },
       "accessed": {
-        "train": "research/out/unified_train.json; service/models/cascade_config.json",
-        "validation": "research/out/pooled_hardening.json; research/out/calibration_eval.json; results/retrain_extended.json",
+        "train": "research/out/unified_train.json; service/models/cascade_config.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/calibration_eval.json; results/retrain_extended.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/retrain_cohorts.json; results/retrain_extended.json; service/models/benchmark_results.json; results/context_tuning_HI.json; results/coordination_eval.json; results/full_eval_HI.json; results/holdout_eval.json; results/l2_halves_check.json; results/layered_engine.json; results/live_path_audit.json; results/model_comparison_sequence.json; results/model_comparison_tabular.json; results/motif_reasons.json; results/mule_signature_check.json; results/pilot_rehearsal.json; results/postanalysis.json; results/sequence_blend_check.json; research/out/account_aggregation.json; research/out/aml_hardening.json; research/out/evasion_suite.json; research/out/full_hi_eval.json; research/out/hardened_eval.json; research/out/hardened_eval_served.json; research/out/hardened_transfer.json; research/out/l3_eval.json; research/out/l3_stack_eval.json; research/out/regression_metrics.json; research/out/served_eval.json; research/out/slice_results.json; research/out/structuring_defence.json"
       },
       "demo_slice": "service/models/demo_stream.csv.gz is rows 3,962,676 to 4,122,675 (research/full_hi_eval.py), so its evaluation window, from slice row 100,000, lies in the test part."
@@ -157,8 +157,8 @@
         }
       },
       "accessed": {
-        "train": "research/out/unified_train.json; research/out/aml_hardening.json",
-        "validation": "research/out/pooled_hardening.json; research/out/aml_hardening.json",
+        "train": "research/out/unified_train.json; research/out/aml_hardening.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/aml_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/aml_hardening.json; research/out/hardened_transfer.json"
       }
     },
@@ -184,8 +184,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json",
-        "validation": "research/out/pooled_hardening.json",
+        "train": "research/out/unified_train.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -211,8 +211,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json; service/models/cascade_config.json",
-        "validation": "research/out/pooled_hardening.json; results/retrain_extended.json",
+        "train": "research/out/unified_train.json; service/models/cascade_config.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; results/retrain_extended.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; results/full_eval_LI.json; results/context_tuning_LI_fixed.json; results/coordination_eval.json; results/l2_halves_check.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -238,8 +238,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json",
-        "validation": "research/out/pooled_hardening.json",
+        "train": "research/out/unified_train.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -265,8 +265,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json",
-        "validation": "research/out/pooled_hardening.json",
+        "train": "research/out/unified_train.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -330,8 +330,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json",
-        "validation": "research/out/pooled_hardening.json",
+        "train": "research/out/unified_train.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/amlgentex_transfer.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -384,8 +384,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json",
-        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json",
+        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -412,8 +412,8 @@
         "note": "Attribution and share-alike conditions apply."
       },
       "accessed": {
-        "train": "research/out/unified_train.json; results/paysim_eval.json",
-        "validation": "research/out/pooled_hardening.json; results/paysim_eval.json",
+        "train": "research/out/unified_train.json; results/paysim_eval.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; results/paysim_eval.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; results/paysim_eval.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -440,8 +440,8 @@
         "note": "Licence of the repository that contains the data; the data has no separate licence statement."
       },
       "accessed": {
-        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json",
-        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json",
+        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -517,7 +517,7 @@
     "baf": {
       "source": "Feedzai Bank Account Fraud, Base and Variants I to V, https://www.kaggle.com/datasets/sgpjesus/bank-account-fraud-dataset-neurips-2022",
       "labels": "simulated application fraud",
-      "licence": "not recorded",
+      "licence": "CC BY-NC-SA 4.0 (Kaggle API metadata, sgpjesus/bank-account-fraud-dataset-neurips-2022, read 2026-12-31), so the account opening gate l0_onboarding_lgbm.json may not be used commercially",
       "split": "months 0 to 4 train, month 5 validation, months 6 to 7 test (docs/RETRAINING.md); Variants III and IV hold the same test applications (results/baf_variant_eval.json)",
       "hashes": "not recorded",
       "label_maturity": "not recorded",
@@ -532,7 +532,7 @@
     "aalto_keystrokes": {
       "source": "Aalto 136M Keystrokes, https://userinterfaces.aalto.fi/136Mkeystrokes/",
       "labels": "who typed the sentence (real)",
-      "licence": "non-commercial use with attribution (docs/SESSION_AND_NETWORK.md)",
+      "licence": "\"free to use for research and non-commercial use with attribution\" (source page, read 2026-12-31); no served model is trained on it since then",
       "split": "by person into train, validation and test (docs/SESSION_AND_NETWORK.md); typing_holds_eval.py leaves out the people of the first run",
       "hashes": {
         "Keystrokes.zip": {
@@ -566,7 +566,27 @@
       "accessed": {
         "train": "research/out/cmu_eval.json; research/out/typing_holds_eval.json",
         "validation": "research/out/typing_holds_eval.json",
-        "test": "research/out/cmu_eval.json"
+        "test": "research/out/cmu_eval.json; research/out/keyrecs_eval.json"
+      }
+    },
+    "keyrecs": {
+      "source": "KeyRecs free text (Dias et al., Data in Brief 2023), https://zenodo.org/records/7886743",
+      "labels": "who typed the text (real)",
+      "licence": "CC BY 4.0 (Zenodo record, read 2026-12-31)",
+      "split": "five folds by person for the test; the served model is trained on all 98 people",
+      "hashes": {
+        "free-text.csv": {
+          "sha256": "e38362914461c73a7ae6f25ac59304801f1324363d00ca00e059ac36e922c196",
+          "evidence": "research/out/keyrecs_eval.json"
+        }
+      },
+      "label_maturity": "Known when the text is typed.",
+      "time_ordered": false,
+      "accounts_disjoint": true,
+      "accessed": {
+        "train": "research/out/keyrecs_eval.json",
+        "validation": "research/out/keyrecs_eval.json",
+        "test": "research/out/keyrecs_eval.json"
       }
     },
     "hmog": {
@@ -599,7 +619,7 @@
     "uci_sms": {
       "source": "UCI SMS Spam Collection, GitHub mirror (docs/datasets.md)",
       "labels": "real spam, not scam",
-      "licence": "not recorded",
+      "licence": "CC BY 4.0 (https://archive.ics.uci.edu/dataset/228/sms+spam+collection, read in a stored copy 2026-12-31)",
       "split": "5-fold cross-validation, grouped by distinct text",
       "hashes": "not recorded",
       "label_maturity": "not recorded",
@@ -726,7 +746,7 @@
     "rba_logins": {
       "source": "RBA logins (Wiefling et al.), Hugging Face mirror ersindemirel94/rba-dataset",
       "labels": "account takeover, generated from real login statistics (docs/DATASET_AUDIT.md)",
-      "licence": "CC BY 4.0 (docs/research/RuseTect research audit and roadmap.md)",
+      "licence": "CC BY 4.0; its page says not to use it in productive systems (https://github.com/das-group/rba-dataset, README in the archive, read 2026-12-31), so we only test on it",
       "split": "time cuts at 60% and 80% of the takeover logins",
       "hashes": "not recorded",
       "label_maturity": "not recorded",
@@ -734,7 +754,7 @@
       "accounts_disjoint": false,
       "accessed": {
         "train": "research/out/other_rba.json",
-        "test": "research/out/other_rba.json"
+        "test": "research/out/other_rba.json; research/out/takeover_train.json"
       }
     },
     "ulb_cards": {
@@ -791,6 +811,21 @@
       "accessed": {
         "train": "service/models/auth_config.json",
         "test": "research/out/pramaan_eval.json; service/models/auth_config.json"
+      }
+    },
+    "takeover_simulation": {
+      "source": "customers and attacks simulated by research/takeover_train.py",
+      "labels": "simulated attacks",
+      "licence": "own work",
+      "split": "separate simulated populations for training, early stopping and the four tests (seeds 1 to 4)",
+      "hashes": "not recorded",
+      "label_maturity": "Set by the simulator with each request.",
+      "time_ordered": false,
+      "accounts_disjoint": true,
+      "accessed": {
+        "train": "research/out/takeover_train.json",
+        "validation": "research/out/takeover_train.json",
+        "test": "research/out/takeover_train.json"
       }
     },
     "challenge_probes": {
