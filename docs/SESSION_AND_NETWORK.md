@@ -57,8 +57,8 @@ median is the headline. `results/balabit_eval.json`.
 ### Typing rhythm on real data (KeyRecs)
 
 The served verifier is trained on KeyRecs (CC BY 4.0), because the Aalto data behind the models before it may not be used commercially
-(`docs/decision.md` 8bc). 98 people copied text in two sessions on [their own equipment](https://pmc.ncbi.nlm.nih.gov/articles/PMC10474054); the authors do not say on which devices or
-how far apart the sessions were. Each enrols with 8 samples of 60 keystrokes, about a sentence, from the first session. Genuine attempts come from both sessions, impostor
+(`docs/decision.md` 8bc). 98 people copied text in two sessions on [their own equipment](https://pmc.ncbi.nlm.nih.gov/articles/PMC10474054); the authors do not say on which devices.
+Most needed 14 to 56 minutes for everything, so the second session followed soon after the first: only the CMU rows below show what happens on other days. Each enrols with 8 samples of 60 keystrokes, about a sentence, from the first session. Genuine attempts come from both sessions, impostor
 attempts from other people; nobody is scored by a model that was trained on them. The served model is then trained on all 98. The input is what the API receives: mean key to key
 time per pair of letters and how long each letter key is held down (`"t": 95`).
 
@@ -73,9 +73,9 @@ time per pair of letters and how long each letter key is held down (`"t": 95`).
 | Now, CMU password: 51 other people, other days | 0.929 | 0.948 | 78% | 9.2% |
 | Now, CMU password after only 3 enrolment samples | 0.922 | 0.942 | 85% | 17.3% |
 
-The two models separate people equally well. The new threshold is stricter about false alarms, because it was set for owners who come back in another session: fewer false
-alarms, fewer impostors caught. It was set on these same people so that about 5% of them get a false alarm, so the 5.0% is no independent result; the CMU rows are. Women get
-more false alarms than men, 5.0% against 1.6% (11.1% against 5.9% with the model before).
+The two models separate people equally well. The new threshold is stricter about false alarms, because it was set on the second session: fewer false
+alarms, fewer impostors caught. On other days (CMU) the two are close: 9.2% false alarms and 78% caught now, 10.2% and 78% with the model before. It was set on these same people so that about 5% of them get a false alarm, so the 5.0% is no independent result; the CMU rows are. Women get
+more false alarms than men, 5.0% against 1.6% over both sessions (11.1% against 5.9% with the model before).
 
 Enrol with 8 or more samples over several days. A profile is ready after 3, but then the check is much weaker (table), and with letter pairs only it can score almost nobody
 on free text and gives about 25% false alarms on the CMU password (13% after 8). No test of the new model on phones exists. The one before was much weaker on the HMOG phone

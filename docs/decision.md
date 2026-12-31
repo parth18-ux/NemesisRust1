@@ -1502,7 +1502,8 @@ is at most 0.005 lower on KeyRecs people (five folds by person) and on the 51 CM
 +0.015 and +0.010. The way there was not straight, so this switch was put to Parth all the same. (1) The first run chose a logistic regression, which missed the rule by 0.0004, and by the rule as first written Parth decides then.
 The choice had not looked at callers that send pairs only, for whom it was clearly worse, so the choice rule was changed and LightGBM was taken: after reading the KeyRecs scores of both, but before LightGBM was scored
 on the CMU people. (2) An independent review found that attempts which pairs alone cannot score (about 9% of single samples) had been left out with hold times too. They are in now and the model was trained again. With them the choice
-rule as first written takes LightGBM too (the logistic regression is 0.0053 lower), and the switch rule holds. (3) The threshold is stricter about false alarms than before: in a second session 5.0% against 11.3%, and 67% of impostors caught against 80%. A bank can set its own.
+rule as first written takes LightGBM too, narrowly (the logistic regression is 0.0053 lower, 0.005 was the limit), and the switch rule holds. LightGBM had been scored on the
+CMU people once before this second training; nothing was changed because of it. (3) The threshold is stricter about false alarms than before: in a second session soon after the first 5.0% against 11.3%, and 67% of impostors caught against 80%; on other days (CMU) 9.2% against 10.2%, and 78% caught by both. A bank can set its own.
 Not used: IKDD (no licence stated), BB-MAS (CC BY 4.0, with phones and tablets, but it needs an IEEE account), CMU (CC BY-ND page; kept as the independent test).
 
 Account takeover (`research/takeover_train.py`, `examples/takeover_replay.rs`, `research/out/takeover_train.json`). No public login data with takeovers may be used to train a product: RBA's page asks not to. So the

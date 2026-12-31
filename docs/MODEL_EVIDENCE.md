@@ -323,7 +323,7 @@ None of them approves, blocks or releases a payment, or closes a case. A HIGH re
 * Simulated data: no, real people.
 * Data: KeyRecs free text (Dias et al., Data in Brief 2023), https://zenodo.org/records/7886743 (labels: who typed the text (real)).
 * Evaluation: [keyrecs_eval.json](../research/out/keyrecs_eval.json), keyrecs_gbm, 98 people, each scored by a model that was not trained on them.
-* Result: enrolled with 8 samples of 60 keystrokes, then a second session: ROC-AUC 0.9176 from one sample with key hold times, finds 66.9% of other typists at 5.0% false alarms; 0.9524 from three samples. After 3 enrolment samples, where a profile becomes ready, it finds 44.2%. Without hold times: ROC-AUC 0.8689 from one, on the 91.0% of samples that can be scored. On the CMU password, typed by other people on other days: 0.9289, 77.7% found at 9.2% false alarms.
+* Result: enrolled with 8 samples of 60 keystrokes, then a second session soon after: ROC-AUC 0.9176 from one sample with key hold times, finds 66.9% of other typists at 5.0% false alarms; 0.9524 from three samples. After 3 enrolment samples, where a profile becomes ready, it finds 44.2%. Without hold times: ROC-AUC 0.8689 from one, on the 91.0% of samples that can be scored. On the CMU password, typed by other people on other days: 0.9289, 77.7% found at 9.2% false alarms, 17.3% after 3 enrolment samples.
 * Known errors: the threshold was set on the same 98 people for about 5% false alarms. Women get more false alarms than men: 5.0% against 1.6%. Not tested on phones; the model served before was much weaker there ([hmog_eval.json](../research/out/hmog_eval.json)). Typing in a bank app: not measured.
 * Intended use: A supporting signal. It never holds a payment alone.
 
