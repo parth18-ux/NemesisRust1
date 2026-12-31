@@ -1,23 +1,25 @@
 // Section D figures: the typing verifier's test result and the account-takeover simulation, imported at build time from the committed
 // result files. Nothing here is typed by hand; each fact names its file and key and the page prints that as the caption.
-import typed from "../../../research/out/typing_holds_eval.json";
+import typed from "../../../research/out/keyrecs_eval.json";
 import pramaan from "../../../research/out/pramaan_eval.json";
 import {fact} from "./facts";
 
-const A = "research/out/typing_holds_eval.json", P = "research/out/pramaan_eval.json";
+const A = "research/out/keyrecs_eval.json", P = "research/out/pramaan_eval.json";
 export const BH_SOURCES = [A, P];
 
-const t = (n: "1_sentence" | "3_sentence", k: string) => fact(A, typed, ["test", "aalto_holds", "with_holds_all_attempts", n, k]);
-const row = (n: "1_sentence" | "3_sentence") => ({
+// the second session: the owner enrolled in the first one and came back
+const t = (n: "1_sample" | "3_sample", k: string) => fact(A, typed, ["keyrecs_people", "keyrecs_gbm", "with_holds", `${n}_session_2`, k]);
+const row = (n: "1_sample" | "3_sample") => ({
   attempts: t(n, "attempts"), auc: t(n, "roc_auc"), eer: t(n, "equal_error_rate"), falseAlarm: t(n, "false_alarm_rate"), caught: t(n, "impostors_caught"),
 });
 export const typingTest = {
   chosen: fact<string>(A, typed, ["chosen"]),
-  people: fact(A, typed, ["people", "test"]),
+  people: fact(A, typed, ["people"]),
   dataset: fact<string>(A, typed, ["dataset"]),
-  one: row("1_sentence"),
-  three: row("3_sentence"),
-  otherDays: fact(A, typed, ["chosen_on_cmu_people", "with_holds_all_attempts", "1_sentence", "false_alarm_rate"]),
+  one: row("1_sample"),
+  three: row("3_sample"),
+  few: fact(A, typed, ["enrolled_with_3_samples", "keyrecs_people", "keyrecs_gbm", "with_holds", "1_sample_session_2", "impostors_caught"]),
+  password: fact(A, typed, ["cmu_people", "chosen", "with_holds", "1_sample_session_5_to_8", "false_alarm_rate"]),
 };
 
 const arm = "with_behaviour";

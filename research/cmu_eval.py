@@ -106,11 +106,11 @@ def verifier(X, y):
                               colsample_bytree=0.8, verbose=-1, n_jobs=2, random_state=0).fit(X, y)
 
 
-def attempts(data, group, rng, cols=tuple(SETS.values())):
+def attempts(data, group, rng, cols=tuple(SETS.values()), enrolled=ENROL):
     """Rows (owner, label 1 = impostor, samples merged) and their features, for every owner in the group and set of timings."""
     meta, X = [], [[] for _ in cols]
     for u in group:
-        enrol, own = data[u][4 * 50 - ENROL:4 * 50], data[u][200:]
+        enrol, own = data[u][4 * 50 - enrolled:4 * 50], data[u][200:]
         others = [v for v in group if v != u]
         for n in LENGTHS:
             starts = np.arange(0, 200 - n + 1, n)

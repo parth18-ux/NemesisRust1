@@ -96,7 +96,7 @@ describe("session signals and errors", () => {
 
 describe("figures come from the result files", () => {
   it("reads the typing verifier test and the account-takeover simulation, each with its file", () => {
-    expect(typingTest.one.auc).toMatchObject({source: "research/out/typing_holds_eval.json", key: "test.aalto_holds.with_holds_all_attempts.1_sentence.roc_auc"});
+    expect(typingTest.one.auc).toMatchObject({source: "research/out/keyrecs_eval.json", key: expect.stringMatching(/1_sample_session_2.roc_auc$/)});
     expect(typingTest.three.auc.v).toBeGreaterThan(typingTest.one.auc.v);
     expect(simulation.check.stopped.source).toBe("research/out/pramaan_eval.json");
     expect(simulation.scenarios.length).toBeGreaterThan(0);

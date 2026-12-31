@@ -6,7 +6,7 @@ import sequence from "../../../results/model_comparison_sequence.json";
 import livePath from "../../../results/live_path_audit.json";
 import message from "../../../results/message_model_eval.json";
 import l0 from "../../../results/retrain_l0_variants.json";
-import typed from "../../../research/out/typing_holds_eval.json";
+import typed from "../../../research/out/keyrecs_eval.json";
 import e2e from "../../../results/e2e_bench.json";
 import pramaan from "../../../research/out/pramaan_eval.json";
 
@@ -76,8 +76,8 @@ export const onboarding = {
 };
 
 export const typing = {
-  auc: fact("research/out/typing_holds_eval.json", typed, ["test", "aalto_holds", "with_holds_all_attempts", "1_sentence", "roc_auc"]),
-  people: fact("research/out/typing_holds_eval.json", typed, ["people", "test"]),
+  auc: fact("research/out/keyrecs_eval.json", typed, ["keyrecs_people", "keyrecs_gbm", "with_holds", "1_sample_session_2", "roc_auc"]),
+  people: fact("research/out/keyrecs_eval.json", typed, ["people"]),
 };
 
 export const latency = fact("results/e2e_bench.json", e2e, ["results", "memory", "POST /api/v2/payment", 0, "latency_ms", "p50"]);
@@ -104,7 +104,7 @@ export const fmt = {
 };
 
 /** Every source file the facts above use, in a fixed order: the numbers of the citations in the sources panel. */
-export const SOURCES = [F, T, S, LP, "results/message_model_eval.json", L0, "research/out/typing_holds_eval.json", "results/e2e_bench.json", P];
+export const SOURCES = [F, T, S, LP, "results/message_model_eval.json", L0, "research/out/keyrecs_eval.json", "results/e2e_bench.json", P];
 /** The citation number of a fact's file (1-based). */
 export const citeNo = (f: Fact<unknown>, list = SOURCES) => {
   const i = list.indexOf(f.source);

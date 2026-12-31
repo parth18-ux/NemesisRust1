@@ -1484,6 +1484,33 @@ Licences. HMOG allows non-commercial research only; Parth accepted its terms on 
 questions if RuseTect is sold, like the payment model's sources (8aw). No such limit is stated for the CMU file (the page is CC BY-ND 2.0), so a model trained on it with hold
 times is the first fallback to look at for the typing check. It is weaker: 0.937, 48% of impostors caught from one sentence against 74%, and worse than the old model without hold times. The College of William and Mary is not responsible for this analysis of HMOG.
 
+**8bc. Models that may be sold (2026-12-31).** Parth decided that RuseTect is meant to be sold. Some served models learned from data whose licence forbids that, so each licence was read again
+at its source (`research/out/payment_baseline.json`) and the models concerned are trained again on data that allows commercial use.
+
+| Served model | Data that blocks a sale | Now |
+|---|---|---|
+| Typing check | Aalto: research and non-commercial use only | **replaced**, see below |
+| Account-takeover check | HMOG: non-commercial research only | a new model exists, Parth decides, see below |
+| Payment second opinion | SAML-D and BankSim: CC BY-NC-SA 4.0; IEEE-CIS: rules not confirmed | a new model is being trained on the ten allowed sets; its comparison follows |
+| Account opening gate | Feedzai Bank Account Fraud: CC BY-NC-SA 4.0. This was not noticed before: the registry said "not recorded" | open: no replacement data found |
+
+The other models are not affected: the payment cascade (IBM, CDLA-Sharing-1.0), the message model (UCI SMS, CC BY 4.0, and our own messages), names and rules. What we owe the
+publishers is in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). This is our reading, not legal advice.
+
+Typing (`research/keyrecs_eval.py`, `research/out/keyrecs_eval.json`). Trained on KeyRecs, CC BY 4.0, 98 people, with the recipe of the model before. Rule: switch without asking only if the mean ROC-AUC with hold times
+is at most 0.005 lower on KeyRecs people (five folds by person) and on the 51 CMU people. Result: -0.0015 (95% interval -0.0045 to 0.0012) and 0.000 (-0.003 to 0.003); for callers that send letter pairs only
++0.015 and +0.010. The way there was not straight, so this switch was put to Parth all the same. (1) The first run chose a logistic regression, which missed the rule by 0.0004, and by the rule as first written Parth decides then.
+The choice had not looked at callers that send pairs only, for whom it was clearly worse, so the choice rule was changed and LightGBM was taken: after reading the KeyRecs scores of both, but before LightGBM was scored
+on the CMU people. (2) An independent review found that attempts which pairs alone cannot score (about 9% of single samples) had been left out with hold times too. They are in now and the model was trained again. With them the choice
+rule as first written takes LightGBM too (the logistic regression is 0.0053 lower), and the switch rule holds. (3) The threshold is stricter about false alarms than before: in a second session 5.0% against 11.3%, and 67% of impostors caught against 80%. A bank can set its own.
+Not used: IKDD (no licence stated), BB-MAS (CC BY 4.0, with phones and tablets, but it needs an IEEE account), CMU (CC BY-ND page; kept as the independent test).
+
+Account takeover (`research/takeover_train.py`, `examples/takeover_replay.rs`, `research/out/takeover_train.json`). No public login data with takeovers may be used to train a product: RBA's page asks not to. So the
+candidate learned from our own simulation only. In four simulated tests it stops more attacks than the served model with fewer challenges (90.9% against 82.3%, and 5.0% of genuine requests challenged against 7.6%, where attackers hide
+twice as often and no typing or touch data is sent), but it has an advantage there, because it learned from the same simulator. That world is also too easy: ROC-AUC is 0.996 or more, the input it uses
+most is the number of failed challenges in 24 hours, and an attacker who was stopped once counts again with every further try. The older identity rule stops 38% to 40% there. On the RBA logins, which favour neither, ROC-AUC is 0.608 against 0.622: 0.014 lower, more than the 0.01 the rule allowed, with 141 takeovers and an interval of
+-0.048 to 0.024. Both are weak there: RBA has no phones, payments or SIM changes. The rule says that Parth decides, so `auth_xgb.json` is unchanged.
+
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.
 - New indicators not served: they did not pass their pre-registered rule (`research/out/unified_train.json`).

@@ -3,10 +3,10 @@
 //! Enrol from at least three sessions of key to key timings for pairs of consecutive letters (digraphs, mean ms per
 //! pair); at login or payment, compare the new session with the profile. A flag marks typing_anomaly in the session
 //! signals. The same list can hold how long each letter key is held down, under the letter alone ("t": 95). With them
-//! it finds more other typists at fewer false alarms (research/out/typing_holds_eval.json); callers that send pairs only keep
+//! it finds more other typists at fewer false alarms (research/out/keyrecs_eval.json); callers that send pairs only keep
 //! working. Two scorers, same input:
-//!   * the person-independent verifier in service/models/typing_verifier.json when present (trained and tested on
-//!     the Aalto 136M Keystrokes data, see research/out/typing_holds_eval.json);
+//!   * the person-independent verifier in service/models/typing_verifier.json when present (trained on the KeyRecs
+//!     data; tests on people a model never saw: research/out/keyrecs_eval.json);
 //!   * otherwise the original statistic: median z score over shared key pairs, threshold 2.5.
 //! Both stay a supporting signal: the typing check alone never holds a payment.
 use crate::models::LiteBooster;

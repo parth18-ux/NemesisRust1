@@ -387,7 +387,7 @@ Sequence models used alone scored below XGBoost on test: {src(RE + "model_compar
 # ---------------------------------------------------------------- R-04
 
 def products():
-    reg, sa, pc, pr, ch, co, ba, aa, sc = RO + "payment_baseline.json", RO + "sanctions_eval_v2.json", RO + "payee_check_eval_v2.json", RO + "pramaan_eval.json", RE + "challenge_results.json", RE + "coordination_eval.json", RE + "balabit_eval.json", RO + "typing_holds_eval.json", RE + "scenario_suite.json"
+    reg, sa, pc, pr, ch, co, ba, ty, sc = RO + "payment_baseline.json", RO + "sanctions_eval_v2.json", RO + "payee_check_eval_v2.json", RO + "pramaan_eval.json", RE + "challenge_results.json", RE + "coordination_eval.json", RE + "balabit_eval.json", RO + "keyrecs_eval.json", RE + "scenario_suite.json"
     if not get(sa, "adopted") or get(pc, "adopted"):
         raise Missing("the served sanctions or payee check version changed: rewrite section 4")
     data = lambda *ks: "; ".join(f"{get(reg, 'other_datasets', k, 'source')} (labels: {get(reg, 'other_datasets', k, 'labels')})" for k in ks)
@@ -397,15 +397,13 @@ def products():
     pram, st = get(pr, "without_behaviour", "pramaan"), get(pr, "without_behaviour", "pramaan", "stopped_by_scenario")
     weak = min(st, key=st.get)
     c = get(co, "fusion", "HI", "window 7 d, flag level 2, k 3")
-    chosen, hm = get(aa, "chosen"), RO + "hmog_eval.json"
-    if not get(aa, "adopt") or get(hm, "served_model") != get("service/models/typing_verifier.json", "trained_on"):
+    if not get(ty, "not_worse") or not get("service/models/typing_verifier.json", "trained_on").startswith("KeyRecs"):
         raise Missing("the served typing model changed: rewrite its block in section 4")
-    ty, tp, cs = get(aa, "test", chosen, "with_holds_all_attempts", "1_sentence"), get(aa, "test", chosen, "pairs_only", "1_sentence"), get(ch, "summary")
-    three = get(aa, "test_enrolled_with_3_sentences", "chosen_with_holds_all_attempts", "1_sentence")
-    women, men = (get(aa, "test_false_alarms_by_group", g, "chosen_with_holds_all_attempts", "false_alarm_rate") for g in ("gender_female", "gender_male"))
-    phone, sitting = (get(hm, "typing_on_phone", k, "with_holds", "1_sample", "served") for k in ("enrolled_over_four_sessions", "enrolled_in_one_session"))
-    later = [get(aa, "chosen_on_cmu_people", "with_holds_all_attempts", "1_sentence", "false_alarm_rate"),
-             phone["false_alarm_rate"], sitting["false_alarm_rate"]]
+    cs, kr = get(ch, "summary"), ("keyrecs_people", get(ty, "chosen"))
+    back, three = (get(ty, *kr, "with_holds", f"{n}_sample_session_2") for n in (1, 3))
+    pairs, cmu, phone = get(ty, *kr, "pairs_only", "1_sample_session_2"), get(ty, "cmu_people", "chosen", "with_holds", "1_sample_session_5_to_8"), RO + "hmog_eval.json"
+    few = get(ty, "enrolled_with_3_samples", "keyrecs_people", get(ty, "chosen"), "with_holds", "1_sample_session_2")
+    women, men = (get(ty, "false_alarms_by_group", get(ty, "chosen"), g, "false_alarm_rate") for g in ("gender_female", "gender_male"))
     rules, ho = rules_now(), RE + "holdout_eval.json"
     fresh = get(ho, "A_message_holdout", "by_setting", "worst")
     blocks = [
@@ -427,9 +425,9 @@ def products():
         ("Session: mouse", "no, real people", data("balabit_mouse"), f"{src(ba)}, public labelled sessions",
          f"median ROC-AUC {num(get(ba, 'summary', 'first_20_actions', 'median_user_auc'))} and equal error rate {pct(get(ba, 'summary', 'first_20_actions', 'median_user_eer'))} after 20 actions",
          f"only {len(get(ba, 'per_user'))} users, desktop only. Phone touch and bank sessions: {NM}", "A supporting signal. It never blocks alone"),
-        ("Session: typing", "no, real people", data("aalto_keystrokes"), f"{src(aa)}, {chosen}, test people",
-         f"ROC-AUC {num(ty['roc_auc'])} on one sentence with key hold times; finds {pct(ty['impostors_caught'])} of other typists at {pct(ty['false_alarm_rate'])} false alarms. Without hold times: ROC-AUC {num(tp['roc_auc'])} on the {pct(get(aa, 'test_scored', '1_sentence', 'scored_with_pairs_only'))} of single sentences that can be scored. All after 8 enrolment sentences; after 3, where a profile becomes ready, it finds {pct(three['impostors_caught'])}",
-         f"the owner's sentences were typed in one sitting. On other days one sample gives more false alarms: {pct(later[0])} on one password (CMU people, same file) and {pct(later[1])} on a phone ({src(hm)}; {pct(later[2])} when enrolled in one sitting). On that phone it is much weaker: ROC-AUC {num(phone['roc_auc'])}, {pct(phone['impostors_caught'])} found. Women get more false alarms than men: {pct(women)} against {pct(men)}. Typing in a bank app: {NM}", "A supporting signal. It never holds a payment alone"),
+        ("Session: typing", "no, real people", data("keyrecs"), f"{src(ty)}, {get(ty, 'chosen')}, {get(ty, 'people')} people, each scored by a model that was not trained on them",
+         f"enrolled with {get(ty, 'enrol_samples')} samples of {get(ty, 'sample_keystrokes')} keystrokes, then a second session: ROC-AUC {num(back['roc_auc'])} from one sample with key hold times, finds {pct(back['impostors_caught'])} of other typists at {pct(back['false_alarm_rate'])} false alarms; {num(three['roc_auc'])} from three samples. After 3 enrolment samples, where a profile becomes ready, it finds {pct(few['impostors_caught'])}. Without hold times: ROC-AUC {num(pairs['roc_auc'])} from one, on the {pct(pairs['can_be_scored'])} of samples that can be scored. On the CMU password, typed by other people on other days: {num(cmu['roc_auc'])}, {pct(cmu['impostors_caught'])} found at {pct(cmu['false_alarm_rate'])} false alarms",
+         f"the threshold was set on the same {get(ty, 'people')} people for about 5% false alarms. Women get more false alarms than men: {pct(women)} against {pct(men)}. Not tested on phones; the model served before was much weaker there ({src(phone)}). Typing in a bank app: {NM}", "A supporting signal. It never holds a payment alone"),
         ("Session: whole flow", "yes, cases written by us", data("challenge_probes"), src(sc),
          f"scam payments stopped {get(sc, 'summary', 'scam_payments_stopped')}, false alarms {get(sc, 'summary', 'genuine_false_alarms')}", "shows that the parts work together. It is not a detection rate", "A test of the mechanics only")]
     body = "\n\n".join(f"### {n}\n\n* Simulated data: {sim}.\n* Data: {d}.\n* Evaluation: {e}.\n* Result: {r}.\n* Known errors: {k.rstrip().rstrip('.')}.\n* Intended use: {u}." for n, sim, d, e, r, k, u in blocks)

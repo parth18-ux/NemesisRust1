@@ -147,7 +147,7 @@ const ROUTES: &[(&str, &str, &str, Option<&str>, &[(&str, &str, &str)])] = &[
     ("post", "/api/v2/duress/register", "Register a normal and a duress PIN", Some("DuressRegisterIn"), &[]),
     ("post", "/api/v2/payments/confirm", "Confirm a payment with a PIN. The duress PIN shows success to the customer but holds the money and alerts trusted contacts and the fraud desk.", Some("ConfirmIn"), &[]),
     ("post", "/api/v2/behaviour/enrol", "Enrol one typing session", Some("DigraphIn"), &[]),
-    ("post", "/api/v2/behaviour/check", "Typing rhythm check (verifier trained and tested on real keystrokes, see research/out/typing_holds_eval.json); use the result as SessionIn.typing_anomaly.", Some("DigraphIn"), &[]),
+    ("post", "/api/v2/behaviour/check", "Typing rhythm check (verifier trained and tested on real keystrokes, see research/out/keyrecs_eval.json); use the result as SessionIn.typing_anomaly.", Some("DigraphIn"), &[]),
     ("get", "/api/v2/consortium", "Signed, hash chained cross bank ledger (mule accounts, fraud devices, SIM swap takeovers); identifiers are HMAC tokens.", None, &[]),
     ("post", "/api/v2/consortium/check", "Is an identifier on a consortium registry?", Some("ConsortiumCheckIn"), &[]),
     ("post", "/api/v2/consortium/publish", "Demo: a member bank publishes a flag (needs an analyst key).", Some("ConsortiumPublishIn"), &[("x-analyst-key", "header", "string")]),
