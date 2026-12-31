@@ -1,0 +1,772 @@
+{
+ "dataset": "Aalto 136M Keystrokes (real; desktop, laptop and phone keyboards)",
+ "source": "https://userinterfaces.aalto.fi/136Mkeystrokes/",
+ "citation": "Dhakal, Feit, Kristensson, Oulasvirta. Observations on Typing from 136 Million Keystrokes. CHI 2018.",
+ "licence": "non-commercial use with attribution",
+ "people": {
+  "train": 4000,
+  "validation": 2000,
+  "test": 4000
+ },
+ "enrol_sentences": 8,
+ "test_scored": {
+  "1_sentence": {
+   "attempts": 48000,
+   "scored_with_pairs_only": 0.4877,
+   "scored_with_holds": 1.0
+  },
+  "3_sentence": {
+   "attempts": 16000,
+   "scored_with_pairs_only": 0.9666,
+   "scored_with_holds": 1.0
+  }
+ },
+ "test_enrolled_with_3_sentences": {
+  "scored": {
+   "1_sentence": {
+    "attempts": 48000,
+    "scored_with_pairs_only": 0.0003,
+    "scored_with_holds": 0.8701
+   },
+   "3_sentence": {
+    "attempts": 16000,
+    "scored_with_pairs_only": 0.0039,
+    "scored_with_holds": 0.9521
+   }
+  },
+  "chosen_with_holds_all_attempts": {
+   "mean_roc_auc": 0.8937,
+   "1_sentence": {
+    "attempts": 41766,
+    "roc_auc": 0.8699,
+    "equal_error_rate": 0.215,
+    "false_alarm_rate": 0.0164,
+    "impostors_caught": 0.4563
+   },
+   "3_sentence": {
+    "attempts": 15234,
+    "roc_auc": 0.9175,
+    "equal_error_rate": 0.1589,
+    "false_alarm_rate": 0.0032,
+    "impostors_caught": 0.4574
+   }
+  }
+ },
+ "validation": {
+  "served": {
+   "mean_roc_auc": 0.8787,
+   "1_sentence": {
+    "attempts": 11814,
+    "roc_auc": 0.861,
+    "equal_error_rate": 0.2239,
+    "false_alarm_rate": 0.0535,
+    "impostors_caught": 0.5688
+   },
+   "3_sentence": {
+    "attempts": 7740,
+    "roc_auc": 0.8964,
+    "equal_error_rate": 0.1893,
+    "false_alarm_rate": 0.0269,
+    "impostors_caught": 0.6094
+   }
+  },
+  "served_holds": {
+   "with_holds": {
+    "mean_roc_auc": 0.9523,
+    "1_sentence": {
+     "attempts": 11814,
+     "roc_auc": 0.9378,
+     "equal_error_rate": 0.135,
+     "false_alarm_rate": 0.0073,
+     "impostors_caught": 0.5699
+    },
+    "3_sentence": {
+     "attempts": 7740,
+     "roc_auc": 0.9668,
+     "equal_error_rate": 0.0904,
+     "false_alarm_rate": 0.0023,
+     "impostors_caught": 0.5856
+    }
+   },
+   "with_holds_all_attempts": {
+    "mean_roc_auc": 0.9441,
+    "1_sentence": {
+     "attempts": 23984,
+     "roc_auc": 0.9218,
+     "equal_error_rate": 0.1584,
+     "false_alarm_rate": 0.0068,
+     "impostors_caught": 0.5234
+    },
+    "3_sentence": {
+     "attempts": 8000,
+     "roc_auc": 0.9663,
+     "equal_error_rate": 0.0922,
+     "false_alarm_rate": 0.0022,
+     "impostors_caught": 0.5837
+    }
+   },
+   "pairs_only": {
+    "mean_roc_auc": 0.8787,
+    "1_sentence": {
+     "attempts": 11814,
+     "roc_auc": 0.861,
+     "equal_error_rate": 0.2239,
+     "false_alarm_rate": 0.0501,
+     "impostors_caught": 0.5594
+    },
+    "3_sentence": {
+     "attempts": 7740,
+     "roc_auc": 0.8964,
+     "equal_error_rate": 0.1893,
+     "false_alarm_rate": 0.0248,
+     "impostors_caught": 0.5978
+    }
+   }
+  },
+  "aalto_holds": {
+   "with_holds": {
+    "mean_roc_auc": 0.9628,
+    "1_sentence": {
+     "attempts": 11814,
+     "roc_auc": 0.95,
+     "equal_error_rate": 0.1222,
+     "false_alarm_rate": 0.0386,
+     "impostors_caught": 0.7831
+    },
+    "3_sentence": {
+     "attempts": 7740,
+     "roc_auc": 0.9757,
+     "equal_error_rate": 0.0764,
+     "false_alarm_rate": 0.0171,
+     "impostors_caught": 0.8414
+    }
+   },
+   "with_holds_all_attempts": {
+    "mean_roc_auc": 0.9554,
+    "1_sentence": {
+     "attempts": 23984,
+     "roc_auc": 0.9356,
+     "equal_error_rate": 0.1432,
+     "false_alarm_rate": 0.0371,
+     "impostors_caught": 0.7266
+    },
+    "3_sentence": {
+     "attempts": 8000,
+     "roc_auc": 0.9752,
+     "equal_error_rate": 0.0766,
+     "false_alarm_rate": 0.0168,
+     "impostors_caught": 0.8383
+    }
+   },
+   "pairs_only": {
+    "mean_roc_auc": 0.8798,
+    "1_sentence": {
+     "attempts": 11814,
+     "roc_auc": 0.8614,
+     "equal_error_rate": 0.2207,
+     "false_alarm_rate": 0.0501,
+     "impostors_caught": 0.5665
+    },
+    "3_sentence": {
+     "attempts": 7740,
+     "roc_auc": 0.8981,
+     "equal_error_rate": 0.1831,
+     "false_alarm_rate": 0.0357,
+     "impostors_caught": 0.628
+    }
+   }
+  },
+  "cmu_holds": {
+   "with_holds": {
+    "mean_roc_auc": 0.9363,
+    "1_sentence": {
+     "attempts": 11814,
+     "roc_auc": 0.9225,
+     "equal_error_rate": 0.1607,
+     "false_alarm_rate": 0.0042,
+     "impostors_caught": 0.4899
+    },
+    "3_sentence": {
+     "attempts": 7740,
+     "roc_auc": 0.9501,
+     "equal_error_rate": 0.1253,
+     "false_alarm_rate": 0.0008,
+     "impostors_caught": 0.4417
+    }
+   },
+   "with_holds_all_attempts": {
+    "mean_roc_auc": 0.9288,
+    "1_sentence": {
+     "attempts": 23984,
+     "roc_auc": 0.9079,
+     "equal_error_rate": 0.1774,
+     "false_alarm_rate": 0.006,
+     "impostors_caught": 0.4665
+    },
+    "3_sentence": {
+     "attempts": 8000,
+     "roc_auc": 0.9498,
+     "equal_error_rate": 0.1241,
+     "false_alarm_rate": 0.0008,
+     "impostors_caught": 0.4417
+    }
+   },
+   "pairs_only": {
+    "mean_roc_auc": 0.8521,
+    "1_sentence": {
+     "attempts": 11814,
+     "roc_auc": 0.8356,
+     "equal_error_rate": 0.2461,
+     "false_alarm_rate": 0.0501,
+     "impostors_caught": 0.5001
+    },
+    "3_sentence": {
+     "attempts": 7740,
+     "roc_auc": 0.8685,
+     "equal_error_rate": 0.2124,
+     "false_alarm_rate": 0.0305,
+     "impostors_caught": 0.5244
+    }
+   }
+  }
+ },
+ "chosen": "aalto_holds",
+ "rule": {
+  "gain_on_validation": 0.0842,
+  "gain_is_enough": true,
+  "pairs_only_change_on_validation": 0.0011,
+  "pairs_only_not_worse": true,
+  "on_cmu_people": {
+   "difference": 0.0742,
+   "interval_95": [
+    0.0551,
+    0.097
+   ]
+  },
+  "shows_on_cmu": true
+ },
+ "adopt": true,
+ "chosen_on_cmu_people": {
+  "with_holds": {
+   "mean_roc_auc": 0.9383,
+   "1_sentence": {
+    "attempts": 20394,
+    "roc_auc": 0.9288,
+    "equal_error_rate": 0.156,
+    "false_alarm_rate": 0.1017,
+    "impostors_caught": 0.7839
+   },
+   "3_sentence": {
+    "attempts": 6732,
+    "roc_auc": 0.9479,
+    "equal_error_rate": 0.1298,
+    "false_alarm_rate": 0.0511,
+    "impostors_caught": 0.7546
+   }
+  },
+  "with_holds_all_attempts": {
+   "mean_roc_auc": 0.9383,
+   "1_sentence": {
+    "attempts": 20400,
+    "roc_auc": 0.9288,
+    "equal_error_rate": 0.156,
+    "false_alarm_rate": 0.1018,
+    "impostors_caught": 0.7839
+   },
+   "3_sentence": {
+    "attempts": 6732,
+    "roc_auc": 0.9479,
+    "equal_error_rate": 0.1298,
+    "false_alarm_rate": 0.0511,
+    "impostors_caught": 0.7546
+   }
+  },
+  "pairs_only": {
+   "mean_roc_auc": 0.8517,
+   "1_sentence": {
+    "attempts": 20394,
+    "roc_auc": 0.8414,
+    "equal_error_rate": 0.2438,
+    "false_alarm_rate": 0.0792,
+    "impostors_caught": 0.5456
+   },
+   "3_sentence": {
+    "attempts": 6732,
+    "roc_auc": 0.8621,
+    "equal_error_rate": 0.225,
+    "false_alarm_rate": 0.0559,
+    "impostors_caught": 0.5279
+   }
+  },
+  "pairs_only_against_served": {
+   "difference": -0.0124,
+   "interval_95": [
+    -0.0277,
+    -0.0001
+   ]
+  }
+ },
+ "thresholds": {
+  "served": 0.68840874039325,
+  "served_holds": 0.7022,
+  "aalto_holds": 0.7203,
+  "cmu_holds": 0.8302
+ },
+ "test": {
+  "served": {
+   "mean_roc_auc": 0.8793,
+   "1_sentence": {
+    "attempts": 23410,
+    "roc_auc": 0.8598,
+    "equal_error_rate": 0.2269,
+    "false_alarm_rate": 0.0503,
+    "impostors_caught": 0.5717
+   },
+   "3_sentence": {
+    "attempts": 15466,
+    "roc_auc": 0.8988,
+    "equal_error_rate": 0.1856,
+    "false_alarm_rate": 0.0313,
+    "impostors_caught": 0.6108
+   }
+  },
+  "served_holds": {
+   "with_holds": {
+    "mean_roc_auc": 0.9535,
+    "1_sentence": {
+     "attempts": 23410,
+     "roc_auc": 0.9411,
+     "equal_error_rate": 0.1329,
+     "false_alarm_rate": 0.0055,
+     "impostors_caught": 0.5829
+    },
+    "3_sentence": {
+     "attempts": 15466,
+     "roc_auc": 0.9658,
+     "equal_error_rate": 0.0933,
+     "false_alarm_rate": 0.0025,
+     "impostors_caught": 0.6001
+    }
+   },
+   "with_holds_all_attempts": {
+    "mean_roc_auc": 0.9437,
+    "1_sentence": {
+     "attempts": 48000,
+     "roc_auc": 0.9225,
+     "equal_error_rate": 0.1568,
+     "false_alarm_rate": 0.0075,
+     "impostors_caught": 0.5391
+    },
+    "3_sentence": {
+     "attempts": 16000,
+     "roc_auc": 0.9648,
+     "equal_error_rate": 0.0945,
+     "false_alarm_rate": 0.0025,
+     "impostors_caught": 0.597
+    }
+   },
+   "pairs_only": {
+    "mean_roc_auc": 0.8793,
+    "1_sentence": {
+     "attempts": 23410,
+     "roc_auc": 0.8598,
+     "equal_error_rate": 0.2269,
+     "false_alarm_rate": 0.0456,
+     "impostors_caught": 0.5618
+    },
+    "3_sentence": {
+     "attempts": 15466,
+     "roc_auc": 0.8988,
+     "equal_error_rate": 0.1856,
+     "false_alarm_rate": 0.0286,
+     "impostors_caught": 0.6049
+    }
+   },
+   "with_holds_against_served": {
+    "difference": 0.0741,
+    "interval_95": [
+     0.0704,
+     0.078
+    ]
+   }
+  },
+  "aalto_holds": {
+   "with_holds": {
+    "mean_roc_auc": 0.964,
+    "1_sentence": {
+     "attempts": 23410,
+     "roc_auc": 0.9528,
+     "equal_error_rate": 0.1191,
+     "false_alarm_rate": 0.0377,
+     "impostors_caught": 0.7891
+    },
+    "3_sentence": {
+     "attempts": 15466,
+     "roc_auc": 0.9752,
+     "equal_error_rate": 0.0794,
+     "false_alarm_rate": 0.0233,
+     "impostors_caught": 0.8417
+    }
+   },
+   "with_holds_all_attempts": {
+    "mean_roc_auc": 0.9559,
+    "1_sentence": {
+     "attempts": 48000,
+     "roc_auc": 0.9376,
+     "equal_error_rate": 0.1385,
+     "false_alarm_rate": 0.039,
+     "impostors_caught": 0.7383
+    },
+    "3_sentence": {
+     "attempts": 16000,
+     "roc_auc": 0.9742,
+     "equal_error_rate": 0.0809,
+     "false_alarm_rate": 0.0227,
+     "impostors_caught": 0.8375
+    }
+   },
+   "pairs_only": {
+    "mean_roc_auc": 0.8809,
+    "1_sentence": {
+     "attempts": 23410,
+     "roc_auc": 0.8619,
+     "equal_error_rate": 0.223,
+     "false_alarm_rate": 0.0455,
+     "impostors_caught": 0.5754
+    },
+    "3_sentence": {
+     "attempts": 15466,
+     "roc_auc": 0.8999,
+     "equal_error_rate": 0.1829,
+     "false_alarm_rate": 0.0366,
+     "impostors_caught": 0.6306
+    }
+   },
+   "with_holds_against_served": {
+    "difference": 0.0847,
+    "interval_95": [
+     0.0812,
+     0.0885
+    ]
+   }
+  },
+  "cmu_holds": {
+   "with_holds": {
+    "mean_roc_auc": 0.9373,
+    "1_sentence": {
+     "attempts": 23410,
+     "roc_auc": 0.9254,
+     "equal_error_rate": 0.1566,
+     "false_alarm_rate": 0.0051,
+     "impostors_caught": 0.51
+    },
+    "3_sentence": {
+     "attempts": 15466,
+     "roc_auc": 0.9493,
+     "equal_error_rate": 0.1258,
+     "false_alarm_rate": 0.0013,
+     "impostors_caught": 0.4682
+    }
+   },
+   "with_holds_all_attempts": {
+    "mean_roc_auc": 0.9287,
+    "1_sentence": {
+     "attempts": 48000,
+     "roc_auc": 0.9091,
+     "equal_error_rate": 0.175,
+     "false_alarm_rate": 0.0075,
+     "impostors_caught": 0.4831
+    },
+    "3_sentence": {
+     "attempts": 16000,
+     "roc_auc": 0.9483,
+     "equal_error_rate": 0.1271,
+     "false_alarm_rate": 0.0014,
+     "impostors_caught": 0.4671
+    }
+   },
+   "pairs_only": {
+    "mean_roc_auc": 0.8528,
+    "1_sentence": {
+     "attempts": 23410,
+     "roc_auc": 0.8351,
+     "equal_error_rate": 0.249,
+     "false_alarm_rate": 0.0495,
+     "impostors_caught": 0.5086
+    },
+    "3_sentence": {
+     "attempts": 15466,
+     "roc_auc": 0.8705,
+     "equal_error_rate": 0.2176,
+     "false_alarm_rate": 0.0299,
+     "impostors_caught": 0.5346
+    }
+   },
+   "with_holds_against_served": {
+    "difference": 0.058,
+    "interval_95": [
+     0.0538,
+     0.0619
+    ]
+   }
+  }
+ },
+ "test_false_alarms_by_group": {
+  "age_under_50": {
+   "served": {
+    "genuine_attempts": 11248,
+    "false_alarm_rate": 0.0508
+   },
+   "chosen_with_holds_all_attempts": {
+    "genuine_attempts": 23046,
+    "false_alarm_rate": 0.0393
+   },
+   "chosen_pairs_only": {
+    "genuine_attempts": 11248,
+    "false_alarm_rate": 0.0455
+   }
+  },
+  "age_50_plus": {
+   "served": {
+    "genuine_attempts": 460,
+    "false_alarm_rate": 0.0391
+   },
+   "chosen_with_holds_all_attempts": {
+    "genuine_attempts": 936,
+    "false_alarm_rate": 0.031
+   },
+   "chosen_pairs_only": {
+    "genuine_attempts": 460,
+    "false_alarm_rate": 0.0457
+   }
+  },
+  "keyboard_full": {
+   "served": {
+    "genuine_attempts": 5052,
+    "false_alarm_rate": 0.0501
+   },
+   "chosen_with_holds_all_attempts": {
+    "genuine_attempts": 10236,
+    "false_alarm_rate": 0.039
+   },
+   "chosen_pairs_only": {
+    "genuine_attempts": 5052,
+    "false_alarm_rate": 0.0475
+   }
+  },
+  "keyboard_laptop": {
+   "served": {
+    "genuine_attempts": 6400,
+    "false_alarm_rate": 0.0509
+   },
+   "chosen_with_holds_all_attempts": {
+    "genuine_attempts": 13212,
+    "false_alarm_rate": 0.039
+   },
+   "chosen_pairs_only": {
+    "genuine_attempts": 6400,
+    "false_alarm_rate": 0.0447
+   }
+  },
+  "gender_female": {
+   "served": {
+    "genuine_attempts": 5469,
+    "false_alarm_rate": 0.0486
+   },
+   "chosen_with_holds_all_attempts": {
+    "genuine_attempts": 11154,
+    "false_alarm_rate": 0.0442
+   },
+   "chosen_pairs_only": {
+    "genuine_attempts": 5469,
+    "false_alarm_rate": 0.0483
+   }
+  },
+  "gender_male": {
+   "served": {
+    "genuine_attempts": 4627,
+    "false_alarm_rate": 0.0506
+   },
+   "chosen_with_holds_all_attempts": {
+    "genuine_attempts": 9534,
+    "false_alarm_rate": 0.0293
+   },
+   "chosen_pairs_only": {
+    "genuine_attempts": 4627,
+    "false_alarm_rate": 0.0434
+   }
+  }
+ },
+ "extra_groups": {
+  "phone_screen": {
+   "people": 1219,
+   "scored": {
+    "1_sentence": {
+     "attempts": 14628,
+     "scored_with_pairs_only": 0.4889,
+     "scored_with_holds": 0.9943
+    },
+    "3_sentence": {
+     "attempts": 4876,
+     "scored_with_pairs_only": 0.9598,
+     "scored_with_holds": 0.9996
+    }
+   },
+   "served": {
+    "mean_roc_auc": 0.9061,
+    "1_sentence": {
+     "attempts": 7151,
+     "roc_auc": 0.891,
+     "equal_error_rate": 0.1947,
+     "false_alarm_rate": 0.0387,
+     "impostors_caught": 0.6265
+    },
+    "3_sentence": {
+     "attempts": 4680,
+     "roc_auc": 0.9212,
+     "equal_error_rate": 0.1609,
+     "false_alarm_rate": 0.0184,
+     "impostors_caught": 0.6769
+    }
+   },
+   "chosen": {
+    "with_holds": {
+     "mean_roc_auc": 0.9722,
+     "1_sentence": {
+      "attempts": 7151,
+      "roc_auc": 0.9649,
+      "equal_error_rate": 0.1,
+      "false_alarm_rate": 0.0312,
+      "impostors_caught": 0.8252
+     },
+     "3_sentence": {
+      "attempts": 4680,
+      "roc_auc": 0.9796,
+      "equal_error_rate": 0.0684,
+      "false_alarm_rate": 0.0235,
+      "impostors_caught": 0.863
+     }
+    },
+    "with_holds_all_attempts": {
+     "mean_roc_auc": 0.9651,
+     "1_sentence": {
+      "attempts": 14545,
+      "roc_auc": 0.9514,
+      "equal_error_rate": 0.1198,
+      "false_alarm_rate": 0.0348,
+      "impostors_caught": 0.7685
+     },
+     "3_sentence": {
+      "attempts": 4874,
+      "roc_auc": 0.9789,
+      "equal_error_rate": 0.0689,
+      "false_alarm_rate": 0.0226,
+      "impostors_caught": 0.8592
+     }
+    },
+    "pairs_only": {
+     "mean_roc_auc": 0.9105,
+     "1_sentence": {
+      "attempts": 7151,
+      "roc_auc": 0.8955,
+      "equal_error_rate": 0.1905,
+      "false_alarm_rate": 0.0355,
+      "impostors_caught": 0.6305
+     },
+     "3_sentence": {
+      "attempts": 4680,
+      "roc_auc": 0.9255,
+      "equal_error_rate": 0.1524,
+      "false_alarm_rate": 0.0248,
+      "impostors_caught": 0.6901
+     }
+    }
+   }
+  },
+  "age_50_plus": {
+   "people": 1303,
+   "scored": {
+    "1_sentence": {
+     "attempts": 15636,
+     "scored_with_pairs_only": 0.4816,
+     "scored_with_holds": 0.9999
+    },
+    "3_sentence": {
+     "attempts": 5212,
+     "scored_with_pairs_only": 0.9605,
+     "scored_with_holds": 1.0
+    }
+   },
+   "served": {
+    "mean_roc_auc": 0.892,
+    "1_sentence": {
+     "attempts": 7530,
+     "roc_auc": 0.8721,
+     "equal_error_rate": 0.2134,
+     "false_alarm_rate": 0.0404,
+     "impostors_caught": 0.5668
+    },
+    "3_sentence": {
+     "attempts": 5006,
+     "roc_auc": 0.9119,
+     "equal_error_rate": 0.1726,
+     "false_alarm_rate": 0.024,
+     "impostors_caught": 0.6247
+    }
+   },
+   "chosen": {
+    "with_holds": {
+     "mean_roc_auc": 0.9717,
+     "1_sentence": {
+      "attempts": 7530,
+      "roc_auc": 0.9626,
+      "equal_error_rate": 0.0991,
+      "false_alarm_rate": 0.0256,
+      "impostors_caught": 0.7995
+     },
+     "3_sentence": {
+      "attempts": 5006,
+      "roc_auc": 0.9809,
+      "equal_error_rate": 0.0683,
+      "false_alarm_rate": 0.0112,
+      "impostors_caught": 0.8501
+     }
+    },
+    "with_holds_all_attempts": {
+     "mean_roc_auc": 0.9648,
+     "1_sentence": {
+      "attempts": 15635,
+      "roc_auc": 0.9487,
+      "equal_error_rate": 0.1234,
+      "false_alarm_rate": 0.0301,
+      "impostors_caught": 0.7518
+     },
+     "3_sentence": {
+      "attempts": 5212,
+      "roc_auc": 0.9809,
+      "equal_error_rate": 0.0675,
+      "false_alarm_rate": 0.0111,
+      "impostors_caught": 0.848
+     }
+    },
+    "pairs_only": {
+     "mean_roc_auc": 0.8953,
+     "1_sentence": {
+      "attempts": 7530,
+      "roc_auc": 0.8781,
+      "equal_error_rate": 0.2082,
+      "false_alarm_rate": 0.0393,
+      "impostors_caught": 0.5735
+     },
+     "3_sentence": {
+      "attempts": 5006,
+      "roc_auc": 0.9125,
+      "equal_error_rate": 0.1728,
+      "false_alarm_rate": 0.0312,
+      "impostors_caught": 0.6379
+     }
+    }
+   }
+  }
+ }
+}

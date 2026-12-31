@@ -1,0 +1,224 @@
+{
+ "dataset": "HMOG (real people, one phone model)",
+ "source": "https://hmog-dataset.github.io/hmog/",
+ "licence": "non-commercial research only, no redistribution; nothing trained here is served",
+ "citation": "Sitova et al. HMOG: New Behavioral Biometric Features for Continuous Authentication of Smartphone Users. IEEE TIFS 2016.",
+ "people_in_data": 100,
+ "served_model": "Aalto 136M Keystrokes, 4,000 random participants, with and without key hold times",
+ "typing_on_phone": {
+  "enrolled_in_one_session": {
+   "people": 99,
+   "scored": {
+    "attempts": 1584,
+    "with_pairs_only": 0.262,
+    "with_holds": 0.9994
+   },
+   "pairs_only": {
+    "1_sample": {
+     "served": {
+      "roc_auc": 0.7132,
+      "interval_95": [
+       0.608,
+       0.7961
+      ],
+      "equal_error_rate": 0.3694,
+      "false_alarm_rate": 0.023,
+      "impostors_caught": 0.2258
+     },
+     "hmog_trained": {
+      "roc_auc": 0.6602,
+      "interval_95": [
+       0.5654,
+       0.7362
+      ],
+      "equal_error_rate": 0.389
+     }
+    },
+    "3_sample": {
+     "served": {
+      "roc_auc": 0.726,
+      "interval_95": [
+       0.6609,
+       0.7856
+      ],
+      "equal_error_rate": 0.3458,
+      "false_alarm_rate": 0.0435,
+      "impostors_caught": 0.2344
+     },
+     "hmog_trained": {
+      "roc_auc": 0.7221,
+      "interval_95": [
+       0.6526,
+       0.787
+      ],
+      "equal_error_rate": 0.3162
+     }
+    }
+   },
+   "with_holds": {
+    "1_sample": {
+     "served": {
+      "roc_auc": 0.7801,
+      "interval_95": [
+       0.7389,
+       0.8189
+      ],
+      "equal_error_rate": 0.294,
+      "false_alarm_rate": 0.1313,
+      "impostors_caught": 0.5329
+     },
+     "hmog_trained": {
+      "roc_auc": 0.7579,
+      "interval_95": [
+       0.7145,
+       0.798
+      ],
+      "equal_error_rate": 0.3067
+     }
+    },
+    "3_sample": {
+     "served": {
+      "roc_auc": 0.7777,
+      "interval_95": [
+       0.7243,
+       0.8272
+      ],
+      "equal_error_rate": 0.2854,
+      "false_alarm_rate": 0.1162,
+      "impostors_caught": 0.5657
+     },
+     "hmog_trained": {
+      "roc_auc": 0.7743,
+      "interval_95": [
+       0.7229,
+       0.8229
+      ],
+      "equal_error_rate": 0.2778
+     }
+    }
+   }
+  },
+  "enrolled_over_four_sessions": {
+   "people": 99,
+   "scored": {
+    "attempts": 1584,
+    "with_pairs_only": 0.2437,
+    "with_holds": 1.0
+   },
+   "pairs_only": {
+    "1_sample": {
+     "served": {
+      "roc_auc": 0.7002,
+      "interval_95": [
+       0.5916,
+       0.8014
+      ],
+      "equal_error_rate": 0.3684,
+      "false_alarm_rate": 0.0213,
+      "impostors_caught": 0.1607
+     },
+     "hmog_trained": {
+      "roc_auc": 0.6653,
+      "interval_95": [
+       0.5529,
+       0.7628
+      ],
+      "equal_error_rate": 0.3932
+     }
+    },
+    "3_sample": {
+     "served": {
+      "roc_auc": 0.6925,
+      "interval_95": [
+       0.6185,
+       0.7641
+      ],
+      "equal_error_rate": 0.373,
+      "false_alarm_rate": 0.0242,
+      "impostors_caught": 0.1429
+     },
+     "hmog_trained": {
+      "roc_auc": 0.688,
+      "interval_95": [
+       0.6224,
+       0.7535
+      ],
+      "equal_error_rate": 0.3645
+     }
+    }
+   },
+   "with_holds": {
+    "1_sample": {
+     "served": {
+      "roc_auc": 0.7942,
+      "interval_95": [
+       0.7539,
+       0.8335
+      ],
+      "equal_error_rate": 0.2643,
+      "false_alarm_rate": 0.0909,
+      "impostors_caught": 0.4798
+     },
+     "hmog_trained": {
+      "roc_auc": 0.7841,
+      "interval_95": [
+       0.744,
+       0.8228
+      ],
+      "equal_error_rate": 0.2567
+     }
+    },
+    "3_sample": {
+     "served": {
+      "roc_auc": 0.8012,
+      "interval_95": [
+       0.7518,
+       0.8484
+      ],
+      "equal_error_rate": 0.2727,
+      "false_alarm_rate": 0.0859,
+      "impostors_caught": 0.4545
+     },
+     "hmog_trained": {
+      "roc_auc": 0.7929,
+      "interval_95": [
+       0.7403,
+       0.8386
+      ],
+      "equal_error_rate": 0.2828
+     }
+    }
+   }
+  }
+ },
+ "touch_swipes": {
+  "people": 80,
+  "swipes_per_attempt": 10,
+  "enrol_swipes": 100,
+  "attempts": 2482,
+  "distance": {
+   "roc_auc": 0.8515,
+   "interval_95": [
+    0.8223,
+    0.8817
+   ],
+   "equal_error_rate": 0.2188
+  },
+  "lda": {
+   "roc_auc": 0.8311,
+   "interval_95": [
+    0.8042,
+    0.858
+   ],
+   "equal_error_rate": 0.2438
+  },
+  "gbm": {
+   "roc_auc": 0.8689,
+   "interval_95": [
+    0.8447,
+    0.8929
+   ],
+   "equal_error_rate": 0.2087
+  }
+ }
+}

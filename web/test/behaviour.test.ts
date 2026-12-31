@@ -9,7 +9,11 @@ describe("typing capture", () => {
     const ev: Array<[string, number]> = [["a", 0], ["b", 100], ["a", 200], ["b", 320], [" ", 400], ["c", 500], ["d", 510], ["e", 2100]];
     expect(digraphsOf(ev)).toEqual({ab: 110, ba: 100});
   });
+  it("averages how long each letter key is held, also when the next key goes down first, and skips keys not yet released", () => {
+    expect(digraphsOf([["a", 0, 90], ["b", 80, 200], ["a", 210, 320], [" ", 400, 480], ["c", 500, 510], ["d", 900]])).toEqual({a: 100, ab: 80, b: 120, ba: 130, cd: 400});
+  });
   it("needs 5 letter pairs", () => {
+    expect("error" in typedSample("abcd".split("").map((k, i) => [k, i * 100, i * 100 + 90]))).toBe(true); // hold times are not pairs
     expect(typedSample([["a", 0], ["b", 100]])).toEqual({error: "Type the sentence first: 1 letter pairs captured, at least 5 are needed."});
     const ev: Array<[string, number]> = "abcdefg".split("").map((k, i) => [k, i * 100]);
     expect("digraphs" in typedSample(ev)).toBe(true);
@@ -92,7 +96,7 @@ describe("session signals and errors", () => {
 
 describe("figures come from the result files", () => {
   it("reads the typing verifier test and the account-takeover simulation, each with its file", () => {
-    expect(typingTest.one.auc).toMatchObject({source: "results/aalto_eval.json", key: "test.verifier_gbm.1_sentence.roc_auc"});
+    expect(typingTest.one.auc).toMatchObject({source: "research/out/typing_holds_eval.json", key: "test.aalto_holds.with_holds_all_attempts.1_sentence.roc_auc"});
     expect(typingTest.three.auc.v).toBeGreaterThan(typingTest.one.auc.v);
     expect(simulation.check.stopped.source).toBe("research/out/pramaan_eval.json");
     expect(simulation.scenarios.length).toBeGreaterThan(0);

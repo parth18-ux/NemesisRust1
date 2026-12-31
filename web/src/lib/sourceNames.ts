@@ -8,7 +8,6 @@ const NAMES: Record<string, string> = {
   "results/message_model_eval.json": "Scam message model evaluation",
   "results/retrain_l0_variants.json": "Onboarding model, trained on the bias variants",
   "results/baf_variant_eval.json": "Onboarding model on each bias variant",
-  "results/aalto_eval.json": "Typing check on real typists it never saw",
   "results/balabit_eval.json": "Mouse movement check",
   "results/e2e_bench.json": "Request time measured over HTTP",
   "results/load_test.json": "Load test of the server",
@@ -23,6 +22,7 @@ const NAMES: Record<string, string> = {
   "results/retrain_extended.json": "Extended retraining run",
   "results/audit_exceptions.json": "Accepted dependency advisories",
   "research/out/pramaan_eval.json": "Account takeover simulation",
+  "research/out/typing_holds_eval.json": "Typing check on real typists it never saw",
   "research/out/sanctions_eval_v2.json": "Sanctions name matching evaluation",
   "research/out/payee_check_eval_v2.json": "Payee name check evaluation",
 };

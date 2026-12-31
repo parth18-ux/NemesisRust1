@@ -2402,7 +2402,10 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
         document.querySelector("#bh-type").value === "", i);
     }
     await page.locator("#bh-type").pressSequentially(phrase, {delay: 25});
-    const [resp] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/behaviour/check")), page.click("#bh-check")]);
+    // hold times: pressSequentially holds a key for the whole delay, so every letter has one, next to the pairs
+    const [sent, resp] = await Promise.all([page.waitForRequest((r) => r.url().endsWith("/behaviour/check")), page.waitForResponse((r) => r.url().endsWith("/behaviour/check")), page.click("#bh-check")]);
+    const names = Object.keys(sent.postDataJSON().digraphs);
+    assert(names.some((k) => k.length === 1) && names.some((k) => k.length === 2), "pairs and hold times: " + names);
     const r = await resp.json();
     await page.waitForSelector("[data-typing]");
     assert(r.ready === true && typeof r.score === "number", JSON.stringify(r));
@@ -2473,7 +2476,7 @@ function assert(c, msg) { if (!c) throw new Error(msg); }
     assert(await page.locator("#bh-typing-fig tbody tr").count() === 2 && await page.locator("#bh-sim-fig tbody tr").count() >= 3, "figure tables");
     assert(await page.locator("#bh-figs .src a[href^='#src-']").count() >= 2, "figure captions cite a source");
     const panel = await page.textContent(".sources-panel");
-    assert(/results\/aalto_eval\.json/.test(panel) && /research\/out\/pramaan_eval\.json/.test(panel), "sources panel lists the result files");
+    assert(/research\/out\/typing_holds_eval\.json/.test(panel) && /research\/out\/pramaan_eval\.json/.test(panel), "sources panel lists the result files");
   });
   await check("behaviour: unavailable signals are labelled and no console error", async () => {
     const mouse = await page.textContent('#bh-na [data-na="mouse"]');

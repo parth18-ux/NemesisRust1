@@ -322,9 +322,9 @@ None of them approves, blocks or releases a payment, or closes a case. A HIGH re
 
 * Simulated data: no, real people.
 * Data: Aalto 136M Keystrokes, https://userinterfaces.aalto.fi/136Mkeystrokes/ (labels: who typed the sentence (real)).
-* Evaluation: [aalto_eval.json](../results/aalto_eval.json), verifier_gbm, test people.
-* Result: ROC-AUC 0.8899 on one sentence; finds 64.1% of other typists at 5.2% false alarms.
-* Known errors: 2,789 of 31,627 attempts were too short to score. Typing in a bank app: not measured.
+* Evaluation: [typing_holds_eval.json](../research/out/typing_holds_eval.json), aalto_holds, test people.
+* Result: ROC-AUC 0.9376 on one sentence with key hold times; finds 73.8% of other typists at 3.9% false alarms. Without hold times: ROC-AUC 0.8619 on the 48.8% of single sentences that can be scored. All after 8 enrolment sentences; after 3, where a profile becomes ready, it finds 45.6%.
+* Known errors: the owner's sentences were typed in one sitting. On other days one sample gives more false alarms: 10.2% on one password (CMU people, same file) and 9.1% on a phone ([hmog_eval.json](../research/out/hmog_eval.json); 13.1% when enrolled in one sitting). On that phone it is much weaker: ROC-AUC 0.7942, 48.0% found. Women get more false alarms than men: 4.4% against 2.9%. Typing in a bank app: not measured.
 * Intended use: A supporting signal. It never holds a payment alone.
 
 ### Session: whole flow

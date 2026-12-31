@@ -2,9 +2,11 @@
 //!
 //! Enrol from at least three sessions of key to key timings for pairs of consecutive letters (digraphs, mean ms per
 //! pair); at login or payment, compare the new session with the profile. A flag marks typing_anomaly in the session
-//! signals. Two scorers, same input:
+//! signals. The same list can hold how long each letter key is held down, under the letter alone ("t": 95). With them
+//! it finds more other typists at fewer false alarms (research/out/typing_holds_eval.json); callers that send pairs only keep
+//! working. Two scorers, same input:
 //!   * the person-independent verifier in service/models/typing_verifier.json when present (trained and tested on
-//!     the Aalto 136M Keystrokes data, see results/aalto_eval.json);
+//!     the Aalto 136M Keystrokes data, see research/out/typing_holds_eval.json);
 //!   * otherwise the original statistic: median z score over shared key pairs, threshold 2.5.
 //! Both stay a supporting signal: the typing check alone never holds a payment.
 use crate::models::LiteBooster;
@@ -23,14 +25,18 @@ pub const VERIFIER_FEATURES: [&str; 13] = ["median_z", "mean_z_clipped", "frac_z
 /// (mean, population std, count) per key pair
 pub type Stats = IndexMap<String, (f64, f64, usize)>;
 
-/// Attempt-vs-profile features. NaNs when fewer than MIN_PAIRS pairs were seen in at least MIN_SESSIONS sessions.
+/// Attempt-vs-profile features. NaNs when fewer than MIN_PAIRS timings, pairs or hold times, were seen in at least MIN_SESSIONS sessions.
 /// Enrolment bounds per account (a typing sample has a few hundred key pairs; a profile needs a handful of sessions).
 pub const MAX_SESSIONS: usize = 20;
 pub const MAX_DIGRAPHS: usize = 1000;
 
 pub fn verifier_features(stats: &Stats, attempt: &IndexMap<String, f64>) -> Vec<f64> {
+    // Hold times count only once the profile has them, so a caller that starts to send them is not flagged for that.
+    let is_hold = |k: &str| k.chars().count() == 1;
+    let holds = stats.iter().any(|(k, s)| is_hold(k) && s.2 >= MIN_SESSIONS);
+    let attempt: IndexMap<&String, f64> = attempt.iter().filter(|(k, _)| holds || !is_hold(k)).map(|(k, v)| (k, *v)).collect();
     let shared: Vec<(f64, (f64, f64, usize))> = attempt.iter().filter_map(|(k, v)| {
-        stats.get(k).filter(|s| s.2 >= MIN_SESSIONS && *v > 0.0).map(|s| (*v, *s))
+        stats.get(*k).filter(|s| s.2 >= MIN_SESSIONS && *v > 0.0).map(|s| (*v, *s))
     }).collect();
     if shared.len() < MIN_PAIRS || attempt.is_empty() {
         return vec![f64::NAN; VERIFIER_FEATURES.len()];
@@ -201,6 +207,25 @@ mod tests {
         }
         assert_eq!(prof.score(&digraphs(&keys, |i| (90.0 + 15.0 * i as f64) * 1.02))["anomaly"], false);
         assert_eq!(prof.score(&digraphs(&keys, |i| (90.0 + 15.0 * i as f64) * 2.2))["anomaly"], true);
+    }
+
+    #[test]
+    fn hold_times_count_only_once_the_profile_has_them() {
+        let pairs = ["th", "he", "in", "er", "an", "re"];
+        let with_holds = ["th", "he", "in", "er", "an", "re", "t", "h", "e"];
+        let enrolled = |keys: &[&str]| {
+            let mut p = TypingProfile::default();
+            for i in 0..3 {
+                p.enrol(digraphs(keys, |k| 100.0 + 9.0 * k as f64 + i as f64));
+            }
+            p.stats()
+        };
+        let (short, long) = (digraphs(&pairs, |k| 104.0 + 9.0 * k as f64), digraphs(&with_holds, |k| 104.0 + 9.0 * k as f64));
+        let old_profile = enrolled(&pairs);
+        assert_eq!(verifier_features(&old_profile, &long), verifier_features(&old_profile, &short));
+        let shared = |f: Vec<f64>| f[4].exp_m1().round();
+        assert_eq!(shared(verifier_features(&enrolled(&with_holds), &long)), 9.0);
+        assert_eq!(shared(verifier_features(&enrolled(&with_holds), &short)), 6.0);
     }
 
     #[test]

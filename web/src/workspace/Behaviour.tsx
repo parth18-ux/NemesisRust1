@@ -35,7 +35,7 @@ function TypingResult({r, what}: {r: b.TypingResult; what: string}) {
       <dl className="kv"><dt>Score</dt><dd className="mono">{b.score3(r.score)}</dd>
         <dt>Threshold</dt><dd className="mono">{b.na(r.threshold)}</dd></dl>
       <How label="Method and measures"><dl className="kv"><dt>Method</dt><dd>{r.method ?? "n/a"}</dd><dt>Median z</dt><dd className="mono">{b.na(r.median_z)}</dd>
-        <dt>Shared pairs</dt><dd className="mono">{b.na(r.pairs)}</dd>{r.note && <><dt>Note</dt><dd>{r.note}</dd></>}</dl></How>
+        <dt>Shared timings</dt><dd className="mono">{b.na(r.pairs)}</dd>{r.note && <><dt>Note</dt><dd>{r.note}</dd></>}</dl></How>
     </div>
   );
 }
@@ -49,7 +49,7 @@ function RhythmArt({enrolled, shown}: {enrolled: b.Sample[]; shown: Shown[]}) {
   const top = Math.max(200, Math.ceil((R?.max ?? 0) / 100) * 100), n = R?.pairs.length || b.PAIRS.length;
   const x = (i: number) => L + ((i + 0.5) * (W - L - 6)) / n, y = (v: number) => H - foot - (v / top) * (H - foot - 14);
   const path = (l: Array<number | null>) => { let pen = false; return l.map((v, i) => { if (v === null) { pen = false; return ""; } const c = `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; pen = true; return c; }).join(""); };
-  const said = R ? `Typing rhythm over ${n} letter pairs, from 0 to ${top} milliseconds. ${enrolled.length} enrolled sample(s).${shown.map((s, i) => ` ${s.name}: ${R.inside[i][1] ? `${R.inside[i][0]} of ${R.inside[i][1]} pairs inside the enrolled range.` : `${Object.keys(s.sample).length} pairs.`}`).join("")}` : "";
+  const said = R ? `Typing rhythm over ${n} letter pairs, from 0 to ${top} milliseconds. ${enrolled.length} enrolled sample(s).${shown.map((s, i) => ` ${s.name}: ${R.inside[i][1] ? `${R.inside[i][0]} of ${R.inside[i][1]} pairs inside the enrolled range.` : `${b.pairCount(s.sample)} pairs.`}`).join("")}` : "";
   return (
     <figure className="bh-art">
       <svg viewBox={`0 0 ${W} ${H}`} role={R ? "img" : undefined} aria-hidden={!R || undefined} aria-label={R ? said : undefined}>
@@ -76,14 +76,14 @@ function Typing() {
   const [enrolled, setEnrolled] = useState<b.Sample[]>([]), [shown, setShown] = useState<Shown[]>([]);
   const use = (a: string) => { acct.current = a; setAccount(a); setEnrolled([]); setShown([]); };
   const clear = () => { events.current = []; if (box.current) box.current.value = ""; };
-  const live = () => { const sample = b.digraphsOf(events.current); setShown(Object.keys(sample).length ? [{name: "This sample", sample}] : []); };
+  const live = () => { const sample = b.digraphsOf(events.current); setShown(b.pairCount(sample) ? [{name: "This sample", sample}] : []); };
 
   const enrol = async (dg: b.Sample, what: string) => {
     try {
       const r = await api("/v2/behaviour/enrol", {method: "POST", body: {account: acct.current, digraphs: dg}});
       setSessions(r.sessions); setEnrolled((l) => [...l, dg]); setShown([]);
       setStatus(b.enrolStatus(acct.current, r));
-      setOut(<p className="msg ok small">{what}: enrolled ({Object.keys(dg).length} letter pairs).</p>);
+      setOut(<p className="msg ok small">{what}: enrolled ({b.pairCount(dg)} letter pairs).</p>);
       return r;
     } catch (e) { setOut(<Err text={b.failText(e)} />); return null; }
   };
@@ -121,7 +121,8 @@ function Typing() {
         <p className="bh-phrase">{b.PHRASE}</p>
         <label className="field" htmlFor="bh-type">Type here</label>
         <textarea id="bh-type" ref={box} rows={2} autoComplete="off" autoCapitalize="off" spellCheck={false}
-          onKeyDown={(e) => { if (e.key.length === 1) { events.current.push([e.key.toLowerCase(), performance.now()]); live(); } }}
+          onKeyDown={(e) => { if (e.key.length === 1 && !e.repeat) { events.current.push([e.key.toLowerCase(), performance.now()]); live(); } }}
+          onKeyUp={(e) => { const k = events.current.findLast((x) => x[0] === e.key.toLowerCase()); if (k) k[2] ??= performance.now(); }}
           onInput={(e) => { if (!e.currentTarget.value) { events.current = []; live(); } }} />
         <div className="row-btns">
           <button className="btn" id="bh-enrol" type="button" disabled={busy} onClick={onEnrol}>Enrol this sample</button>
@@ -131,7 +132,7 @@ function Typing() {
         </div>
         <progress className="bh-prog" max={b.ENROL_NEEDED} value={Math.min(sessions, b.ENROL_NEEDED)} aria-label={`Enrolment sessions: ${sessions} of ${b.ENROL_NEEDED} needed`} />
         <p className="small muted" id="bh-tstat" role="status">{status}</p>
-        <How label="What is sent"><p>Only key-down times of letters are captured (no text is sent): the browser sends the mean time between each pair of consecutive letters.</p></How>
+        <How label="What is sent"><p>Only the timing of letter keys is captured (no text is sent): the browser sends the mean time between each pair of consecutive letters, and how long each letter key is held down.</p></How>
       </div>
       <div className="bh-see">
         <RhythmArt enrolled={enrolled} shown={shown} />
@@ -343,13 +344,13 @@ function Figures() {
       <div className="grid cols-eq">
         <div>
           <h3>Typing verifier, test people</h3>
-          <p className="small">{t.chosen.v} on {fmt.int(t.people.v)} people not used in training; the live check enrols on the first sentences and tests one or three attempts.</p>
+          <p className="small">{t.chosen.v} on {fmt.int(t.people.v)} people not used in training; each enrolled with 8 sentences and was then tested on one or three.</p>
           <div className="table-wrap"><table id="bh-typing-fig"><caption className="sr">Typing verifier test result by number of sentences typed</caption>
             <thead><tr><th scope="col">Typed</th><th scope="col" className="r">ROC AUC</th><th scope="col" className="r">Equal error</th><th scope="col" className="r">False alarms</th><th scope="col" className="r">Impostors caught</th></tr></thead>
             <tbody>{([["1 sentence", t.one], ["3 sentences", t.three]] as const).map(([n, r]) => <tr key={n}><td>{n} <span className="small muted">({fmt.int(r.attempts.v)} attempts)</span></td>
               <td className="num r">{fmt.dec(r.auc.v, 4)}</td><td className="num r">{fmt.dec(r.eer.v, 4)}</td><td className="num r">{pct(r.falseAlarm.v)}</td><td className="num r">{pct(r.caught.v)}</td></tr>)}</tbody></table></div>
-          <Src facts={[t.chosen, t.people, t.one.auc, t.one.eer, t.one.falseAlarm, t.one.caught, t.three.auc, t.three.caught]} list={BH_SOURCES} />
-          <p className="small muted">Collected on a typing test website ({t.dataset.v}); phone banking typing needs its own pilot data.</p>
+          <Src facts={[t.chosen, t.people, t.one.auc, t.one.eer, t.one.falseAlarm, t.one.caught, t.three.auc, t.three.caught, t.otherDays]} list={BH_SOURCES} />
+          <p className="small muted">Collected in one sitting on a typing test website ({t.dataset.v}). When people came back on other days to type one password, false alarms were {pct(t.otherDays.v)}. Phone banking typing needs its own pilot data.</p>
         </div>
         <div>
           <h3>Account-takeover check in simulation, with behaviour</h3>
