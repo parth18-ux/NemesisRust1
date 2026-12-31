@@ -24,11 +24,13 @@ copy what an incident needs into its post-mortem while it is still there.
 
 ### Run the watcher
 
-`tools/watch.py` checks every server once and exits. It needs Python 3 and nothing else. It only reads: it changes no payment,
-case, model or threshold. Run it on another machine than the servers, or nobody hears about it when that machine stops.
+`rusetect-watch` checks every server once and exits. It is one program file that needs nothing else installed. It only reads: it changes
+no payment, case, model or threshold. Run it on another machine than the servers, or nobody hears about it when that machine stops.
 
-1. Make an API key with the role `viewer` for the watcher (`RUSETECT_ANALYST_KEYS`, section 4).
-2. Write a file `/etc/rusetect/watch.env` that only the watcher's user can read (`chmod 600`):
+1. Build it on the same kind of system that will run it: `cargo build --release -p rusetect-server --bin rusetect-watch`. Copy
+   `target/release/rusetect-watch` to `/usr/local/bin` on the watcher's machine. The container image (`deploy/Dockerfile`) has it too.
+2. Make an API key with the role `viewer` for the watcher (`RUSETECT_ANALYST_KEYS`, section 4).
+3. Write a file `/etc/rusetect/watch.env` that only the watcher's user can read (`chmod 600`):
 
    ```sh
    RUSETECT_WATCH_KEY='<the viewer key>'
@@ -38,31 +40,31 @@ case, model or threshold. Run it on another machine than the servers, or nobody 
 
    Keep the single quotes. Without them the shell cuts an address at `&`.
 
-3. Make a directory for its state that this user can write to, for example `/var/lib/rusetect`.
-4. Run it once by hand. Give the address of every instance, with `https` unless the server is on the same machine, because the key
+4. Make a directory for its state that this user can write to, for example `/var/lib/rusetect`.
+5. Run it once by hand. Give the address of every instance, with `https` unless the server is on the same machine, because the key
    goes with each request:
 
    ```sh
    set -a; . /etc/rusetect/watch.env; set +a
-   python3 -I tools/watch.py https://server-a https://server-b --state /var/lib/rusetect/watch.json; echo "exit code $?"
+   rusetect-watch https://server-a https://server-b --state /var/lib/rusetect/watch.json; echo "exit code $?"
    ```
 
-5. No output and `exit code 0` mean that all is well. Now let cron run it every minute, with the real folder of the repository:
+6. No output and `exit code 0` mean that all is well. Now let cron run it every minute:
 
    ```
-   * * * * * set -a; . /etc/rusetect/watch.env; flock -n /var/lib/rusetect/watch.lock python3 -I /opt/rusetect/tools/watch.py https://server-a https://server-b --state /var/lib/rusetect/watch.json >> /var/lib/rusetect/watch.log 2>&1
+   * * * * * set -a; . /etc/rusetect/watch.env; flock -n /var/lib/rusetect/watch.lock /usr/local/bin/rusetect-watch https://server-a https://server-b --state /var/lib/rusetect/watch.json >> /var/lib/rusetect/watch.log 2>&1
    ```
 
    `flock` skips a run while the last one still works. A run takes 20 seconds at most for each server that hangs, and 10 for the
    message, so with more than two servers use a longer interval.
 
    A systemd timer or a monitoring product works too: it needs only the exit code, `0` ok, `1` warn, `2` alert.
-6. Test the way to a person: stop a test server, wait for the message, start the server again and wait for the message "ok".
+7. Test the way to a person: stop a test server, wait for the message, start the server again and wait for the message "ok".
 
 Each finding is one JSON line. `problem` says what is wrong, `server` says where, and `runbook` names the section to open here.
 
 - A finding that a short, normal event can cause only warns at first. It counts in full when it was there in `needed` runs in a row,
-  and only then a message goes out. `RULES` in `tools/watch.py` has the number for each finding and the reason.
+  and only then a message goes out. `RULES` in `crates/rusetect-server/src/bin/watch.rs` has the number for each finding and the reason.
 - After a planned deployment, save `/api/health` of a server that you checked: `curl -sS https://server-a/api/health > good.json`. With
   `--expected good.json` the watcher compares `commit` and `models_sha256` with that file. Without it, it compares the servers with each
   other, and cannot see that all of them are wrong. Save the file again at the next deployment.
@@ -82,6 +84,9 @@ What it does not see:
 
 `tools/monitoring_drill.py` makes real faults on local servers and checks that the watcher names each one, is silent after the repair
 and is silent with normal traffic. Result: [monitoring_drill.json](../results/monitoring_drill.json).
+
+`tools/watch.py` is the earlier Python version. It takes the same arguments, prints the same findings and reads the same state file, so
+a machine can change from one to the other at any time. Only the words in brackets after `no answer` and in `the watcher itself failed` differ.
 
 ### A server does not answer
 

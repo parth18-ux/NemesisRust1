@@ -23,6 +23,10 @@ path = "src/bin/worker.rs"
 name = "rusetect-replay"
 path = "src/bin/replay.rs"
 
+[[bin]]
+name = "rusetect-watch"
+path = "src/bin/watch.rs"
+
 [dependencies]
 rusetect = { path = "../rusetect" }
 rusetect-ai = { path = "../rusetect-ai" }

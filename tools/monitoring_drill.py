@@ -1,6 +1,6 @@
-"""Monitoring drill (roadmap ML-05, P-05, G-01, G-02): does tools/watch.py report real faults, and nothing else?
+"""Monitoring drill (roadmap ML-05, P-05, G-01, G-02): does rusetect-watch report real faults, and nothing else?
 
-    VERCEL_GIT_COMMIT_SHA=$(git rev-parse HEAD) cargo build --release -p rusetect-server --bin rusetect-server
+    VERCEL_GIT_COMMIT_SHA=$(git rev-parse HEAD) cargo build --release -p rusetect-server --bin rusetect-server --bin rusetect-watch
     python3 -B tools/monitoring_drill.py
 
 Two release servers share one local Redis. The watcher runs as an operator runs it, once every INTERVAL seconds.
@@ -27,7 +27,6 @@ from pathlib import Path
 import platform
 import random
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -36,10 +35,10 @@ from model_rollback_rehearsal import activate, make_release, make_root
 from pilot_rehearsal import ROOT, fixture, get, sender
 from recovery_rehearsal import WEBHOOK, act, check, secrets_for_run
 from standalone_restore import app, call, check_profile, free_port, redis, redis_version, require, rust_profile, store
-import watch
 
 OUT = Path(ROOT) / "results" / "monitoring_drill.json"
 BINARY = Path(ROOT) / "target/release/rusetect-server"
+WATCHER = Path(ROOT) / "target/release/rusetect-watch"
 INTERVAL = 1  # seconds between two runs of the watcher; an operator uses a minute
 REFERENCE, NORMAL, WINDOW, SLICE = 8000, 16000, 4000, 400
 HEADS = "restore:audit:heads"
@@ -98,7 +97,7 @@ class Drill:
 
     def watch(self, *arguments, state="watch.json"):
         """One run of the watcher: (exit code, findings)."""
-        r = subprocess.run([sys.executable, "-I", f"{ROOT}/tools/watch.py", *(arguments or self.base.values()), "--state", str(self.d / state)],
+        r = subprocess.run([WATCHER, *(arguments or self.base.values()), "--state", str(self.d / state)],
                            env={"PATH": os.environ["PATH"], "RUSETECT_WATCH_KEY": self.people["viewer"]}, capture_output=True, text=True)
         require(r.returncode in (0, 1, 2) and not r.stderr, f"the watcher failed: {r.stderr[-400:]}")
         require(self.people["viewer"] not in r.stdout, "the watcher printed its key")
@@ -151,7 +150,7 @@ class Drill:
         self.faults[name] = {
             "fault_to_alert_s": round(placed + seconds, 1), "runs_to_alert": len(codes), "exit_codes": codes, "repair_to_ok_s": back, "runs_to_ok": len(again),
             "findings": [{"check": f["check"], "server": self.short(f["server"]), "problem": self.short(f["problem"]),
-                          "runbook": f["runbook"], "alert_after_runs": first(f)} for f in full]}
+                          "runbook": f["runbook"], "needed": f["needed"], "alert_after_runs": first(f)} for f in full]}
         return self.faults[name]
 
     def run(self):
@@ -279,10 +278,9 @@ def main():
             "the watcher ran every watcher_interval_s; with a longer interval the time to an alert grows, the number of runs does not",
             "the drift reference was measured on earlier payments of the same synthetic mix and the drift window is far below the default: this shows that the alarm works, not how fast real drift is found",
             "fault_to_alert_s counts from the start of the fault: with the 3 s the drill leaves a dead Redis alone, and with the restart of a server on another model file; repair_to_ok_s counts from the end of the repair",
-            "messages (RUSETECT_WATCH_URL) are not part of this drill; tools/test_watch.py sends them to a local receiver without TLS. No person was in the loop",
+            "messages (RUSETECT_WATCH_URL) are not part of this drill; the unit tests of the watcher check when one is sent. No person was in the loop",
         ],
         "watcher_interval_s": INTERVAL, "drift_window": WINDOW, "drift_reference_payments": REFERENCE,
-        "runs_needed_before_an_alert": {name: needed for name, (_, needed, _) in watch.RULES.items()},
         "normal_traffic": drill.normal, "faults": drill.faults, "checks": drill.rows,
     }, indent=1) + "\n")
     print("passed" if not failed else f"{len(failed)} checks failed", OUT)
