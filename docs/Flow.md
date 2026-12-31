@@ -1,7 +1,6 @@
 # Execution flow
 
-How a request moves through RuseTect, which function calls which, and what changed in the November 2026 review
-session. Paths are relative to the repository root.
+How a request moves through RuseTect, which function calls which. Paths are relative to the repository root.
 
 ## Entry points
 
@@ -47,7 +46,7 @@ rate_limit (middleware)                       per-client count of 10 s, here and
          │   ├─ vec(f)                        feature vector in model order
          │   ├─ L1 XGBoost gate               below l1_threshold: exit with risk = L1 score
          │   ├─ else L2 = (XGBoost + LightGBM) / 2
-         │   └─ finish_risk                   (new this session)
+         │   └─ finish_risk
          │       ├─ pair window               noisy-OR of this payer→payee pair's cascade risks over 24 h
          │       ├─ Hardening::risk           max(iso_served(cascade or pair risk), iso_free(format-free XGBoost))
          │       ├─ band_for_risk             verify / hold / block on the hardened thresholds (thresholds())
@@ -86,27 +85,9 @@ it survives worker restarts; `tests/scale.rs` checks worker decisions equal the 
 raw dataset ──converter (research/card_convert.py, samld_convert.py)──▶ AMLworld-layout CSV
           ──research_dump (Rust engine, optional genuine-row sampling)──▶ research/out or scratch *.csv.gz (+ .json totals)
           ──research/*.py evaluation──▶ research/out/*.json
-          ──research/build_report.py──▶ service/static/research.html, docs/MODEL_CARD.md
+          ──research/build_report.py──▶ docs/research/research_review.html, docs/MODEL_CARD.md
           ──research/make_pdf.js──▶ docs/research/*.pdf
 ```
 
 Adoption scripts write served model files only when their pre-registered rule passes:
 `hardened_eval.py` and `pooled_hardening.py` write `service/models/hardening.json` and `hardening_xgb.json`.
-
-## What changed in this session
-
-| Area | File | Change |
-|---|---|---|
-| Config | `crates/rusetect-server/src/lib.rs` | `missing_production_secrets` and `check_config`: fail closed without keys or `RUSETECT_DEMO=1` |
-| Capacity | `crates/rusetect-server/src/lib.rs` | `MAX_ACCOUNTS` check in `score_with_context`; `Engine::knows` |
-| Health | `crates/rusetect-server/src/lib.rs` | `hardened` flag; hardening files embedded in `ASSETS` |
-| Scoring | `crates/rusetect/src/engine.rs` | `Hardening`, `interp`, `thresholds`, `finish_risk` (pair window and hardening), `cascade_reasons`, `free_reasons`; SHAP only for flagged payments |
-| Speed | `crates/rusetect/src/models/xgb.rs` | TreeSHAP sums into one buffer per thread |
-| Workers | `crates/rusetect-server/src/scale/worker.rs` | hardened risk and thresholds |
-| Research harness | `crates/rusetect/examples/research_dump.rs` | streaming, gzip output, 13 extra indicators, genuine-row sampling with `.json` totals |
-| Benchmarks | `crates/rusetect/examples/score_bench.rs` | end-to-end scoring speed |
-| Validation | `crates/rusetect-server/src/inputs.rs`, `validate.rs` | required `payment_format`; format and currency lists (earlier in the session) |
-| Tests | `crates/rusetect-server/tests/api.rs` | fail-closed config, hardened risk ignores format, pair risk adds up, validation lists |
-| Research | `research/*.py` | full HI-Small, transfer, unified training, other datasets, hardening, pooled hardening, structuring, evasion suite |
-| Docs | `docs/MODEL_CARD.md`, `docs/PILOT.md`, `docs/decision.md`, `docs/Flow.md`, README | generated or new |
-| Deploy | `deploy/docker-compose.yml`, `run_local.ps1`, Vercel env `RUSETECT_DEMO=1` | mode chosen by the operator: compose passes `RUSETECT_DEMO` and the keys through from the shell; `run_local.ps1` defaults to demo only when neither `RUSETECT_DEMO` nor `RUSETECT_ANALYST_KEYS` is set |

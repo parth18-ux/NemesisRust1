@@ -28,4 +28,3 @@ chrono.workspace = true
 flate2.workspace = true
 csv.workspace = true
 anyhow.workspace = true
-thiserror.workspace = true

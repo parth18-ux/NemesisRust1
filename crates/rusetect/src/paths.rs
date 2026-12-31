@@ -33,6 +33,3 @@ pub fn repo_root() -> PathBuf {
 pub fn models_dir() -> PathBuf {
     repo_root().join("service").join("models")
 }
-pub fn static_dir() -> PathBuf {
-    repo_root().join("service").join("static")
-}

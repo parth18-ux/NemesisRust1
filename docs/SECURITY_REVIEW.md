@@ -1,7 +1,7 @@
 # Security review
 
 A code review of the RuseTect server (`crates/rusetect-server`), the core library (`crates/rusetect`) and the website
-(`service/static`), done on branch `ccr-a05856fa-mavodd` after the step 1 webhook changes. It complements
+(`service/static`), done after the step 1 webhook changes. It complements
 `docs/THREAT_MODEL.md` (STRIDE, per component) and does not replace it. **This is an internal review by the team that
 wrote the code: there has been no external penetration test.** Every defect called fixed below has a test that fails
 without the fix.

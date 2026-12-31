@@ -1,6 +1,6 @@
 # Outreach kit
 
-A template email and a checklist for the user to adapt. **This is not legal advice.** Have a lawyer qualified in
+A template email and a checklist to adapt. **This is not legal advice.** Have a lawyer qualified in
 Indian law review any NDA, data terms or DPDP Act position before signing or receiving data.
 
 ## Email template
