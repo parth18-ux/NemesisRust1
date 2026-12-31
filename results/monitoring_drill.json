@@ -2,7 +2,7 @@
  "script": "tools/monitoring_drill.py",
  "pass": true,
  "failed_checks": [],
- "commit": "0e1414e0b4806e649c931e839a026f62502f1c69",
+ "commit": "05eb7b8c2af88d6490ba534eb9c2627e0b5bdc67",
  "uncommitted_changes": false,
  "machine": {
   "system": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
@@ -29,7 +29,7 @@
  },
  "faults": {
   "drift on one server": {
-   "fault_to_alert_s": 13.9,
+   "fault_to_alert_s": 14.0,
    "runs_to_alert": 8,
    "exit_codes": [
     0,
@@ -41,7 +41,7 @@
     1,
     2
    ],
-   "repair_to_ok_s": 10.1,
+   "repair_to_ok_s": 10.6,
    "runs_to_ok": 6,
    "findings": [
     {
@@ -106,7 +106,7 @@
    ]
   },
   "a model file differs on one server": {
-   "fault_to_alert_s": 2.8,
+   "fault_to_alert_s": 2.7,
    "runs_to_alert": 3,
    "exit_codes": [
     1,
