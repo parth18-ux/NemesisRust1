@@ -15,23 +15,28 @@ export const pillOf = (d: string) => DECISION_PILL[d] ?? "p-info";
 export const failText = (e: unknown) =>
   e instanceof ApiError ? (e.status === 422 ? `Refused as invalid input (${e.detail})` : e.explain) : String((e as Error)?.message ?? e);
 
-// ---- keystroke timing: key-down to key-down latency (ms) of consecutive letters, averaged per letter pair
+// ---- keystroke timing (ms): key-down to key-down of consecutive letters, averaged per letter pair ("th"), and how long each
+// letter key is held down, averaged per letter ("t")
 
-export type KeyEvent = [key: string, t: number];
+export type KeyEvent = [key: string, down: number, up?: number];
+const letter = (k: string) => /^[a-z]$/.test(k);
+/** The letter pairs of a sample, without the hold times. */
+export const pairCount = (d: Record<string, number>) => Object.keys(d).filter((k) => k.length === 2).length;
 
 export function digraphsOf(events: KeyEvent[]): Record<string, number> {
   const acc: Record<string, number[]> = {};
-  for (let i = 1; i < events.length; i++) {
-    const [a, ta] = events[i - 1], [b, tb] = events[i], dt = tb - ta;
-    if (!/^[a-z]$/.test(a) || !/^[a-z]$/.test(b) || dt <= 20 || dt >= 1500) continue;
-    (acc[a + b] ||= []).push(dt);
-  }
+  const add = (k: string, dt: number) => { if (dt > 20 && dt < 1500) (acc[k] ||= []).push(dt); };
+  events.forEach(([b, down, up], i) => {
+    if (!letter(b)) return;
+    if (up !== undefined) add(b, up - down);
+    if (i && letter(events[i - 1][0])) add(events[i - 1][0] + b, down - events[i - 1][1]);
+  });
   return Object.fromEntries(Object.entries(acc).map(([k, v]) => [k, Math.round(v.reduce((x, y) => x + y, 0) / v.length)]));
 }
 
 /** The digraphs to send, or the message to show when too few letter pairs were captured. */
 export function typedSample(events: KeyEvent[]): {digraphs: Record<string, number>} | {error: string} {
-  const digraphs = digraphsOf(events), n = Object.keys(digraphs).length;
+  const digraphs = digraphsOf(events), n = pairCount(digraphs);
   return n < MIN_PAIRS ? {error: `Type the sentence first: ${n} letter pairs captured, at least ${MIN_PAIRS} are needed.`} : {digraphs};
 }
 

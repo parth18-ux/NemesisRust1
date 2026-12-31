@@ -6,7 +6,8 @@ Why. On the CMU password data a model trained on CMU did not beat the served one
 (research/out/cmu_eval.json, exploratory). CMU is 51 people and one password, so this asks again on free text.
 
 DESIGN (committed before the script first read the data; later changes are recorded at the end).
-Data. Aalto 136M Keystrokes (Dhakal, Feit, Kristensson and Oulasvirta, CHI 2018), non-commercial use with attribution.
+Data. Aalto 136M Keystrokes (Dhakal, Feit, Kristensson and Oulasvirta, CHI 2018), non-commercial use with attribution. Keystrokes.zip,
+SHA-256 5fb217e0e1273017a6789c5c7ebcc00eed624f2f6426c284da2077a88e270420.
 People. The 8,000 people of results/aalto_eval.json are left out, its spent test people among them: they are the first
 8,000 of the file list after random.Random(0).shuffle, which gives back that run's 7,169 usable people exactly. From the
 rest, in random order (seed 1): 4,000 to train, 2,000 to choose, 4,000 to test. Only people with 14 usable sentences count.

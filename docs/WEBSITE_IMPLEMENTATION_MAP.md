@@ -141,10 +141,10 @@ Alerts, evidence, STR, cases and audit also need a key of any role (`require_rea
 
 - **Source**: `R/behaviour.rs` (typing verifier), `R/session_signals.rs`, `R/pramaan.rs`, `R/intervention.rs`
   (duress vault and interventions), `R/mouse_dynamics.rs` + `R/extra_trees.rs` (not served).
-- **Models**: `typing_verifier.json` (LightGBM, "Aalto 136M Keystrokes, 2,867 random participants", threshold rule "5%
-  false alarms on genuine 1-sentence attempts of validation participants"); `auth_xgb.json` + `auth_config.json`
+- **Models**: `typing_verifier.json` (LightGBM, "Aalto 136M Keystrokes, 4,000 random participants, with and without key hold times",
+  threshold at 5% false alarms on genuine 1-sentence attempts of validation participants); `auth_xgb.json` + `auth_config.json`
   (PRAMAAN, `version: auth-sim-s7`, trained on "ml.auth.sim (synthetic) + HMOG touch").
-- **Endpoints**: `POST /v2/behaviour/enrol` and `/v2/behaviour/check` (`account`, `digraphs{pair: ms}`);
+- **Endpoints**: `POST /v2/behaviour/enrol` and `/v2/behaviour/check` (`account`, `digraphs{pair or letter: ms}`);
   `POST /v2/identity/check` (`device_hash`, `enrolled_device_hashes`, `sim_swap_hours`); `POST /v2/authenticate`
   (`user_id`, `ts`, optional `device`, `network`, `behaviour`, `transaction`) -> allow/challenge/block with reasons in
   English and Hindi and tree-SHAP signals; `POST /v2/challenge/verify` (`decision_id`, `passed`);

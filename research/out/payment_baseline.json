@@ -533,15 +533,54 @@
       "source": "Aalto 136M Keystrokes, https://userinterfaces.aalto.fi/136Mkeystrokes/",
       "labels": "who typed the sentence (real)",
       "licence": "non-commercial use with attribution (docs/SESSION_AND_NETWORK.md)",
-      "split": "by person into train, validation and test (docs/SESSION_AND_NETWORK.md)",
-      "hashes": "not recorded",
+      "split": "by person into train, validation and test (docs/SESSION_AND_NETWORK.md); typing_holds_eval.py leaves out the people of the first run",
+      "hashes": {
+        "Keystrokes.zip": {
+          "sha256": "5fb217e0e1273017a6789c5c7ebcc00eed624f2f6426c284da2077a88e270420",
+          "evidence": "research/typing_holds_eval.py"
+        }
+      },
       "label_maturity": "Known when the sentence is typed.",
       "time_ordered": false,
       "accounts_disjoint": true,
       "accessed": {
-        "train": "results/aalto_eval.json",
-        "validation": "results/aalto_eval.json",
-        "test": "results/aalto_eval.json"
+        "train": "results/aalto_eval.json; research/out/typing_holds_eval.json",
+        "validation": "results/aalto_eval.json; research/out/typing_holds_eval.json",
+        "test": "results/aalto_eval.json; research/out/typing_holds_eval.json"
+      }
+    },
+    "cmu_keystrokes": {
+      "source": "CMU Keystroke Dynamics Benchmark (Killourhy and Maxion, DSN 2009), the authors' copy on Kaggle, carnegiecylab/keystroke-dynamics-benchmark-data-set",
+      "labels": "who typed the password (real)",
+      "licence": "no separate licence for the data file: \"freely available for use\" on a page licensed CC BY-ND 2.0 (https://roymaxion.github.io/projects/keystroke-benchmark/benchmark-data-set.html, read 2026-12-31)",
+      "split": "five folds by person",
+      "hashes": {
+        "DSL-StrongPasswordData.csv": {
+          "sha256": "b11d23538b1865fa6ecf4e8b78567caa312e9c1027604bb022fcc6ad7eaa7a33",
+          "evidence": "research/out/cmu_eval.json"
+        }
+      },
+      "label_maturity": "Known when the password is typed.",
+      "time_ordered": false,
+      "accounts_disjoint": true,
+      "accessed": {
+        "train": "research/out/cmu_eval.json; research/out/typing_holds_eval.json",
+        "validation": "research/out/typing_holds_eval.json",
+        "test": "research/out/cmu_eval.json"
+      }
+    },
+    "hmog": {
+      "source": "HMOG (Sitova et al., IEEE TIFS 2016), https://hmog-dataset.github.io/hmog/",
+      "labels": "who held the phone (real)",
+      "licence": "non-commercial research only, no redistribution (terms on the source page, read 2026-12-31); nothing trained on our copy is served",
+      "split": "five folds by person",
+      "hashes": "not recorded",
+      "label_maturity": "Known when the session is recorded.",
+      "time_ordered": true,
+      "accounts_disjoint": true,
+      "accessed": {
+        "train": "research/out/hmog_eval.json",
+        "test": "research/out/hmog_eval.json"
       }
     },
     "balabit_mouse": {
@@ -743,7 +782,7 @@
     "pramaan_sessions": {
       "source": "PRAMAAN login simulator and HMOG touch data, used by its authors to train service/models/auth_xgb.json",
       "labels": "simulated attacks",
-      "licence": "MIT for PRAMAAN; HMOG not recorded (service/models/auth_config.json)",
+      "licence": "MIT for PRAMAAN; HMOG allows non-commercial research only (https://hmog-dataset.github.io/hmog/, read 2026-12-31), so commercial use of auth_xgb.json is an open question",
       "split": "not recorded",
       "hashes": "not recorded",
       "label_maturity": "not recorded",
