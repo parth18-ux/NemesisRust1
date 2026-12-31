@@ -1,8 +1,8 @@
-"""Shadow-pilot rehearsal: run the server locally in memory mode, send a fixture stream through tools/pilot_sender.py,
+"""Shadow-pilot rehearsal: run the server locally in memory mode, send a fixture stream through `rusetect-pilot send`,
 check alerts, ledger, live feed and drift, re-send everything to check idempotency, then run the fixed-budget evaluators
-(tools/pilot_freeze_policy.py, pilot_evaluate.py, pilot_queue.py) on the replay log, and record what was measured.
+(`rusetect-pilot freeze-policy`, `evaluate`, `queue`) on the replay log, and record what was measured.
 
-    cargo build --release -p rusetect-server --bin rusetect-server
+    cargo build --release -p rusetect-server --bin rusetect-server --bin rusetect-pilot
     python3 -I tools/pilot_rehearsal.py [--n 0] [--reviews-per-day 50]
 
 Fixture: the first N payments (0: all) of service/models/demo_stream.csv.gz (IBM AMLworld HI-Small, synthetic), in
@@ -18,6 +18,7 @@ import argparse, base64, csv, gzip, json, bisect, datetime as dt, os, re, secret
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "target", "release", "rusetect-server")
+PILOT = os.path.join(ROOT, "target", "release", "rusetect-pilot")
 OUT = os.path.join(ROOT, "results", "pilot_rehearsal.json")
 DOC = os.path.join(ROOT, "docs", "PILOT_REHEARSAL.md")
 RATES = json.load(open(os.path.join(ROOT, "service", "models", "cascade_config.json")))["usd_rates"]
@@ -45,7 +46,7 @@ def fixture(n, path):
 
 
 def tool(name, *args):
-    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", name), *map(str, args)], capture_output=True, text=True)
+    r = subprocess.run([PILOT, name, *map(str, args)], capture_output=True, text=True)
     return json.loads(r.stdout) if r.returncode == 0 else {"_failed": r.returncode, "_stderr": r.stderr.strip()[-400:]}
 
 
@@ -72,7 +73,7 @@ def fixed_budget(rows, log, d, budget):
     days = sorted({t.date() for _, t, *_ in rows})
     val_end, end = days[0] + dt.timedelta(days=3), days[-1] + dt.timedelta(days=1)
     as_of = f"{end + dt.timedelta(days=7)}T00:00:00Z"
-    policy = tool("pilot_freeze_policy.py", files["payments"], "--start", days[0], "--end", val_end,
+    policy = tool("freeze-policy", files["payments"], "--start", days[0], "--end", val_end,
                   "--reviews-per-day", budget, "--random-seed", 41)
     pol = os.path.join(d, "policy.json")
     json.dump(policy, open(pol, "w"))
@@ -83,8 +84,8 @@ def fixed_budget(rows, log, d, budget):
                   "review_group": "payer bank:account", "case": "payee bank:account of each labelled payment",
                   "velocity": "payer's payments in the trailing 24 h"},
         "policy": policy,
-        "ranking": tool("pilot_evaluate.py", log, files["incumbent"], files["outcomes"], *window),
-        "queue": tool("pilot_queue.py", files["payments"], files["outcomes"], pol, *window),
+        "ranking": tool("evaluate", log, files["incumbent"], files["outcomes"], *window),
+        "queue": tool("queue", files["payments"], files["outcomes"], pol, *window),
     }
 
 
@@ -114,8 +115,7 @@ def pct(xs, q):
 
 
 def sender(file, url, env, log):
-    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "pilot_sender.py"), file, "--url", url,
-                        "--rate", "0", "--log", log], env=env, capture_output=True, text=True, check=True)
+    r = subprocess.run([PILOT, "send", file, "--url", url, "--rate", "0", "--log", log], env=env, capture_output=True, text=True, check=True)
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
@@ -124,8 +124,8 @@ def main():
     ap.add_argument("--n", type=int, default=0, help="payments to send; 0 sends the whole stream")
     ap.add_argument("--reviews-per-day", type=int, default=50)
     a = ap.parse_args()
-    if not os.path.exists(BIN):
-        sys.exit("build first: cargo build --release -p rusetect-server --bin rusetect-server")
+    if not (os.path.exists(BIN) and os.path.exists(PILOT)):
+        sys.exit("build first: cargo build --release -p rusetect-server --bin rusetect-server --bin rusetect-pilot")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -174,7 +174,7 @@ def main():
     ok = [r for r in rows if r.get("status") == 200]
     res = {
         "what": "Shadow-pilot rehearsal: rusetect-server in memory mode with analyst keys and throwaway secrets, "
-                "fixture sent through tools/pilot_sender.py, then sent again to check idempotency",
+                "fixture sent through rusetect-pilot, then sent again to check idempotency",
         "script": "tools/pilot_rehearsal.py",
         "fixture": f"{f'first {a.n}' if a.n else 'all'} payments ({n_fixture}) of service/models/demo_stream.csv.gz (IBM AMLworld "
                    "HI-Small, synthetic), time order, each clock hour re-dated to its own UTC day, engine started with no account history",
@@ -209,7 +209,7 @@ def budget_rows(b):
     out = [f"| fixed-budget setup | validation {su['validation_utc'][0]} to {su['validation_utc'][1]}, holdout {su['holdout_utc'][0]} to "
            f"{su['holdout_utc'][1]} (UTC, end exclusive), {su['reviews_per_utc_day']} reviews per UTC day; incumbent stand-in: "
            f"{su['incumbent_stand_in']} |"]
-    for name, rep in (("frozen policy", pol), ("ranking (`pilot_evaluate.py`)", rk), ("queue (`pilot_queue.py`)", q)):
+    for name, rep in (("frozen policy", pol), ("ranking (`rusetect-pilot evaluate`)", rk), ("queue (`rusetect-pilot queue`)", q)):
         if "_failed" in rep:
             out.append(f"| {name} | failed (exit {rep['_failed']}): {rep['_stderr'].splitlines()[-1] if rep['_stderr'] else ''} |")
     if "_failed" not in pol:

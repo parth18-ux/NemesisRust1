@@ -2,13 +2,14 @@
 
 An end-to-end rehearsal of [PILOT_ONBOARDING.md](PILOT_ONBOARDING.md) on one machine, on **synthetic data only**: the
 server in memory mode with analyst keys and throwaway secrets, the whole demo stream sent through the signed webhook by
-`tools/pilot_sender.py`, sent again to check idempotency, then the fixed-budget evaluators of [PILOT.md](PILOT.md)
-(`tools/pilot_freeze_policy.py`, `tools/pilot_evaluate.py`, `tools/pilot_queue.py`) run on the replay log. It checks
+`rusetect-pilot send`, sent again to check idempotency, then the fixed-budget evaluators of [PILOT.md](PILOT.md)
+(`rusetect-pilot freeze-policy`, `evaluate` and `queue`) run on the replay log. It checks
 the plumbing a partner will use. It says nothing about accuracy on a bank's real payments, which is unverified.
 
-Rerun: `cargo build --release -p rusetect-server --bin rusetect-server && python3 -I tools/pilot_rehearsal.py`. The
+Rerun: `cargo build --release -p rusetect-server --bin rusetect-server --bin rusetect-pilot && python3 -I tools/pilot_rehearsal.py`. The
 table is generated from [results/pilot_rehearsal.json](../results/pilot_rehearsal.json); the script's docstring
-gives the fixture and label definitions.
+gives the fixture and label definitions. The run below used the earlier Python versions of these programs (`tools/pilot_*.py`),
+which give the same results on the same files.
 
 ## Measured
 

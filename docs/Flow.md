@@ -10,6 +10,8 @@ How a request moves through RuseTect, which function calls which. Paths are rela
 | Vercel function | `api/rusetect.rs` | `main()` | the same API as one serverless function (`vercel.json` routes every path to it) |
 | `rusetect-worker` | `crates/rusetect-server/src/bin/worker.rs` | `main()` → `scale::worker::run` | scoring one Redis stream partition |
 | `rusetect-replay` | `crates/rusetect-server/src/bin/replay.rs` | `main()` → `scale::producer::publish` | streaming a payments CSV into Redis |
+| `rusetect-watch` | `crates/rusetect-server/src/bin/watch.rs` | `main()` → `run` | one check of the running servers, for cron ([RUNBOOK.md](RUNBOOK.md) section 0) |
+| `rusetect-pilot` | `crates/rusetect-server/src/bin/pilot/` | `main()` → `send::main`, `budget::*_main` | what a bank runs in a pilot: sender and fixed-budget comparisons ([PILOT.md](PILOT.md)) |
 | `research_dump` | `crates/rusetect/examples/research_dump.rs` | `main()` | research: streams any dataset through the engine features and models, writes CSV |
 | `score_bench`, `profile`, `parity_dump`, `text_dump` | `crates/rusetect/examples/` | `main()` | speed and Python parity checks |
 | Research scripts | `research/*.py` | `main()` | evaluations; each writes `research/out/<name>.json` |

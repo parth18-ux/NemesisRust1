@@ -109,22 +109,26 @@ or the durable store unreachable) commits nothing and carries `Retry-After` in s
 exponential backoff and full jitter on top. Do not retry other `4xx` (`401` signature or clock, `422` invalid field):
 fix the record. After the last attempt keep the event in your own queue and alert ([live.md](live.md) section 4).
 
-## 4. The pilot sender (`tools/pilot_sender.py`)
+## 4. The pilot sender (`rusetect-pilot send`)
 
-A standard-library Python script that reads a CSV or JSON-lines file of webhook bodies and signs and posts each one,
-with a rate limit, the retry rules above and a per-event result log. It reads the secret from an environment variable
+`rusetect-pilot` is one program file. The build in section 2 leaves it in `target/release/`; copy it to a folder on the PATH such as
+`/usr/local/bin` of the machine that sends. The container image has it too. For `https` its system needs root
+certificates (package `ca-certificates`). Its command `send` reads a CSV or JSON-lines file of webhook bodies and signs and posts each
+one, with a rate limit, the retry rules above and a per-event result log. It reads the secret from an environment variable
 and never prints it.
 
 ```sh
-python3 -I tools/pilot_sender.py --self-test        # offline check against a stub server
 export RUSETECT_WEBHOOK_SECRET=...                  # from your secret store, not typed into history
-python3 -I tools/pilot_sender.py history.jsonl --url https://rusetect.internal.example/api/v2/events/payment \
+rusetect-pilot send history.jsonl --url https://rusetect.internal.example/api/v2/events/payment \
   --rate 50 --log sent.jsonl
 ```
 
 It prints a JSON summary (`sent`, `accepted`, `replayed`, `failed`, `retried`, counts by action and by failure code).
-`sent.jsonl` has one line per event: `event_id`, HTTP status, attempts, action, band, risk, payment timestamp, alert id and latency. A re-run of
-the same file is safe: every event already committed comes back as `replayed`.
+`sent.jsonl` has one line per event: `event_id`, HTTP status, attempts, action, band, risk, payment timestamp, alert id
+and latency. A re-run of the same file is safe: every event already committed comes back as `replayed`. In a CSV file
+each line is one payment with every column of the header, and no field holds a line break. A record that cannot be read
+stops the run with its line number, and the log then holds the events before it. `rusetect-pilot --help` lists every
+option. `tools/pilot_sender.py` is the earlier Python version: it sends the same bytes and writes the same log.
 
 **Replaying history in shadow mode.** Export at least three months before the pilot window as one file sorted by
 `timestamp`, start a fresh server (a fresh Redis database if you use one) with the build and model version you will
@@ -238,7 +242,7 @@ data by `tools/pilot_rehearsal.py`. What was measured, what worked and what brok
 | An alert queue for anything above `allow`, with evidence packs and STR drafts (recommendations only) | `/app#/alerts`, `GET /api/v2/alerts`; [API.md](API.md) | at once |
 | A hash-chained, signed decision ledger | `GET /api/v2/audit` (`chain_valid`) | at once |
 | Pilot health: drift, flagged decisions per day, latency | `/app#/pilot` (section 8) | daily |
-| Fixed-budget comparison with your current system: confirmed-case recall and yield at the same daily review budget, cases found by one side only, minutes to first review | `tools/pilot_evaluate.py`, `tools/pilot_queue.py` ([PILOT.md](PILOT.md)) | weekly as labels arrive, and at the read-out |
+| Fixed-budget comparison with your current system: confirmed-case recall and yield at the same daily review budget, cases found by one side only, minutes to first review | `rusetect-pilot evaluate`, `rusetect-pilot queue` ([PILOT.md](PILOT.md)) | weekly as labels arrive, and at the read-out |
 | The read-out: adopt, retrain on your data under the same rule, or stop | [PILOT_PROPOSAL.md](PILOT_PROPOSAL.md) | week 9 |
 
 None of it changes a payment. The comparison is only as good as the outcome labels and their dates; unconfirmed
@@ -253,7 +257,7 @@ the engineer's checklist for each week.
 |---|---|---|---|
 | 0 | NDA and data terms; security review of [THREAT_MODEL.md](THREAT_MODEL.md); pick the channel and agree the rail and currency mapping (section 7) | answer the review; write down the mapping | mapping and review signed off |
 | 1 | host, secrets and keys (sections 2 and 6); export history; rebuild the drift reference (section 9) | build check, one signed test event (section 3) | `/api/health` ready with `configured keys`; test event in `/api/v2/live` |
-| 2 | replay history with `--log replay.jsonl` (section 4); fix the daily review budget, holdout dates and label snapshot | freeze the success rule and the queue policy (`tools/pilot_freeze_policy.py`) before any label is joined | replay `failed` is 0; policy file and rule frozen and signed |
+| 2 | replay history with `--log replay.jsonl` (section 4); fix the daily review budget, holdout dates and label snapshot | freeze the success rule and the queue policy (`rusetect-pilot freeze-policy`) before any label is joined | replay `failed` is 0; policy file and rule frozen and signed |
 | 3 | switch the sender to the live copy of the channel | watch pilot health daily (section 8); runbook on any signal ([RUNBOOK.md](RUNBOOK.md)) | a full UTC day scored with no sender failures |
 | 4 to 7 | send confirmed outcomes weekly with the date each was known | run the fixed-budget comparison on the frozen holdout; report alerts per day against the budget | weekly report shared; nothing retuned on live data |
 | 8 | final outcome snapshot | final comparison, latency on your hardware ([SCALING.md](SCALING.md)) | report frozen |

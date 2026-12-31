@@ -12,12 +12,11 @@ production secrets, never for real data). Setting a throwaway webhook secret let
 cargo build --release -p rusetect-server
 export RUSETECT_WEBHOOK_SECRET=$(openssl rand -hex 32)   # throwaway, for this demo only
 RUSETECT_DEMO=1 ./target/release/rusetect-server --port 8001
-python3 -I tools/pilot_sender.py --self-test             # second terminal: the sender's offline check
 ```
 
 For the live-events step, send any small JSON-lines file of webhook bodies (fields in
 [PILOT_ONBOARDING.md](PILOT_ONBOARDING.md) section 7) with
-`python3 -I tools/pilot_sender.py events.jsonl --url http://127.0.0.1:8001/api/v2/events/payment`.
+`./target/release/rusetect-pilot send events.jsonl --url http://127.0.0.1:8001/api/v2/events/payment`.
 
 Before the meeting: open each page once (on the hosted demo a cold start takes a few seconds), and have
 [PILOT_ONBOARDING.md](PILOT_ONBOARDING.md), [PILOT_PROPOSAL.md](PILOT_PROPOSAL.md) and

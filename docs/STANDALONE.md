@@ -11,9 +11,8 @@ From the repository root, install Rust 1.97.0, Python 3.11 or newer, and Redis 7
 
 ```sh
 sha256sum -c results/standalone_models.sha256
-cargo +1.97.0 build --locked --release -p rusetect-server --bin rusetect-server
+cargo +1.97.0 build --locked --release -p rusetect-server --bin rusetect-server --bin rusetect-pilot
 cargo +1.97.0 test --locked --release --workspace
-python3 -I tools/pilot_sender.py --self-test
 ```
 
 ## Open the workspace
