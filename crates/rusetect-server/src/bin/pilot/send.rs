@@ -4,6 +4,7 @@
 //! number); empty cells are left out. Every attempt has a fresh timestamp and signature. Network errors, garbled answers, 409, 429
 //! and 5xx are tried again with the same body and event_id (exponential backoff with full jitter, or Retry-After in seconds when
 //! that is longer, at most 120 s; a date or anything unreadable there counts as 0). Other answers are final.
+use crate::input::fields;
 use crate::{Args, Stop};
 use hmac::{Hmac, Mac};
 use reqwest::blocking::Client;
@@ -33,25 +34,42 @@ fn events(path: &str) -> Result<Box<dyn Iterator<Item = Result<Event, String>>>,
             Some(line.and_then(|l| serde_json::from_slice(&l).map_err(|e| e.to_string())).map_err(|e| format!("line {}: {e}", i + 1)))
         })));
     }
-    let mut rows = csv::ReaderBuilder::new().flexible(true).from_reader(file);
-    let header = rows.headers().map_err(|e| e.to_string())?.clone();
-    Ok(Box::new(rows.into_records().map(move |row| {
-        let row = row.map_err(|e| e.to_string())?;
-        let line = row.position().map_or(0, |p| p.line());
-        if row.len() > header.len() {
-            return Err(format!("line {line}: more fields than the header has"));
-        }
-        let mut event = Event::new();
-        for (name, value) in header.iter().zip(&row).filter(|(_, v)| !v.is_empty()) {
-            let value = if name == "amount_paid" {
-                py_float_str(value).filter(|x| x.is_finite()).map(|x| json!(x)).ok_or_else(|| format!("line {line}: amount_paid is not a number"))?
-            } else {
-                json!(value)
-            };
-            event.insert(name.into(), value);
-        }
-        Ok(event)
+    let mut header: Option<Vec<String>> = None;
+    Ok(Box::new(file.split(b'\n').enumerate().filter_map(move |(i, line)| {
+        let read = line.map_err(|e| e.to_string()).and_then(|l| csv_event(&l, &mut header));
+        read.map_err(|why| format!("line {}: {why}", i + 1)).transpose()
     })))
+}
+
+/// One line of a CSV file; None: the header or a blank line. A payment that is read wrongly, or not at all, must not go unnoticed, so
+/// every line is one record with all its columns.
+fn csv_event(line: &[u8], header: &mut Option<Vec<String>>) -> Result<Option<Event>, String> {
+    let line = std::str::from_utf8(line).map_err(|_| "not UTF-8 text")?;
+    let Some(header) = header else {
+        let names = fields(line.strip_prefix('\u{feff}').unwrap_or(line))?;
+        if names.iter().enumerate().any(|(i, name)| names[..i].contains(name)) {
+            return Err("a column name is there twice".into());
+        }
+        *header = Some(names);
+        return Ok(None);
+    };
+    let values = fields(line)?;
+    if values.is_empty() {
+        return Ok(None);
+    }
+    if values.len() != header.len() {
+        return Err(format!("{} fields, but the header has {}", values.len(), header.len()));
+    }
+    let mut event = Event::new();
+    for (name, value) in header.iter().zip(values).filter(|(_, v)| !v.is_empty()) {
+        let value = if name == "amount_paid" {
+            json!(py_float_str(&value).filter(|x| x.is_finite()).ok_or("amount_paid is not a number")?)
+        } else {
+            json!(value)
+        };
+        event.insert(name.clone(), value);
+    }
+    Ok(Some(event))
 }
 
 fn sign(secret: &[u8], ts: &str, body: &[u8]) -> String {
@@ -164,7 +182,7 @@ impl Sender<'_> {
             of.insert(key, json!(n + 1));
         };
         let plain = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
-        let gap = if rate > 0.0 { Duration::try_from_secs_f64(1.0 / rate).map_err(|_| "the rate is too low")? } else { Duration::ZERO };
+        let gap = if rate > 0.0 { Duration::from_secs_f64(1.0 / rate) } else { Duration::ZERO };
         let mut next = Instant::now();
         for event in events {
             let event = event.map_err(|why| format!("{path}, {why}; {sent} events were sent before it, and sending them again is safe"))?;
@@ -195,7 +213,7 @@ fn client() -> Result<Client, reqwest::Error> {
 
 pub fn main(args: &Args) -> Result<String, Stop> {
     let or = |name, default| args.get(name).unwrap_or(default);
-    let rate: f64 = or("rate", "20").parse().ok().filter(|r| *r >= 0.0).ok_or(Stop::Usage("--rate is a number of events a second".into()))?;
+    let rate: f64 = or("rate", "20").parse().ok().filter(|r| *r == 0.0 || *r >= 0.001).ok_or(Stop::Usage("--rate is a number of events a second, 0.001 or more, or 0 for no limit".into()))?;
     let attempts: u32 = or("attempts", "8").parse().ok().filter(|n| *n > 0).ok_or(Stop::Usage("--attempts is 1 or more".into()))?;
     let name = or("secret-env", "RUSETECT_WEBHOOK_SECRET");
     let failed = |why: String| Stop::Failed(1, format!("pilot sender: {why}"));
@@ -208,7 +226,8 @@ pub fn main(args: &Args) -> Result<String, Stop> {
     let secret = std::env::var(name).unwrap_or_default();
     let secret = py_strip(&secret); // as the server trims it: a trailing newline is common
     if secret.chars().count() < 16 {
-        return Err(failed(format!("set {name} (16+ characters) in the environment")));
+        return Err(failed(// not the name: somebody will give the secret itself
+        "set RUSETECT_WEBHOOK_SECRET, or the variable that --secret-env names, to the secret (16+ characters)".into()));
     }
     let http = client().map_err(|_| failed("no HTTP client".into()))?;
     let sleep = |s: f64| std::thread::sleep(Duration::from_secs_f64(s));
@@ -314,7 +333,7 @@ mod tests {
         assert_eq!(rows[3]["error"], "amount_paid must be a number");
         assert!(!text.contains(std::str::from_utf8(SECRET).unwrap()));
 
-        let csv = d.file("p.CSV", "event_id,from_bank,amount_paid,receiving_currency\nc1,070,250,\n");
+        let csv = d.file("p.CSV", "\u{feff}event_id,from_bank,amount_paid,receiving_currency\r\nc1,\"070\",250,\r\n");
         assert_eq!(events(&csv).unwrap().next().unwrap().unwrap(), *json!({"event_id": "c1", "from_bank": "070", "amount_paid": 250.0}).as_object().unwrap());
         assert_eq!(sender(&url, SECRET, &|_| {}).run(&csv, 0.0, None).unwrap()["accepted"], 1);
         let refused = sender(&url, b"wrong-secret-0000000000000000", &|_| {}).run(&csv, 0.0, None).unwrap();
@@ -365,11 +384,17 @@ mod tests {
         for (name, text, why) in [
             ("a.jsonl", "{\"event_id\": \"a\", \"amount_paid\": 1.0}\n[1]\n", "line 2"),
             ("a.csv", "event_id,amount_paid\na,1\nb,x\n", "line 3: amount_paid is not a number"),
-            ("b.csv", "event_id,amount_paid\na,1\nb,1,2\n", "line 3: more fields than the header has"),
+            ("b.csv", "event_id,amount_paid\na,1\nb,1,2\n", "line 3: 3 fields, but the header has 2"),
+            ("c.csv", "event_id,amount_paid\r\n\r\na,1\r\nb\r\n", "line 4: 1 fields"),
+            // the rest of the file must not become the memo of one payment
+            ("d.csv", "event_id,amount_paid,memo\na,1,\nb,1,\"x\nc,1,\nd,1,\"\n", "line 3: a quote is not closed"),
+            ("e.csv", "event_id,amount_paid\na,1\nb,1\rc,1\n", "line 3: a line break inside"),
         ] {
             let e = sender(&url, SECRET, &|_| {}).run(&d.file(name, text), 0.0, None).unwrap_err();
             assert!(e.contains(why) && e.contains("1 events were sent before it"), "{e}");
         }
+        let twice = d.file("t.csv", "event_id,amount_paid,amount_paid\na,1,2\n");
+        assert!(sender(&url, SECRET, &|_| {}).run(&twice, 0.0, None).unwrap_err().contains("line 1: a column name is there twice"));
         assert!(sender(&url, SECRET, &|_| {}).run("/none.jsonl", 0.0, None).is_err());
     }
 }

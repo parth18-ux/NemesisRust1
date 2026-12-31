@@ -111,7 +111,8 @@ fix the record. After the last attempt keep the event in your own queue and aler
 
 ## 4. The pilot sender (`rusetect-pilot send`)
 
-`rusetect-pilot` is one program file, built with the server (section 2) and in the container image. For `https` its system needs root
+`rusetect-pilot` is one program file. The build in section 2 leaves it in `target/release/`; copy it to a folder on the PATH such as
+`/usr/local/bin` of the machine that sends. The container image has it too. For `https` its system needs root
 certificates (package `ca-certificates`). Its command `send` reads a CSV or JSON-lines file of webhook bodies and signs and posts each
 one, with a rate limit, the retry rules above and a per-event result log. It reads the secret from an environment variable
 and never prints it.
@@ -123,10 +124,11 @@ rusetect-pilot send history.jsonl --url https://rusetect.internal.example/api/v2
 ```
 
 It prints a JSON summary (`sent`, `accepted`, `replayed`, `failed`, `retried`, counts by action and by failure code).
-`sent.jsonl` has one line per event: `event_id`, HTTP status, attempts, action, band, risk, payment timestamp, alert id and latency. A re-run of
-the same file is safe: every event already committed comes back as `replayed`. A record that cannot be read stops the run with its
-line number, and the log then holds the events before it. `rusetect-pilot --help` lists every option. `tools/pilot_sender.py` is the
-earlier Python version: it sends the same bytes and writes the same log.
+`sent.jsonl` has one line per event: `event_id`, HTTP status, attempts, action, band, risk, payment timestamp, alert id
+and latency. A re-run of the same file is safe: every event already committed comes back as `replayed`. In a CSV file
+each line is one payment with every column of the header, and no field holds a line break. A record that cannot be read
+stops the run with its line number, and the log then holds the events before it. `rusetect-pilot --help` lists every
+option. `tools/pilot_sender.py` is the earlier Python version: it sends the same bytes and writes the same log.
 
 **Replaying history in shadow mode.** Export at least three months before the pilot window as one file sorted by
 `timestamp`, start a fresh server (a fresh Redis database if you use one) with the build and model version you will

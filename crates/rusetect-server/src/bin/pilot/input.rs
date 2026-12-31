@@ -77,6 +77,19 @@ pub fn read_text(path: &str) -> Result<String, String> {
     Ok(text.strip_prefix('\u{feff}').map(String::from).unwrap_or(text))
 }
 
+/// The fields of one line of a CSV file whose fields hold no line breaks; an unclosed quote then costs an error and not the lines after it.
+pub fn fields(line: &str) -> Result<Vec<String>, &'static str> {
+    let mut records = Records { rest: line.chars().peekable(), line: 0 };
+    let fields = match records.next() {
+        None => vec![],
+        Some(Ok((_, fields))) => fields,
+        Some(Err((_, "unexpected end of data"))) => return Err("a quote is not closed on this line"),
+        Some(Err((_, why))) => return Err(why),
+    };
+    // a carriage return without a newline ends a record too
+    if records.rest.peek().is_some() || records.line > 1 { Err("a line break inside the line") } else { Ok(fields) }
+}
+
 /// The records of a CSV text, each with the number of its last line. Strict: a quote that is not closed, or that is followed by
 /// something else than a comma or the end of the line, is an error (number of the line, reason).
 struct Records<'a> {
