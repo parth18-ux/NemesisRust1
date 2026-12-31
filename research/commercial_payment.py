@@ -13,16 +13,20 @@ PaySim (CC BY-SA 4.0) and TabFormer (Apache-2.0). Then, as in research/pooled_ha
 map of the second opinion fitted on HI-Small validation, and the bands set to the cascade's alert rates there. The cascade does not change.
 No choice is made: one candidate, one seed. A second fit without PaySim is only reported, in case its share-alike licence is a problem.
 Comparison with the served score on the validation parts (60% to 80% of each set in time), which neither model was trained on. The
-test parts are not read. The three left-out sets are not read either; what research/out/unified_train.json says about leaving them out is copied.
+rows of the test parts are not used. The three left-out sets are not read either; what research/out/unified_train.json says about leaving them out is copied.
 NOT WORSE means all of:
   P1  HI-Small PR-AUC at most 0.01 below the served score
   P2  the worst HI-Small PR-AUC when laundering switches payment format at least 0.8 of the clean value (rule G2 of pooled_hardening.py)
   P3  mean ROC-AUC over the other nine sets at most 0.005 below the served score, and none more than 0.02 below
 The result goes to the owner of the project either way: payment_baseline.json keeps the served model until its owner decides.
-Both scores were given their map on HI-Small validation, so neither has an advantage there, but the absolute values are optimistic.
+On HI-Small the new model has a small advantage: its map is fitted on the very sample that is scored, the served map on another sample of the same rows.
 Result: research/out/commercial_payment.json
+
+Changes after the run, none of which touches a score: the served files are read from git, so that the script still compares with them after a
+switch; the hash of the new model is recorded; the left-out sets got PR-AUC and recall next to ROC-AUC, from models with the same inputs; and
+the sentence on HI-Small above said before that neither score has an advantage there, which an independent review found to be wrong.
 """
-import json, os, sys
+import hashlib, json, os, subprocess, sys
 import numpy as np
 import xgboost as xgb
 import lightgbm as lgb
@@ -36,6 +40,17 @@ import unified_train as ut  # noqa: E402
 SETS = ("hismall", "himed", "hi_large", "li_small", "li_medium", "li_large", "amlgentex", "sparkov", "paysim", "tabformer")
 LEFT_OUT = {"samld": "CC BY-NC-SA 4.0", "banksim": "CC BY-NC-SA 4.0", "ieee": "Kaggle competition rules, reported as non-commercial"}
 BI = [ph.F.index(f) for f in ph.BASE]
+BEFORE = "f48c9af172828b5737c6c53571af11320bbaf2fe"  # the commit that pins the second opinion served before the switch
+
+
+def before(name):
+    """a file of the second opinion served before the switch, so that this script still compares with it afterwards"""
+    return subprocess.run(["git", "show", f"{BEFORE}:service/models/{name}"], cwd=ph.ROOT, capture_output=True, check=True).stdout
+
+
+def left_out(old):
+    """what two research models with the same 42 inputs scored on the test part of each left-out set (research/unified_train.py)"""
+    return {n: {"trained_on_it": old[n]["pooled_base_new"], "never_seen": old[n]["leave_dataset_out"], "note": "never_seen still learned from the other 12 sets, the other two left-out ones among them"} for n in LEFT_OUT}
 
 
 def train(D):
@@ -48,6 +63,7 @@ def train(D):
 def main(folder, target):
     path = lambda n: os.path.join(folder, f"{n}.csv.gz")
     reg = json.load(open(os.path.join(ph.OUT, "payment_baseline.json")))["datasets"]
+    ph.H = json.loads(before("hardening.json"))
     assert all(reg[n]["licence"]["commercial_use"] == "allowed" for n in SETS)
     ph.NEG = ut.NEG_TRAIN
     T, count = {}, {}
@@ -62,7 +78,7 @@ def main(folder, target):
     ph.NEG = 600_000
     V = {n: ph.part(path(n), 0.6, 0.8) for n in SETS}
 
-    served = xgb.Booster(); served.load_model(os.path.join(ph.MD, ph.H["model"]))
+    served = xgb.Booster(); served.load_model(bytearray(before(ph.H["model"])))
     raw = {"served": lambda X: served.predict(xgb.DMatrix(X[:, BI], missing=np.nan, feature_names=ph.H["features"]))}
     raw |= {k: (lambda X, b=b: b.predict(xgb.DMatrix(X[:, BI], missing=np.nan))) for k, b in models.items()}
     Xh, yh, wh, sh = V["hismall"]
@@ -120,8 +136,8 @@ def main(folder, target):
     R["comparison"] = {"checks": checks, "not_worse": all(checks.values()), "roc_auc_change_other_sets": diff, "mean_roc_auc_change": round(float(np.mean(list(diff.values()))), 4),
                        "mean_roc_auc_change_95": ph.boot_roc_diff(sets)}
     old = json.load(open(os.path.join(ph.OUT, "unified_train.json")))["test"]
-    R["left_out_sets_from_unified_train"] = {n: {"trained_on_it": old[n]["pooled_base"]["roc_auc"], "never_seen": old[n]["leave_dataset_out"]["roc_auc"],
-                                                 "note": "ROC-AUC; the second value is a research model with 13 more inputs trained on the 12 other sets"} for n in LEFT_OUT}
+    R["left_out_sets_from_unified_train"] = left_out(old)
+    R["model_sha256"] = hashlib.sha256(models["candidate"].save_raw("json")).hexdigest()  # what --write saves
     json.dump(R, open(os.path.join(ph.OUT, "commercial_payment.json"), "w"), indent=1)
     print(json.dumps({k: R[k] for k in ("hismall_bands", "hismall_format_attack_pr_auc", "comparison")}, indent=1))
     if target:

@@ -460,19 +460,50 @@
  },
  "left_out_sets_from_unified_train": {
   "samld": {
-   "trained_on_it": 0.9998,
-   "never_seen": 0.8032,
-   "note": "ROC-AUC; the second value is a research model with 13 more inputs trained on the 12 other sets"
+   "trained_on_it": {
+    "positives": 2143,
+    "pr_auc": 0.9592,
+    "roc_auc": 0.9997,
+    "recall_top_0.5pct": 0.9776
+   },
+   "never_seen": {
+    "positives": 2143,
+    "pr_auc": 0.0242,
+    "roc_auc": 0.8032,
+    "recall_top_0.5pct": 0.1778
+   },
+   "note": "never_seen still learned from the other 12 sets, the other two left-out ones among them"
   },
   "banksim": {
-   "trained_on_it": 0.9955,
-   "never_seen": 0.9396,
-   "note": "ROC-AUC; the second value is a research model with 13 more inputs trained on the 12 other sets"
+   "trained_on_it": {
+    "positives": 1280,
+    "pr_auc": 0.8541,
+    "roc_auc": 0.9965,
+    "recall_top_0.5pct": 0.4508
+   },
+   "never_seen": {
+    "positives": 1280,
+    "pr_auc": 0.0974,
+    "roc_auc": 0.9396,
+    "recall_top_0.5pct": 0.0375
+   },
+   "note": "never_seen still learned from the other 12 sets, the other two left-out ones among them"
   },
   "ieee": {
-   "trained_on_it": 0.5981,
-   "never_seen": 0.435,
-   "note": "ROC-AUC; the second value is a research model with 13 more inputs trained on the 12 other sets"
+   "trained_on_it": {
+    "positives": 4064,
+    "pr_auc": 0.0598,
+    "roc_auc": 0.6205,
+    "recall_top_0.5pct": 0.0268
+   },
+   "never_seen": {
+    "positives": 4064,
+    "pr_auc": 0.0356,
+    "roc_auc": 0.435,
+    "recall_top_0.5pct": 0.0111
+   },
+   "note": "never_seen still learned from the other 12 sets, the other two left-out ones among them"
   }
- }
+ },
+ "model_sha256": "0db6c33b88f5e2c2e245789edc67b170e42a8c3bad19ed4281833bd4ce06235b"
 }

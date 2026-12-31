@@ -1513,13 +1513,18 @@ most is the number of failed challenges in 24 hours, and an attacker who was sto
 -0.048 to 0.024. Both are weak there: RBA has no phones, payments or SIM changes. The rule says that Parth decides, so `auth_xgb.json` is unchanged.
 
 Payment second opinion (`research/commercial_payment.py`, `research/out/commercial_payment.json`). The recipe of the served model without a change, on the ten of its 13 sets that allow commercial use: the six IBM sets, AMLgentex,
-Sparkov, PaySim and TabFormer. One candidate, rules fixed before training, compared on the validation parts; no test part was read. All three rules hold. On HI-Small PR-AUC is 0.660 against 0.647; at the block
-level it catches 64.8% of the laundering with 1,439 alerts, against 64.7% with 1,408, and at the hold level a little less (78.4% with 4,633, against 79.1% with 4,810). When laundering
-switches its payment format the worst PR-AUC is 0.621 against 0.604. On the other nine sets mean ROC-AUC is 0.021 higher (0.020 to 0.021): the gain is on HI-Large, LI-Large and AMLgentex, and the largest loss is
-0.007 on TabFormer, whose PR-AUC is not lower. Three limits. (1) The maps and bands of both scores were fitted on HI-Small validation, so the HI-Small values are optimistic for both. (2) The comparison does not cover the three left-out
-sets, and the new model will be weaker on payments like theirs: when an earlier research model (`research/out/unified_train.json`) had not seen a set, its ROC-AUC was 0.80 instead of 1.00 on SAML-D, 0.94 instead of 1.00 on
-BankSim and 0.43 instead of 0.60 on IEEE-CIS, the only one with real payments, where no model is good. (3) PaySim is CC BY-SA 4.0. Whether its share-alike clause reaches a trained model is a question for a lawyer. A fit without PaySim is as good on
-the other sets, but on PaySim itself ROC-AUC falls from 0.901 to 0.285. The promotion gate in `payment_baseline.json` keeps the served model until Parth decides.
+Sparkov, PaySim and TabFormer. One candidate, rules fixed before training, compared on the validation parts; no row of a test part was used. All three rules hold.
+- **What it gains.** On HI-Small it is about equal: PR-AUC 0.660 against 0.647, and 0.621 against 0.604 when laundering switches to the worst payment format. The new model's map was fitted on the very sample that is scored, though; on its
+  own sample the served score had 0.656 and 0.613 (`pooled_hardening.json`). The block band catches 64.8% of the laundering with 1,439 alerts, against 64.7% with 1,408; the hold band 78.4% with 4,633, against 79.1% with 4,810.
+  On the other nine sets mean ROC-AUC is 0.021 higher. The gain is on HI-Large, LI-Large and AMLgentex; the largest loss is 0.007 on TabFormer, whose PR-AUC is not lower. The interval (0.020 to 0.021) covers the draw of
+  payments, not another training run: there was one seed, the cause of the gain was not studied, and on LI-Large the recipe is unstable (13 more inputs once moved its test ROC-AUC from 0.861 to 0.751).
+- **What it loses.** Most of what it knew about fraud like that of the three sets left out. This was not measured on the new model, because their licences are the reason they are left out. In an earlier study (`unified_train.json`) a model that had not
+  seen SAML-D found 18% instead of 98% of its laundering in the top 0.5% of payments (PR-AUC 0.02 instead of 0.96); on BankSim 4% instead of 45% (0.10 instead of 0.85); on IEEE-CIS, the only set with real payments, 1% instead of 3% (0.04 instead of 0.06), where no model is good.
+  Those models had still learned from the other two of the three sets, so the new model may do worse.
+- **What a lawyer must check.** PaySim is CC BY-SA 4.0: does its share-alike clause reach a trained model? A fit without PaySim is as good on the other sets, but on PaySim itself ROC-AUC falls from 0.901 to 0.285. TabFormer's data
+  has no licence statement of its own; Apache-2.0 is the licence of the repository that holds it.
+
+The promotion gate in `payment_baseline.json` keeps the served model until Parth decides.
 
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.

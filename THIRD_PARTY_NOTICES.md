@@ -21,7 +21,7 @@ date, is `research/out/payment_baseline.json`.
 | SMS Spam Collection (Almeida and Gomez Hidalgo, 2011, UCI Machine Learning Repository, https://doi.org/10.24432/C5CC84) | `service/models/message_model.json` learned from it | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | PaySim (Lopez-Rojas, Elmir and Axelsson, 2016) | `service/models/hardening_xgb.json` learned from it, with others | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | Feedzai Bank Account Fraud (Jesus et al., NeurIPS 2022) | `service/models/l0_onboarding_lgbm.json` learned from it; `service/models/sample_applications.json` holds two of its made-up applications | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
-| AMLgentex (MIT), Sparkov (CC0), IBM TabFormer (Apache-2.0) | `service/models/hardening_xgb.json` learned from them, with others | as named |
+| AMLgentex (MIT), Sparkov (CC0), IBM TabFormer (Apache-2.0) | `service/models/hardening_xgb.json` learned from them, with others | as named; TabFormer's is the licence of its repository, the data has no statement of its own |
 
 **Not for commercial use.** Three served models learned from data whose licence forbids commercial use or is not confirmed, and must be replaced or switched off before RuseTect is
 sold: `service/models/hardening_xgb.json` (SAML-D and BankSim are CC BY-NC-SA 4.0; the rules of IEEE-CIS are not confirmed), `service/models/auth_xgb.json` (HMOG, non-commercial
