@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
 use std::io::{ErrorKind, Write};
-use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 const HELP: &str = "usage: rusetect-watch URL... --state FILE [--expected FILE]\n\
@@ -275,8 +274,15 @@ struct Line {
     server: String,
     problem: String,
     runbook: &'static str,
+    #[serde(skip_serializing_if = "none")]
     seen: u64,
+    #[serde(skip_serializing_if = "none")]
     needed: u64,
+}
+
+/// The warning about a lost message has no count.
+fn none(n: &u64) -> bool {
+    *n == 0
 }
 
 fn worst<'a>(lines: impl IntoIterator<Item = &'a Line>) -> usize {
@@ -406,8 +412,8 @@ fn run(servers: &[String], state: &str, expected: Option<&str>, world: &mut Worl
                 server: "RUSETECT_WATCH_URL".into(),
                 problem: format!("the message was not delivered ({why})"),
                 runbook: WATCHER,
-                seen: 1,
-                needed: 1,
+                seen: 0,
+                needed: 0,
             }),
         },
         _ => told = now,
@@ -436,6 +442,12 @@ struct Args {
     expected: Option<String>,
 }
 
+/// `https:///path` and `https:` (from an empty variable) name no host, but a URL parser takes the next word for one.
+fn has_host(address: &str) -> bool {
+    let host = address.split_once("://").and_then(|(_, rest)| rest.split(['/', '\\', '?', '#']).next()).unwrap_or("");
+    !host.is_empty() && reqwest::Url::parse(address).is_ok()
+}
+
 /// None: help is wanted.
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String> {
     let (mut servers, mut state, mut expected) = (vec![], None, None);
@@ -453,6 +465,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
             }
             _ if name.starts_with('-') => return Err(format!("unknown option {name}")),
             _ if !name.starts_with("https://") && !name.starts_with("http://") => return Err("a server address starts with https:// or http://".into()),
+            _ if !has_host(&name) => return Err("a server address has no host".into()),
             _ => {
                 let server = name.trim_end_matches('/').to_string();
                 if !servers.contains(&server) {
@@ -473,29 +486,39 @@ fn settings(key: &str, url: &str) -> Result<(HeaderValue, Option<String>), Strin
     if key.is_empty() {
         return Err("set RUSETECT_WATCH_KEY to an API key with the role viewer".into());
     }
-    if !url.is_empty() && !url.starts_with("https://") {
-        return Err("RUSETECT_WATCH_URL must start with https://".into());
+    if !url.is_empty() && !(url.starts_with("https://") && has_host(url)) {
+        return Err("RUSETECT_WATCH_URL must start with https:// and a host".into());
     }
     let mut header = HeaderValue::from_str(key).map_err(|_| "RUSETECT_WATCH_KEY holds a character that no key has")?;
     header.set_sensitive(true);
     Ok((header, (!url.is_empty()).then(|| url.to_string())))
 }
 
-fn main() -> ExitCode {
+fn main() {
+    let code = watch();
+    // not a return from main: that waits for the HTTP client's thread, and with it for a name lookup that hangs
+    std::process::exit(code as i32)
+}
+
+fn watch() -> usize {
     let usage = |why: String| {
         eprintln!("{HELP}\nrusetect-watch: error: {why}");
-        ExitCode::from(2)
+        2
     };
-    let args = match parse(std::env::args().skip(1)) {
+    let args = match parse(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned())) {
         Ok(Some(args)) => args,
         Ok(None) => {
             println!("{HELP}");
-            return ExitCode::SUCCESS;
+            return 0;
         }
         Err(why) => return usage(why),
     };
-    let env = |k: &str| std::env::var(k).unwrap_or_default();
-    let (key, url) = match settings(&env("RUSETECT_WATCH_KEY"), &env("RUSETECT_WATCH_URL")) {
+    let env = |k: &str| match std::env::var(k) {
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{k} is not UTF-8 text")),
+        value => Ok(value.unwrap_or_default()),
+    };
+    let settings = env("RUSETECT_WATCH_KEY").and_then(|key| settings(&key, &env("RUSETECT_WATCH_URL")?));
+    let (key, url) = match settings {
         Ok(s) => s,
         Err(why) => return usage(why),
     };
@@ -503,16 +526,16 @@ fn main() -> ExitCode {
     let http = Client::builder().user_agent("rusetect-watch").redirect(reqwest::redirect::Policy::none()).build();
     let mut out = std::io::stdout();
     let Ok(http) = http else {
-        return ExitCode::from(failed("no HTTP client", &mut World { look: &|_| unreachable!(), post: None, out: &mut out }) as u8);
+        return failed("no HTTP client", &mut World { look: &|_| unreachable!(), post: None, out: &mut out });
     };
+    let http = std::mem::ManuallyDrop::new(http); // see main
     let send = |body: &Value| post(&http, url.as_deref().unwrap_or_default(), body);
     let mut world = World {
         look: &|server| look(server, &|address, limit| get(&http, &key, address, limit), SERVER_LIMIT, Duration::from_secs(1)),
         post: url.as_ref().map(|_| &send as _),
         out: &mut out,
     };
-    let code = run(&args.servers, &args.state, args.expected.as_deref(), &mut world).unwrap_or_else(|why| failed(&why, &mut world));
-    ExitCode::from(code as u8)
+    run(&args.servers, &args.state, args.expected.as_deref(), &mut world).unwrap_or_else(|why| failed(&why, &mut world))
 }
 
 #[cfg(test)]
@@ -645,6 +668,40 @@ mod tests {
     }
 
     #[test]
+    fn the_key_and_the_message_are_sent() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/x", listener.local_addr().unwrap());
+        let requests = std::thread::spawn(move || {
+            [(); 2].map(|()| {
+                let (mut stream, mut all) = (listener.accept().unwrap().0, String::new());
+                while !(all.ends_with('}') || all.starts_with("GET") && all.ends_with("\r\n\r\n")) {
+                    let mut part = [0; 4096];
+                    let n = stream.read(&mut part).unwrap();
+                    all.push_str(std::str::from_utf8(&part[..n]).unwrap());
+                }
+                stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").unwrap();
+                all
+            })
+        });
+        let http = client();
+        assert!(matches!(get(&http, &HeaderValue::from_static(KEY), &address, POST_LIMIT), Ok((200, _))));
+        post(&http, &address, &json!({"status": "ok", "text": "x"})).unwrap();
+        let [read, message] = requests.join().unwrap();
+        assert!(read.starts_with("GET /x ") && read.to_lowercase().contains(&format!("x-analyst-key: {KEY}\r\n")), "{read}");
+        assert!(message.starts_with("POST /x ") && !message.contains(KEY), "{message}");
+        assert!(message.ends_with(r#"{"status":"ok","text":"x"}"#), "{message}");
+    }
+
+    #[test]
+    fn the_env_file_in_the_runbook_keeps_an_address_with_an_ampersand() {
+        let line = RUNBOOK.lines().map(str::trim).find(|l| l.starts_with("RUSETECT_WATCH_URL=")).unwrap();
+        let address = "https://hook/?a=1&b=2";
+        let script = format!("{}\nprintf %s \"$RUSETECT_WATCH_URL\"", line.replace("<https address>", address));
+        let out = std::process::Command::new("sh").args(["-c", &script]).output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), address);
+    }
+
+    #[test]
     fn a_redirect_is_not_followed() {
         let http = client();
         let target = slow_server("HTTP/1.1 307 Temporary Redirect\r\nlocation: https://elsewhere/\r\ncontent-length: 0\r\n\r\n");
@@ -760,6 +817,7 @@ mod tests {
         assert!(b.statuses().is_empty()); // two blips
         let (code, lines) = turn(false, false);
         assert_eq!((code, lines[1]["check"].as_str()), (2, Some("message")));
+        assert!(lines[1].get("seen").is_none());
         assert_eq!([false, false, true, true].map(|up| turn(up, true).0), [2, 2, 0, 0]);
         assert_eq!(b.statuses(), ["alert", "ok"]);
     }
@@ -841,6 +899,7 @@ mod tests {
     fn a_key_is_needed_and_messages_go_over_https_only() {
         assert!(settings("", "").is_err());
         assert!(settings(KEY, "http://hook").is_err());
+        assert!(settings(KEY, "https:///hook").is_err());
         assert!(settings("two\nlines", "").is_err());
         assert_eq!(settings(&format!("{KEY}\n"), HOOK).unwrap().1.as_deref(), Some(HOOK));
     }
@@ -851,7 +910,8 @@ mod tests {
         let a = parse("https://a/ http://b --state s https://a --expected=e").unwrap().unwrap();
         assert_eq!((a.servers, a.state, a.expected), (vec!["https://a".into(), "http://b".into()], "s".into(), Some("e".into())));
         assert!(parse("--help").unwrap().is_none());
-        for wrong in ["https://a", "--state s", "a.example --state s", "https://a --state", "https://a --state s --key k"] {
+        for wrong in ["https://a", "--state s", "a.example --state s", "https://a --state", "https://a --state s --key k",
+            "https:// --state s", "https:///api --state s", "http://?x --state s"] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }
     }

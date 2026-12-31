@@ -24,8 +24,10 @@ copy what an incident needs into its post-mortem while it is still there.
 
 ### Run the watcher
 
-`rusetect-watch` checks every server once and exits. It is one program file that needs nothing else installed. It only reads: it changes
-no payment, case, model or threshold. Run it on another machine than the servers, or nobody hears about it when that machine stops.
+`rusetect-watch` checks every server once and exits. It is one program file; for `https` the system needs its root
+certificates (package `ca-certificates`). It obeys the proxy variables of its environment (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`,
+`NO_PROXY`). It only reads: it changes no payment, case, model or threshold. Run it on another machine than the servers, or nobody
+hears about it when that machine stops.
 
 1. Build it on the same kind of system that will run it: `cargo build --release -p rusetect-server --bin rusetect-watch`. Copy
    `target/release/rusetect-watch` to `/usr/local/bin` on the watcher's machine. The container image (`deploy/Dockerfile`) has it too.
