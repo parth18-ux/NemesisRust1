@@ -349,8 +349,8 @@ function Figures() {
             <thead><tr><th scope="col">Typed</th><th scope="col" className="r">ROC AUC</th><th scope="col" className="r">Equal error</th><th scope="col" className="r">False alarms</th><th scope="col" className="r">Impostors caught</th></tr></thead>
             <tbody>{([["1 sentence", t.one], ["3 sentences", t.three]] as const).map(([n, r]) => <tr key={n}><td>{n} <span className="small muted">({fmt.int(r.attempts.v)} attempts)</span></td>
               <td className="num r">{fmt.dec(r.auc.v, 4)}</td><td className="num r">{fmt.dec(r.eer.v, 4)}</td><td className="num r">{pct(r.falseAlarm.v)}</td><td className="num r">{pct(r.caught.v)}</td></tr>)}</tbody></table></div>
-          <Src facts={[t.chosen, t.people, t.one.auc, t.one.eer, t.one.falseAlarm, t.one.caught, t.three.auc, t.three.caught]} list={BH_SOURCES} />
-          <p className="small muted">Collected on a typing test website ({t.dataset.v}); phone banking typing needs its own pilot data.</p>
+          <Src facts={[t.chosen, t.people, t.one.auc, t.one.eer, t.one.falseAlarm, t.one.caught, t.three.auc, t.three.caught, t.otherDays]} list={BH_SOURCES} />
+          <p className="small muted">Collected in one sitting on a typing test website ({t.dataset.v}). When people came back on other days to type one password, false alarms were {pct(t.otherDays.v)}. Phone banking typing needs its own pilot data.</p>
         </div>
         <div>
           <h3>Account-takeover check in simulation, with behaviour</h3>

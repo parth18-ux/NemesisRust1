@@ -17,6 +17,7 @@ export const typingTest = {
   dataset: fact<string>(A, typed, ["dataset"]),
   one: row("1_sentence"),
   three: row("3_sentence"),
+  otherDays: fact(A, typed, ["chosen_on_cmu_people", "with_holds_all_attempts", "1_sentence", "false_alarm_rate"]),
 };
 
 const arm = "with_behaviour";
