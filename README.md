@@ -82,7 +82,7 @@ pipeline; the Rust port serves the same models, so the live path reproduces them
 
 Details: [model selection](docs/model-selection.md), [retraining with the extra data](docs/RETRAINING.md),
 [person, session and network layer](docs/SESSION_AND_NETWORK.md), [context layer](docs/CONTEXT_LAYER.md),
-[scaling](docs/SCALING.md), [datasets](docs/datasets.md), [project audit](docs/project-audit.md).
+[scaling](docs/SCALING.md), [datasets](docs/datasets.md).
 
 ### Research review (November 2026)
 
@@ -201,8 +201,10 @@ RUSETECT_DEMO=1 ./target/release/rusetect-server --port 8000 &
 npm run dev          # open http://localhost:5173/assets/ui/
 ```
 
-CI runs the same suite (`.github/workflows/ci.yml`, job `website`). Results and what each check covers:
-`docs/FINAL_TEST_REPORT.md`.
+CI runs the browser suite at the three widths (`.github/workflows/ci.yml`, job `website`). It also checks accessibility with its own
+code (`audit()` in `smoke.js`), because the licence of axe-core (MPL-2.0) is not one this project uses: names of controls, links and
+images, WCAG AA text contrast in both themes, keyboard order and visible focus. This is not a full WCAG audit: screen reader output
+and 400% zoom are not tested, and neither are browsers other than Chromium.
 
 ## Reproducing the results
 
@@ -255,7 +257,6 @@ research/                 experiments, with their results in research/out/
 tools/                    pilot, monitoring and recovery programs
 deploy/                   Dockerfile and docker-compose.yml
 results/                  measured results, one JSON file per evaluation
-report/                   source of the benchmark report page
 docs/                     documentation, by reader: docs/README.md
 ```
 

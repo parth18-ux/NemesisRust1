@@ -1,5 +1,4 @@
-//! Investigation narrative draft (the "AI-assisted investigation" of docs/IMPLEMENTATION_ROADMAP.md), built from fixed
-//! templates, not a language model.
+//! Investigation narrative draft, built from fixed templates, not a language model.
 //!
 //! Input: an investigation, the evidence pack of each of its alerts (with the live record of a webhook event when there
 //! is one) and the campaigns the desk links. Output: statements, each typed as one of [`TYPES`] and carrying the ids it
