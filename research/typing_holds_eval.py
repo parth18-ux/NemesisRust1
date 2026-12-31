@@ -35,6 +35,7 @@ Extra groups, test only: people on phone screens and people aged 50 or over (fir
 three parts), with impostors from the test people. Some were in the extra groups of the earlier run, which chose nothing.
 Uncertainty. 95% intervals over 1,000 resamples of whole people (owners).
 Result: research/out/typing_holds_eval.json
+Changes after the first run: one crash while reading a broken line, fixed before any score was computed.
 """
 import csv, io, json, os, random, sys, warnings, zipfile
 from multiprocessing import Pool
@@ -56,9 +57,10 @@ def sentences(text):
     for line in text.split("\n")[1:]:
         f = line.rstrip("\r").split("\t")
         try:
-            by.setdefault(f[1], []).append((float(f[-4]), float(f[-3]), f[-2].lower()))
+            section, event = f[1], (float(f[-4]), float(f[-3]), f[-2].lower())
         except (IndexError, ValueError):
             continue
+        by.setdefault(section, []).append(event)
     out = []
     for ev in sorted(by.values(), key=lambda e: min(e)[0]):
         ev.sort()
