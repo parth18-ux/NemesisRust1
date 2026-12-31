@@ -37,7 +37,7 @@ The status is re-read every `CHECK_EVERY` observations. On a change the server w
 ```
 
 Route it with the host's log pipeline (a Vercel log drain, journald, a container log shipper) and alert on
-`event = drift_status` with `to` in `warn`, `alert`. To poll instead, run `tools/watch.py` ([RUNBOOK.md](RUNBOOK.md) section 0):
+`event = drift_status` with `to` in `warn`, `alert`. To poll instead, run `rusetect-watch` ([RUNBOOK.md](RUNBOOK.md) section 0):
 it alerts only on a status that lasts, and prints the reasons. In Redis mode the window holds risk and band only, so input
 PSI is not available there.
 

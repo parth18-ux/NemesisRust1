@@ -171,6 +171,7 @@ jobs:
           grep -q '"hardened":true' health.json
           curl -sf -o /dev/null http://localhost:8000/app
           curl -sf -o /dev/null http://localhost:8000/api/v2/fixtures/mule
+          docker exec rusetect rusetect-watch --help
           if grep -qE 'unavailable|No such file' image.log; then echo "a run-time file is missing from the image"; exit 1; fi
 
   # Browser smoke test of the website (tests/e2e/smoke.js) at desktop, tablet and phone width, against the release server in demo

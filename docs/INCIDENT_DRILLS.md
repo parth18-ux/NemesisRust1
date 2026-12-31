@@ -86,7 +86,7 @@ anything, decide or inform anybody**, so none of them is an incident exercise. T
 
 | Drill | Result committed | Result file | Result in the file | Not covered |
 |---|---|---|---|---|
-| Watcher: drift, Redis killed, server stopped, other model file, audit entries that cannot be stored | 30 December 2026 | [monitoring_drill.json](../results/monitoring_drill.json) | `pass` true | Vercel, Upstash, messages to a person, how fast real drift is found |
+| Watcher: drift, Redis killed, server stopped, other model file, audit entries that cannot be stored | 31 December 2026 | [monitoring_drill.json](../results/monitoring_drill.json) | `pass` true | Vercel, Upstash, messages to a person, how fast real drift is found |
 | Deployment and rollback, alert index on and off, failover to a replica, a Redis that takes no writes | 30 December 2026 | [recovery_rehearsal.json](../results/recovery_rehearsal.json) | `pass` true | Two builds at once, `vercel rollback`, automatic failover, the time people need |
 | Backup and restore of Redis: signatures, alerts, audit log | 27 December 2026 | [standalone_restore.json](../results/standalone_restore.json) | `pass` true | A changed or stolen backup, a restore on another machine, an agreed recovery time |
 | Model swap and rollback by file hash | 5 December 2026 | [model_rollback_rehearsal.json](../results/model_rollback_rehearsal.json) | `status` passed | A really different model (B is a marked copy of A), review of past decisions |
