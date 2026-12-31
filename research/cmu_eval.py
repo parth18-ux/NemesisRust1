@@ -27,6 +27,12 @@ RULE. A CMU model replaces the served one only if both hold:
 Data check. The scaled Manhattan detector under the protocol of the paper (31 timings, 200 repetitions to train, first 5 of
 every other person as impostors) must give the published mean equal error rate, 0.0962; otherwise the file is not the data.
 Result: research/out/cmu_eval.json
+Changes after the first run (the scores of the four scorers above did not change): a faster bootstrap, and exploratory
+scorers that take no part in the rule. They get timings that the live check does not receive, to show what those could add.
+The name says the model (served_aalto is not retrained) and the timings:
+  _letter_holds   the six letter pairs and how long each of the eight letter keys is held down
+  _all_pairs      all 10 key pairs of the password, also those with the dot, the digit and Return
+  _everything     all 10 key pairs and the hold time of all 11 keys
 """
 import hashlib, json, os, sys
 import numpy as np
@@ -38,6 +44,8 @@ from sklearn.metrics import roc_auc_score, roc_curve
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHA = "b11d23538b1865fa6ecf4e8b78567caa312e9c1027604bb022fcc6ad7eaa7a33"
 PAIRS = {"ti": "DD.t.i", "ie": "DD.i.e", "ro": "DD.Shift.r.o", "oa": "DD.o.a", "an": "DD.a.n", "nl": "DD.n.l"}
+HOLDS = ["H.t", "H.i", "H.e", "H.Shift.r", "H.o", "H.a", "H.n", "H.l"]
+SETS = {"": np.arange(6), "_letter_holds": np.arange(14), "_all_pairs": np.r_[0:6, 14:18], "_everything": np.arange(21)}
 ENROL, FOLDS, LENGTHS, BOOT = 8, 5, (1, 3), 1000
 FEATURES = ["median_z", "mean_z_clipped", "frac_z_over_2", "frac_z_over_3", "log_shared_pairs", "frac_shared", "median_log_ratio",
             "abs_median_log_ratio", "mean_abs_log_ratio", "spread_log_ratio", "owner_variability", "attempt_speed", "owner_speed"]
@@ -79,9 +87,23 @@ def booster(dump):
     return predict
 
 
-def attempts(data, group, rng):
-    """Rows (owner, label 1 = impostor, samples merged) and their features, for every owner in the group."""
-    meta, X = [], []
+def timings(df):
+    """{person: one row of timings (ms) per repetition}, in the column order of SETS."""
+    other = [c for c in df if c[:2] in ("DD", "H.") and c not in PAIRS.values() and c not in HOLDS]
+    ms = (df[list(PAIRS.values()) + HOLDS + sorted(other)] * 1000).round()
+    ms = ms.where((ms > 20) & (ms < 1500))
+    return {u: ms[df.subject == u].to_numpy() for u in sorted(df.subject.unique())}
+
+
+def verifier(X, y):
+    """The settings of the served model."""
+    return lgb.LGBMClassifier(n_estimators=300, learning_rate=0.05, num_leaves=31, min_child_samples=50, subsample=0.8, subsample_freq=1,
+                              colsample_bytree=0.8, verbose=-1, n_jobs=2, random_state=0).fit(X, y)
+
+
+def attempts(data, group, rng, cols=tuple(SETS.values())):
+    """Rows (owner, label 1 = impostor, samples merged) and their features, for every owner in the group and set of timings."""
+    meta, X = [], [[] for _ in cols]
     for u in group:
         enrol, own = data[u][4 * 50 - ENROL:4 * 50], data[u][200:]
         others = [v for v in group if v != u]
@@ -89,9 +111,10 @@ def attempts(data, group, rng):
             starts = np.arange(0, 200 - n + 1, n)
             gen = np.array([mean_of(own[s:s + n]) for s in starts])
             imp = np.array([mean_of(data[others[rng.integers(len(others))]][200 + s:200 + s + n]) for s in rng.integers(0, 200 - n + 1, len(starts))])
-            X += [features(enrol, gen), features(enrol, imp)]
+            for x, c in zip(X, cols):
+                x += [features(enrol[:, c], gen[:, c]), features(enrol[:, c], imp[:, c])]
             meta += [(u, 0, n)] * len(gen) + [(u, 1, n)] * len(imp)
-    return pd.DataFrame(meta, columns=["owner", "y", "n"]), np.vstack(X)
+    return pd.DataFrame(meta, columns=["owner", "y", "n"]), [np.vstack(x) for x in X]
 
 
 def mean_of(rows):
@@ -107,6 +130,17 @@ def eer(y, s):
 
 def mean_auc(m, s):
     return float(np.mean([roc_auc_score(m.y[m.n == n], s[m.n == n]) for n in LENGTHS]))
+
+
+def resampled_auc(y, s, owner, counts):
+    """ROC-AUC with every person counted counts[draw, person] times, ties worth a half."""
+    _, tie = np.unique(s, return_inverse=True)
+    out = []
+    for c in counts:
+        w = c[owner]
+        neg, pos = np.bincount(tie, w * (y == 0)), np.bincount(tie, w * (y == 1))
+        out.append((pos * (np.cumsum(neg) - neg / 2)).sum() / (neg.sum() * pos.sum()))
+    return np.array(out)
 
 
 def published_check(df):
@@ -125,9 +159,7 @@ def main(path):
     df = pd.read_csv(path)
     check = published_check(df)
     assert abs(check - 0.0962) < 0.002, check
-    ms = (df[list(PAIRS.values())] * 1000).round()
-    ms = ms.where((ms > 20) & (ms < 1500))
-    data = {u: ms[df.subject == u].to_numpy() for u in sorted(df.subject.unique())}
+    data = timings(df)
     people = np.random.default_rng(0).permutation(sorted(data))
     folds = np.array_split(people, FOLDS)
     served = json.load(open(os.path.join(ROOT, "service", "models", "typing_verifier.json")))
@@ -138,18 +170,17 @@ def main(path):
         train = [u for u in people if u not in set(test)]
         tm, tX = attempts(data, train, np.random.default_rng(100 + i))
         m, X = attempts(data, list(test), np.random.default_rng(200 + i))
-        ok, tok = ~np.isnan(X).any(1), ~np.isnan(tX).any(1)
-        m, X, tm, tX = m[ok].reset_index(drop=True), X[ok], tm[tok], tX[tok]
-        mu, sd = tX.mean(0), tX.std(0) + 1e-9
-        lr = LogisticRegression(C=1.0, max_iter=2000).fit((tX - mu) / sd, tm.y)
-        gbm = lgb.LGBMClassifier(n_estimators=300, learning_rate=0.05, num_leaves=31, min_child_samples=50, subsample=0.8, subsample_freq=1,
-                                 colsample_bytree=0.8, verbose=-1, n_jobs=2, random_state=0).fit(tX, tm.y)
-        m["median_z"], m["served_aalto"] = X[:, 0], aalto(X)
-        m["cmu_lr"], m["cmu_gbm"] = lr.predict_proba((X - mu) / sd)[:, 1], gbm.predict_proba(X)[:, 1]
+        ok, tok = ~np.isnan(X[0]).any(1), ~np.isnan(tX[0]).any(1)
+        m, X, tm, tX = m[ok].reset_index(drop=True), [x[ok] for x in X], tm[tok], [x[tok] for x in tX]
+        mu, sd = tX[0].mean(0), tX[0].std(0) + 1e-9
+        lr = LogisticRegression(C=1.0, max_iter=2000).fit((tX[0] - mu) / sd, tm.y)
+        m["median_z"], m["cmu_lr"] = X[0][:, 0], lr.predict_proba((X[0] - mu) / sd)[:, 1]
+        for name, x, tx in zip(SETS, X, tX):
+            m["served_aalto" + name], m["cmu_gbm" + name] = aalto(x), verifier(tx, tm.y).predict_proba(x)[:, 1]
         m["fold"], m["unscored"] = i, int((~ok).sum())
         parts.append(m)
     m = pd.concat(parts, ignore_index=True)
-    names = ["median_z", "served_aalto", "cmu_lr", "cmu_gbm"]
+    names = ["median_z", "cmu_lr"] + [k + n for n in SETS for k in ("served_aalto", "cmu_gbm")]
     res = {"scorers": {}, "difference_to_served_mean_roc_auc": {}}
     for k in names:
         res["scorers"][k] = {"mean_roc_auc": round(mean_auc(m, m[k]), 4)} | {
@@ -159,13 +190,11 @@ def main(path):
         d, hit = m[m.n == n], m.served_aalto[m.n == n] > served["threshold"]
         res["scorers"]["served_aalto"][f"{n}_sample"] |= {"false_alarm_rate_at_live_threshold": round(float(hit[d.y == 0].mean()), 4),
                                                          "impostors_caught_at_live_threshold": round(float(hit[d.y == 1].mean()), 4)}
-    rng, by = np.random.default_rng(7), {u: g for u, g in m.groupby("owner")}
-    draws = []
-    for _ in range(BOOT):
-        b = pd.concat([by[u] for u in rng.choice(list(by), len(by))], ignore_index=True)
-        base = mean_auc(b, b.served_aalto)
-        draws.append([mean_auc(b, b[k]) - base for k in names])
-    draws = np.array(draws)
+    owner, who = pd.factorize(m.owner)
+    counts = np.random.default_rng(7).multinomial(len(who), np.full(len(who), 1 / len(who)), BOOT)
+    draws = np.column_stack([np.mean([resampled_auc(m.y[m.n == n].to_numpy(), m[k][m.n == n].to_numpy(), owner[m.n == n], counts)
+                                      for n in LENGTHS], 0) for k in names])
+    draws -= draws[:, [names.index("served_aalto")]]
     for j, k in enumerate(names):
         if k != "served_aalto":
             res["difference_to_served_mean_roc_auc"][k] = {

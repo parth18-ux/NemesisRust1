@@ -1,0 +1,206 @@
+{
+ "dataset": "CMU Keystroke Dynamics Benchmark (real people, one password)",
+ "source": "https://www.kaggle.com/datasets/carnegiecylab/keystroke-dynamics-benchmark-data-set (the authors' own copy)",
+ "citation": "Killourhy and Maxion. Comparing Anomaly-Detection Algorithms for Keystroke Dynamics. DSN 2009.",
+ "sha256": "b11d23538b1865fa6ecf4e8b78567caa312e9c1027604bb022fcc6ad7eaa7a33",
+ "people": 51,
+ "folds": 5,
+ "enrol_samples": 8,
+ "letter_pairs": [
+  "ti",
+  "ie",
+  "ro",
+  "oa",
+  "an",
+  "nl"
+ ],
+ "attempts": 27123,
+ "unscored": 9,
+ "published_check": {
+  "scaled_manhattan_mean_eer": 0.0955,
+  "published": 0.0962
+ },
+ "scorers": {
+  "median_z": {
+   "mean_roc_auc": 0.8214,
+   "1_sample": {
+    "roc_auc": 0.8134,
+    "equal_error_rate": 0.2599
+   },
+   "3_sample": {
+    "roc_auc": 0.8293,
+    "equal_error_rate": 0.2472
+   }
+  },
+  "cmu_lr": {
+   "mean_roc_auc": 0.8573,
+   "1_sample": {
+    "roc_auc": 0.8477,
+    "equal_error_rate": 0.2403
+   },
+   "3_sample": {
+    "roc_auc": 0.8668,
+    "equal_error_rate": 0.2213
+   }
+  },
+  "served_aalto": {
+   "mean_roc_auc": 0.8668,
+   "1_sample": {
+    "roc_auc": 0.8643,
+    "equal_error_rate": 0.2199,
+    "false_alarm_rate_at_live_threshold": 0.0727,
+    "impostors_caught_at_live_threshold": 0.5704
+   },
+   "3_sample": {
+    "roc_auc": 0.8692,
+    "equal_error_rate": 0.2145,
+    "false_alarm_rate_at_live_threshold": 0.0573,
+    "impostors_caught_at_live_threshold": 0.5541
+   }
+  },
+  "cmu_gbm": {
+   "mean_roc_auc": 0.8604,
+   "1_sample": {
+    "roc_auc": 0.8545,
+    "equal_error_rate": 0.2368
+   },
+   "3_sample": {
+    "roc_auc": 0.8663,
+    "equal_error_rate": 0.2262
+   }
+  },
+  "served_aalto_letter_holds": {
+   "mean_roc_auc": 0.9384,
+   "1_sample": {
+    "roc_auc": 0.9306,
+    "equal_error_rate": 0.1506
+   },
+   "3_sample": {
+    "roc_auc": 0.9463,
+    "equal_error_rate": 0.131
+   }
+  },
+  "cmu_gbm_letter_holds": {
+   "mean_roc_auc": 0.9486,
+   "1_sample": {
+    "roc_auc": 0.939,
+    "equal_error_rate": 0.1447
+   },
+   "3_sample": {
+    "roc_auc": 0.9582,
+    "equal_error_rate": 0.1224
+   }
+  },
+  "served_aalto_all_pairs": {
+   "mean_roc_auc": 0.9097,
+   "1_sample": {
+    "roc_auc": 0.9015,
+    "equal_error_rate": 0.1852
+   },
+   "3_sample": {
+    "roc_auc": 0.918,
+    "equal_error_rate": 0.1659
+   }
+  },
+  "cmu_gbm_all_pairs": {
+   "mean_roc_auc": 0.8981,
+   "1_sample": {
+    "roc_auc": 0.8888,
+    "equal_error_rate": 0.2013
+   },
+   "3_sample": {
+    "roc_auc": 0.9074,
+    "equal_error_rate": 0.1839
+   }
+  },
+  "served_aalto_everything": {
+   "mean_roc_auc": 0.9583,
+   "1_sample": {
+    "roc_auc": 0.9514,
+    "equal_error_rate": 0.1204
+   },
+   "3_sample": {
+    "roc_auc": 0.9653,
+    "equal_error_rate": 0.1009
+   }
+  },
+  "cmu_gbm_everything": {
+   "mean_roc_auc": 0.9645,
+   "1_sample": {
+    "roc_auc": 0.9557,
+    "equal_error_rate": 0.1195
+   },
+   "3_sample": {
+    "roc_auc": 0.9732,
+    "equal_error_rate": 0.086
+   }
+  }
+ },
+ "difference_to_served_mean_roc_auc": {
+  "median_z": {
+   "difference": -0.0454,
+   "interval_95": [
+    -0.0624,
+    -0.0287
+   ]
+  },
+  "cmu_lr": {
+   "difference": -0.0095,
+   "interval_95": [
+    -0.0245,
+    0.0034
+   ]
+  },
+  "cmu_gbm": {
+   "difference": -0.0064,
+   "interval_95": [
+    -0.0174,
+    0.0045
+   ]
+  },
+  "served_aalto_letter_holds": {
+   "difference": 0.0716,
+   "interval_95": [
+    0.0501,
+    0.0936
+   ]
+  },
+  "cmu_gbm_letter_holds": {
+   "difference": 0.0818,
+   "interval_95": [
+    0.0606,
+    0.1034
+   ]
+  },
+  "served_aalto_all_pairs": {
+   "difference": 0.0429,
+   "interval_95": [
+    0.0298,
+    0.0565
+   ]
+  },
+  "cmu_gbm_all_pairs": {
+   "difference": 0.0313,
+   "interval_95": [
+    0.0155,
+    0.047
+   ]
+  },
+  "served_aalto_everything": {
+   "difference": 0.0915,
+   "interval_95": [
+    0.0703,
+    0.1142
+   ]
+  },
+  "cmu_gbm_everything": {
+   "difference": 0.0977,
+   "interval_95": [
+    0.0769,
+    0.1202
+   ]
+  }
+ },
+ "best_cmu_model": "cmu_gbm",
+ "rule_a_passed": false
+}
