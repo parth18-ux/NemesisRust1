@@ -35,7 +35,12 @@ Extra groups, test only: people on phone screens and people aged 50 or over (fir
 three parts), with impostors from the test people. Some were in the extra groups of the earlier run, which chose nothing.
 Uncertainty. 95% intervals over 1,000 resamples of whole people (owners).
 Result: research/out/typing_holds_eval.json
-Changes after the first run: one crash while reading a broken line, fixed before any score was computed.
+Changes after the first run. (0) A crash while reading a broken line was fixed before any score was computed. (1) That run
+dropped the 24,704 of 64,000 test attempts that pairs alone cannot score, because fewer than 5 pairs were typed in 3 of the
+owner's sentences. With holds nearly all of them can be scored, and the live check will score them. So holds now train on, set the
+threshold on and report all attempts that they can score ("with_holds_all_attempts"); the choice still compares the same attempts.
+(2) Since the first run had read its 4,000 test people, the test now uses 4,000 other people that no run has read. The rule is
+the same. The first run chose aalto_holds too; its file is in the commit before this change.
 """
 import csv, io, json, os, random, sys, warnings, zipfile
 from multiprocessing import Pool
@@ -122,12 +127,27 @@ def attempts(group, pool_people, seed):
     one = [(0, 1)] * 6 + [(0, 3)] * 2 + [(1, 1)] * 6 + [(1, 3)] * 2
     meta = pd.DataFrame([(u, y, n) for u in group for y, n in one], columns=["owner", "y", "n"])
     X, H = np.vstack([a for a, _ in got]), np.vstack([b for _, b in got])
-    ok = ~np.isnan(X).any(1)
-    return meta[ok].reset_index(drop=True), X[ok], H[ok], int((~ok).sum())
+    return Part(meta, X, H)
 
 
-def fit(tm, X, H):
-    return c.verifier(np.vstack([X, H]), np.r_[tm.y, tm.y])
+class Part:
+    """Attempts of a group of people: m, X, H are those that pairs alone can score, am and aH all that pairs and holds can score."""
+
+    def __init__(self, meta, X, H):
+        ok, scored = ~np.isnan(X).any(1), ~np.isnan(H).any(1)
+        self.m, self.X, self.H = meta[ok].reset_index(drop=True), X[ok], H[ok]
+        self.am, self.aH = meta[scored].reset_index(drop=True), H[scored]
+        self.scored = {"attempts": len(meta), "scored_with_pairs_only": round(float(ok.mean()), 4), "scored_with_holds": round(float(scored.mean()), 4)}
+
+    def fit(self):
+        return c.verifier(np.vstack([self.X, self.aH]), np.r_[self.m.y, self.am.y])
+
+    def numbers(self, f, thr):
+        return {"with_holds": numbers(self.m, f(self.H), thr), "with_holds_all_attempts": numbers(self.am, f(self.aH), thr), "pairs_only": numbers(self.m, f(self.X), thr)}
+
+
+def genuine_singles(m):
+    return ((m.y == 0) & (m.n == 1)).to_numpy()
 
 
 def numbers(m, s, thr):
@@ -156,12 +176,12 @@ def main(path, cmu_path, adopt):
     random.Random(0).shuffle(names)
     fresh = names[8000:]
     random.Random(1).shuffle(fresh)
-    chosen, rest = fresh[:13500], fresh[13500:]
-    people = load(path, chosen)
-    ids, groups = list(people), {}
-    for g, n in PARTS.items():
-        groups[g], ids = {u: people[u] for u in ids[:n]}, ids[n:]
-        assert len(groups[g]) == n, g
+    rest = fresh[19500:]
+    people, new = load(path, fresh[:13500]), load(path, fresh[13500:19500])
+    ids = list(people)
+    parts = {"train": ids[:4000], "validation": ids[4000:6000], "test": list(new)[:4000]}
+    groups = {g: {u: (people | new)[u] for u in v} for g, v in parts.items()}
+    assert {g: len(v) for g, v in groups.items()} == PARTS
     age = {u: int(r["AGE"]) if r["AGE"].isdigit() else 0 for u, r in meta.items()}
     keyboard = {u: r["KEYBOARD_TYPE"] for u, r in meta.items()}
     extra = {"phone_screen": [n for n in rest if keyboard.get(person(n)) == "on-screen"][:EXTRA], "age_50_plus": [n for n in rest if age.get(person(n), 0) >= 50][:EXTRA]}
@@ -170,57 +190,57 @@ def main(path, cmu_path, adopt):
     data = {g: attempts(d, d, 10 + i) for i, (g, d) in enumerate(groups.items())}
     cmu = c.timings(pd.read_csv(cmu_path))
     cm, (cX, cH) = c.attempts(cmu, sorted(cmu), np.random.default_rng(300), [c.SETS[""], c.SETS["_letter_holds"]])
-    ok = ~np.isnan(cX).any(1)
-    cm, cX, cH = cm[ok].reset_index(drop=True), cX[ok], cH[ok]
+    cp = Part(cm, cX, cH)
     served_file = json.load(open(MODEL))
     old = served_file.get("trained_on", "")
     assert old.startswith("Aalto 136M Keystrokes, 2,867"), "the served model must be the one before this change"
     served = c.booster(served_file["booster"])
-    tm, tX, tH, _ = data["train"]
     models = {"served_holds": served}
-    trained = {"aalto_holds": fit(tm, tX, tH), "cmu_holds": fit(cm, cX, cH)}
+    trained = {"aalto_holds": data["train"].fit(), "cmu_holds": cp.fit()}
     models |= {k: (lambda X, g=g: g.predict_proba(X)[:, 1]) for k, g in trained.items()}
 
-    vm, vX, vH, _ = data["validation"]
-    genuine = ((vm.y == 0) & (vm.n == 1)).to_numpy()
-    threshold = {k: float(max(np.quantile(f(X)[genuine], 0.95) for X in (vX, vH))) for k, f in models.items()}
+    v = data["validation"]
+    vm, vX, vH = v.m, v.X, v.H
+    threshold = {k: float(max(np.quantile(f(X)[genuine_singles(m)], 0.95) for m, X in ((v.m, v.X), (v.am, v.aH)))) for k, f in models.items()}
     base = c.mean_auc(vm, served(vX))
     val = {"served": numbers(vm, served(vX), served_file["threshold"])} | {
-        k: {"with_holds": numbers(vm, f(vH), threshold[k]), "pairs_only": numbers(vm, f(vX), threshold[k])} for k, f in models.items()}
+        k: v.numbers(f, threshold[k]) for k, f in models.items()}
     auc = {k: c.mean_auc(vm, f(vH)) for k, f in models.items()}
     best = max(auc, key=auc.get)
     pick = "served_holds" if auc["served_holds"] >= auc[best] - 0.005 else best
     if pick == "cmu_holds":
         on_cmu = json.load(open(os.path.join(c.ROOT, "research", "out", "cmu_eval.json")))["difference_to_served_mean_roc_auc"]["cmu_gbm_letter_holds"]
     else:
-        on_cmu = difference(cm, models[pick](cH), served(cX))
+        on_cmu = difference(cp.m, models[pick](cp.H), served(cp.X))
     rule = {"gain_on_validation": round(auc[pick] - base, 4), "gain_is_enough": bool(auc[pick] >= base + 0.02),
             "pairs_only_change_on_validation": round(c.mean_auc(vm, models[pick](vX)) - base, 4),
             "pairs_only_not_worse": bool(c.mean_auc(vm, models[pick](vX)) >= base - 0.005),
             "on_cmu_people": on_cmu, "shows_on_cmu": bool(on_cmu["interval_95"][0] > 0)}
     passed = rule["gain_is_enough"] and rule["pairs_only_not_worse"] and rule["shows_on_cmu"]
 
-    m, X, H, unscored = data["test"]
+    t = data["test"]
+    m, X, H = t.m, t.X, t.H
     s0, thr0 = served(X), served_file["threshold"]
-    test = {"served": numbers(m, s0, thr0)} | {k: {"with_holds": numbers(m, f(H), threshold[k]), "pairs_only": numbers(m, f(X), threshold[k]),
-                                                    "with_holds_against_served": difference(m, f(H), s0)} for k, f in models.items()}
+    test = {"served": numbers(m, s0, thr0)} | {k: t.numbers(f, threshold[k]) | {"with_holds_against_served": difference(m, f(H), s0)} for k, f in models.items()}
     f, thr = models[pick], threshold[pick]
 
-    def alarms(sel, m, X, H):
-        k = ((m.y == 0) & (m.n == 1)).to_numpy() & sel
-        return {"genuine_attempts": int(k.sum()), "served": round(float((served(X)[k] > thr0).mean()), 4), "chosen_with_holds": round(float((f(H)[k] > thr).mean()), 4),
-                "chosen_pairs_only": round(float((f(X)[k] > thr).mean()), 4)}
-    who = m.owner.map(lambda u: (age.get(u, 0), keyboard.get(u), meta.get(u, {}).get("GENDER")))
-    groups_test = {"age_under_50": who.map(lambda w: 0 < w[0] < 50), "age_50_plus": who.map(lambda w: w[0] >= 50), "keyboard_full": who.map(lambda w: w[1] == "full"),
-                   "keyboard_laptop": who.map(lambda w: w[1] == "laptop"), "gender_female": who.map(lambda w: w[2] == "female"), "gender_male": who.map(lambda w: w[2] == "male")}
-    fairness, more = {k: alarms(v.to_numpy(), m, X, H) for k, v in groups_test.items()}, {}
+    in_group = {"age_under_50": lambda u: 0 < age.get(u, 0) < 50, "age_50_plus": lambda u: age.get(u, 0) >= 50, "keyboard_full": lambda u: keyboard.get(u) == "full",
+                "keyboard_laptop": lambda u: keyboard.get(u) == "laptop", "gender_female": lambda u: meta.get(u, {}).get("GENDER") == "female",
+                "gender_male": lambda u: meta.get(u, {}).get("GENDER") == "male"}
+
+    def alarms(f, thr, m, X, inside):
+        k = genuine_singles(m) & m.owner.map(inside).to_numpy()
+        return {"genuine_attempts": int(k.sum()), "false_alarm_rate": round(float((f(X)[k] > thr).mean()), 4)}
+    fairness = {g: {"served": alarms(served, thr0, m, X, q), "chosen_with_holds_all_attempts": alarms(f, thr, t.am, t.aH, q), "chosen_pairs_only": alarms(f, thr, m, X, q)}
+                for g, q in in_group.items()}
+    more = {}
     for i, (g, d) in enumerate(extra.items()):
-        em, eX, eH, _ = attempts(d, groups["test"], 50 + i)
-        more[g] = {"people": len(d), "served": numbers(em, served(eX), thr0), "chosen_with_holds": numbers(em, f(eH), thr), "chosen_pairs_only": numbers(em, f(eX), thr)}
+        e = attempts(d, groups["test"], 50 + i)
+        more[g] = {"people": len(d), "scored": e.scored, "served": numbers(e.m, served(e.X), thr0), "chosen": e.numbers(f, thr)}
 
     res = {"dataset": "Aalto 136M Keystrokes (real; desktop, laptop and phone keyboards)", "source": "https://userinterfaces.aalto.fi/136Mkeystrokes/",
            "citation": "Dhakal, Feit, Kristensson, Oulasvirta. Observations on Typing from 136 Million Keystrokes. CHI 2018.",
-           "licence": "non-commercial use with attribution", "people": {g: len(d) for g, d in groups.items()}, "enrol_sentences": ENROL, "test_attempts_unscored": unscored,
+           "licence": "non-commercial use with attribution", "people": {g: len(d) for g, d in groups.items()}, "enrol_sentences": ENROL, "test_scored": t.scored,
            "validation": val, "chosen": pick, "rule": rule, "adopt": bool(passed), "thresholds": {"served": thr0} | {k: round(v, 4) for k, v in threshold.items()},
            "test": test, "test_false_alarms_by_group": fairness, "extra_groups": more}
     json.dump(res, open(os.path.join(c.ROOT, "research", "out", "typing_holds_eval.json"), "w"), indent=1)
