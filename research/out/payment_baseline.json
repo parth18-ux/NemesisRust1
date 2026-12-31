@@ -111,8 +111,8 @@
         }
       },
       "accessed": {
-        "train": "research/out/unified_train.json; service/models/cascade_config.json",
-        "validation": "research/out/pooled_hardening.json; research/out/calibration_eval.json; results/retrain_extended.json",
+        "train": "research/out/unified_train.json; service/models/cascade_config.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/calibration_eval.json; results/retrain_extended.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/retrain_cohorts.json; results/retrain_extended.json; service/models/benchmark_results.json; results/context_tuning_HI.json; results/coordination_eval.json; results/full_eval_HI.json; results/holdout_eval.json; results/l2_halves_check.json; results/layered_engine.json; results/live_path_audit.json; results/model_comparison_sequence.json; results/model_comparison_tabular.json; results/motif_reasons.json; results/mule_signature_check.json; results/pilot_rehearsal.json; results/postanalysis.json; results/sequence_blend_check.json; research/out/account_aggregation.json; research/out/aml_hardening.json; research/out/evasion_suite.json; research/out/full_hi_eval.json; research/out/hardened_eval.json; research/out/hardened_eval_served.json; research/out/hardened_transfer.json; research/out/l3_eval.json; research/out/l3_stack_eval.json; research/out/regression_metrics.json; research/out/served_eval.json; research/out/slice_results.json; research/out/structuring_defence.json"
       },
       "demo_slice": "service/models/demo_stream.csv.gz is rows 3,962,676 to 4,122,675 (research/full_hi_eval.py), so its evaluation window, from slice row 100,000, lies in the test part."
@@ -157,8 +157,8 @@
         }
       },
       "accessed": {
-        "train": "research/out/unified_train.json; research/out/aml_hardening.json",
-        "validation": "research/out/pooled_hardening.json; research/out/aml_hardening.json",
+        "train": "research/out/unified_train.json; research/out/aml_hardening.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/aml_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/aml_hardening.json; research/out/hardened_transfer.json"
       }
     },
@@ -184,8 +184,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json",
-        "validation": "research/out/pooled_hardening.json",
+        "train": "research/out/unified_train.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -211,8 +211,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json; service/models/cascade_config.json",
-        "validation": "research/out/pooled_hardening.json; results/retrain_extended.json",
+        "train": "research/out/unified_train.json; service/models/cascade_config.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; results/retrain_extended.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; results/full_eval_LI.json; results/context_tuning_LI_fixed.json; results/coordination_eval.json; results/l2_halves_check.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -238,8 +238,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json",
-        "validation": "research/out/pooled_hardening.json",
+        "train": "research/out/unified_train.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -265,8 +265,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json",
-        "validation": "research/out/pooled_hardening.json",
+        "train": "research/out/unified_train.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -330,8 +330,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json",
-        "validation": "research/out/pooled_hardening.json",
+        "train": "research/out/unified_train.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/amlgentex_transfer.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -384,8 +384,8 @@
         "checked": "2026-12-24"
       },
       "accessed": {
-        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json",
-        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json",
+        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -412,8 +412,8 @@
         "note": "Attribution and share-alike conditions apply."
       },
       "accessed": {
-        "train": "research/out/unified_train.json; results/paysim_eval.json",
-        "validation": "research/out/pooled_hardening.json; results/paysim_eval.json",
+        "train": "research/out/unified_train.json; results/paysim_eval.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; results/paysim_eval.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; results/paysim_eval.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },
@@ -440,8 +440,8 @@
         "note": "Licence of the repository that contains the data; the data has no separate licence statement."
       },
       "accessed": {
-        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json",
-        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json",
+        "train": "research/out/unified_train.json; research/out/real_vs_synthetic.json; research/out/commercial_payment.json",
+        "validation": "research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/commercial_payment.json",
         "test": "research/out/unified_train.json; research/out/pooled_hardening.json; research/out/real_vs_synthetic.json; research/out/hardened_transfer.json; research/out/aml_hardening.json"
       }
     },

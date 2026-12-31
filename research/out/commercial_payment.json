@@ -1,0 +1,478 @@
+{
+ "sets": {
+  "hismall": {
+   "train_positives": 2298,
+   "train_genuine_sampled": 299740
+  },
+  "himed": {
+   "train_positives": 15536,
+   "train_genuine_sampled": 298649
+  },
+  "hi_large": {
+   "train_positives": 108032,
+   "train_genuine_sampled": 300120
+  },
+  "li_small": {
+   "train_positives": 1813,
+   "train_genuine_sampled": 299848
+  },
+  "li_medium": {
+   "train_positives": 8137,
+   "train_genuine_sampled": 298909
+  },
+  "li_large": {
+   "train_positives": 54557,
+   "train_genuine_sampled": 299456
+  },
+  "amlgentex": {
+   "train_positives": 79731,
+   "train_genuine_sampled": 294928
+  },
+  "sparkov": {
+   "train_positives": 6401,
+   "train_genuine_sampled": 297912
+  },
+  "paysim": {
+   "train_positives": 3189,
+   "train_genuine_sampled": 299984
+  },
+  "tabformer": {
+   "train_positives": 18064,
+   "train_genuine_sampled": 300279
+  }
+ },
+ "left_out": {
+  "samld": "CC BY-NC-SA 4.0",
+  "banksim": "CC BY-NC-SA 4.0",
+  "ieee": "Kaggle competition rules, reported as non-commercial"
+ },
+ "validation": {
+  "hismall": {
+   "positives": 1082,
+   "score": {
+    "served": {
+     "pr_auc": 0.6469,
+     "roc_auc": 0.9882
+    },
+    "candidate": {
+     "pr_auc": 0.6597,
+     "roc_auc": 0.9886
+    },
+    "without_paysim": {
+     "pr_auc": 0.6581,
+     "roc_auc": 0.9888
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.643,
+     "roc_auc": 0.9855
+    },
+    "candidate": {
+     "pr_auc": 0.649,
+     "roc_auc": 0.9865
+    },
+    "without_paysim": {
+     "pr_auc": 0.6521,
+     "roc_auc": 0.9868
+    }
+   }
+  },
+  "himed": {
+   "positives": 9052,
+   "score": {
+    "served": {
+     "pr_auc": 0.633,
+     "roc_auc": 0.988
+    },
+    "candidate": {
+     "pr_auc": 0.6481,
+     "roc_auc": 0.9882
+    },
+    "without_paysim": {
+     "pr_auc": 0.6491,
+     "roc_auc": 0.9884
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.639,
+     "roc_auc": 0.9855
+    },
+    "candidate": {
+     "pr_auc": 0.6577,
+     "roc_auc": 0.9871
+    },
+    "without_paysim": {
+     "pr_auc": 0.6572,
+     "roc_auc": 0.9874
+    }
+   }
+  },
+  "hi_large": {
+   "positives": 46210,
+   "score": {
+    "served": {
+     "pr_auc": 0.4399,
+     "roc_auc": 0.944
+    },
+    "candidate": {
+     "pr_auc": 0.5878,
+     "roc_auc": 0.984
+    },
+    "without_paysim": {
+     "pr_auc": 0.5872,
+     "roc_auc": 0.9849
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.5166,
+     "roc_auc": 0.9395
+    },
+    "candidate": {
+     "pr_auc": 0.606,
+     "roc_auc": 0.986
+    },
+    "without_paysim": {
+     "pr_auc": 0.6026,
+     "roc_auc": 0.9858
+    }
+   }
+  },
+  "li_small": {
+   "positives": 827,
+   "score": {
+    "served": {
+     "pr_auc": 0.303,
+     "roc_auc": 0.9776
+    },
+    "candidate": {
+     "pr_auc": 0.3087,
+     "roc_auc": 0.9774
+    },
+    "without_paysim": {
+     "pr_auc": 0.3118,
+     "roc_auc": 0.9774
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.3022,
+     "roc_auc": 0.9746
+    },
+    "candidate": {
+     "pr_auc": 0.3166,
+     "roc_auc": 0.9764
+    },
+    "without_paysim": {
+     "pr_auc": 0.3211,
+     "roc_auc": 0.9766
+    }
+   }
+  },
+  "li_medium": {
+   "positives": 4121,
+   "score": {
+    "served": {
+     "pr_auc": 0.2395,
+     "roc_auc": 0.9759
+    },
+    "candidate": {
+     "pr_auc": 0.2457,
+     "roc_auc": 0.9763
+    },
+    "without_paysim": {
+     "pr_auc": 0.242,
+     "roc_auc": 0.9765
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.2484,
+     "roc_auc": 0.9723
+    },
+    "candidate": {
+     "pr_auc": 0.2569,
+     "roc_auc": 0.9744
+    },
+    "without_paysim": {
+     "pr_auc": 0.2536,
+     "roc_auc": 0.9749
+    }
+   }
+  },
+  "li_large": {
+   "positives": 20898,
+   "score": {
+    "served": {
+     "pr_auc": 0.0899,
+     "roc_auc": 0.8875
+    },
+    "candidate": {
+     "pr_auc": 0.1984,
+     "roc_auc": 0.968
+    },
+    "without_paysim": {
+     "pr_auc": 0.2093,
+     "roc_auc": 0.9698
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.1715,
+     "roc_auc": 0.8812
+    },
+    "candidate": {
+     "pr_auc": 0.2158,
+     "roc_auc": 0.9723
+    },
+    "without_paysim": {
+     "pr_auc": 0.2191,
+     "roc_auc": 0.9725
+    }
+   }
+  },
+  "amlgentex": {
+   "positives": 26423,
+   "score": {
+    "served": {
+     "pr_auc": 0.0853,
+     "roc_auc": 0.6965
+    },
+    "candidate": {
+     "pr_auc": 0.1302,
+     "roc_auc": 0.7653
+    },
+    "without_paysim": {
+     "pr_auc": 0.1345,
+     "roc_auc": 0.7644
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.095,
+     "roc_auc": 0.7038
+    },
+    "candidate": {
+     "pr_auc": 0.1468,
+     "roc_auc": 0.7749
+    },
+    "without_paysim": {
+     "pr_auc": 0.151,
+     "roc_auc": 0.7751
+    }
+   }
+  },
+  "sparkov": {
+   "positives": 1901,
+   "score": {
+    "served": {
+     "pr_auc": 0.8013,
+     "roc_auc": 0.9899
+    },
+    "candidate": {
+     "pr_auc": 0.8266,
+     "roc_auc": 0.9874
+    },
+    "without_paysim": {
+     "pr_auc": 0.8474,
+     "roc_auc": 0.9898
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.8395,
+     "roc_auc": 0.9916
+    },
+    "candidate": {
+     "pr_auc": 0.8463,
+     "roc_auc": 0.9908
+    },
+    "without_paysim": {
+     "pr_auc": 0.8605,
+     "roc_auc": 0.9917
+    }
+   }
+  },
+  "paysim": {
+   "positives": 770,
+   "score": {
+    "served": {
+     "pr_auc": 0.0191,
+     "roc_auc": 0.8961
+    },
+    "candidate": {
+     "pr_auc": 0.022,
+     "roc_auc": 0.9011
+    },
+    "without_paysim": {
+     "pr_auc": 0.0004,
+     "roc_auc": 0.2847
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.0281,
+     "roc_auc": 0.9017
+    },
+    "candidate": {
+     "pr_auc": 0.0458,
+     "roc_auc": 0.9076
+    },
+    "without_paysim": {
+     "pr_auc": 0.0004,
+     "roc_auc": 0.2807
+    }
+   }
+  },
+  "tabformer": {
+   "positives": 6860,
+   "score": {
+    "served": {
+     "pr_auc": 0.1973,
+     "roc_auc": 0.9414
+    },
+    "candidate": {
+     "pr_auc": 0.2089,
+     "roc_auc": 0.9342
+    },
+    "without_paysim": {
+     "pr_auc": 0.235,
+     "roc_auc": 0.9517
+    }
+   },
+   "second_opinion_alone": {
+    "served": {
+     "pr_auc": 0.2215,
+     "roc_auc": 0.9539
+    },
+    "candidate": {
+     "pr_auc": 0.2379,
+     "roc_auc": 0.9578
+    },
+    "without_paysim": {
+     "pr_auc": 0.2553,
+     "roc_auc": 0.9608
+    }
+   }
+  }
+ },
+ "hismall_bands": {
+  "served": {
+   "verify": {
+    "alerts": 10120,
+    "recall": 0.8281,
+    "precision": 0.0885
+   },
+   "hold": {
+    "alerts": 4810,
+    "recall": 0.7911,
+    "precision": 0.178
+   },
+   "block": {
+    "alerts": 1408,
+    "recall": 0.647,
+    "precision": 0.4973
+   }
+  },
+  "candidate": {
+   "verify": {
+    "alerts": 9690,
+    "recall": 0.8309,
+    "precision": 0.0928
+   },
+   "hold": {
+    "alerts": 4633,
+    "recall": 0.7837,
+    "precision": 0.183
+   },
+   "block": {
+    "alerts": 1439,
+    "recall": 0.6479,
+    "precision": 0.4871
+   }
+  },
+  "without_paysim": {
+   "verify": {
+    "alerts": 9724,
+    "recall": 0.8299,
+    "precision": 0.0923
+   },
+   "hold": {
+    "alerts": 4518,
+    "recall": 0.781,
+    "precision": 0.187
+   },
+   "block": {
+    "alerts": 1387,
+    "recall": 0.6451,
+    "precision": 0.5033
+   }
+  }
+ },
+ "hismall_format_attack_pr_auc": {
+  "served": {
+   "Bitcoin": 0.608,
+   "Cash": 0.6049,
+   "Cheque": 0.6051,
+   "Credit Card": 0.6045,
+   "Wire": 0.604
+  },
+  "candidate": {
+   "Bitcoin": 0.624,
+   "Cash": 0.6221,
+   "Cheque": 0.6223,
+   "Credit Card": 0.6213,
+   "Wire": 0.6209
+  },
+  "without_paysim": {
+   "Bitcoin": 0.6258,
+   "Cash": 0.6235,
+   "Cheque": 0.6237,
+   "Credit Card": 0.6235,
+   "Wire": 0.6231
+  }
+ },
+ "comparison": {
+  "checks": {
+   "P1": true,
+   "P2": true,
+   "P3": true
+  },
+  "not_worse": true,
+  "roc_auc_change_other_sets": {
+   "himed": 0.0002,
+   "hi_large": 0.04,
+   "li_small": -0.0002,
+   "li_medium": 0.0004,
+   "li_large": 0.0805,
+   "amlgentex": 0.0688,
+   "sparkov": -0.0025,
+   "paysim": 0.005,
+   "tabformer": -0.0072
+  },
+  "mean_roc_auc_change": 0.0206,
+  "mean_roc_auc_change_95": [
+   0.0199,
+   0.0212
+  ]
+ },
+ "left_out_sets_from_unified_train": {
+  "samld": {
+   "trained_on_it": 0.9998,
+   "never_seen": 0.8032,
+   "note": "ROC-AUC; the second value is a research model with 13 more inputs trained on the 12 other sets"
+  },
+  "banksim": {
+   "trained_on_it": 0.9955,
+   "never_seen": 0.9396,
+   "note": "ROC-AUC; the second value is a research model with 13 more inputs trained on the 12 other sets"
+  },
+  "ieee": {
+   "trained_on_it": 0.5981,
+   "never_seen": 0.435,
+   "note": "ROC-AUC; the second value is a research model with 13 more inputs trained on the 12 other sets"
+  }
+ }
+}

@@ -1491,7 +1491,7 @@ at its source (`research/out/payment_baseline.json`) and the models concerned ar
 |---|---|---|
 | Typing check | Aalto: research and non-commercial use only | **replaced**, see below |
 | Account-takeover check | HMOG: non-commercial research only | a new model exists, Parth decides, see below |
-| Payment second opinion | SAML-D and BankSim: CC BY-NC-SA 4.0; IEEE-CIS: rules not confirmed | a new model is being trained on the ten allowed sets; its comparison follows |
+| Payment second opinion | SAML-D and BankSim: CC BY-NC-SA 4.0; IEEE-CIS: rules not confirmed | a new model passed every rule, Parth decides, see below |
 | Account opening gate | Feedzai Bank Account Fraud: CC BY-NC-SA 4.0. This was not noticed before: the registry said "not recorded" | open: no replacement data found |
 
 The other models are not affected: the payment cascade (IBM, CDLA-Sharing-1.0), the message model (UCI SMS, CC BY 4.0, and our own messages), names and rules. What we owe the
@@ -1511,6 +1511,15 @@ candidate learned from our own simulation only. In four simulated tests it stops
 twice as often and no typing or touch data is sent), but it has an advantage there, because it learned from the same simulator. That world is also too easy: ROC-AUC is 0.996 or more, the input it uses
 most is the number of failed challenges in 24 hours, and an attacker who was stopped once counts again with every further try. The older identity rule stops 38% to 40% there. On the RBA logins, which favour neither, ROC-AUC is 0.608 against 0.622: 0.014 lower, more than the 0.01 the rule allowed, with 141 takeovers and an interval of
 -0.048 to 0.024. Both are weak there: RBA has no phones, payments or SIM changes. The rule says that Parth decides, so `auth_xgb.json` is unchanged.
+
+Payment second opinion (`research/commercial_payment.py`, `research/out/commercial_payment.json`). The recipe of the served model without a change, on the ten of its 13 sets that allow commercial use: the six IBM sets, AMLgentex,
+Sparkov, PaySim and TabFormer. One candidate, rules fixed before training, compared on the validation parts; no test part was read. All three rules hold. On HI-Small PR-AUC is 0.660 against 0.647; at the block
+level it catches 64.8% of the laundering with 1,439 alerts, against 64.7% with 1,408, and at the hold level a little less (78.4% with 4,633, against 79.1% with 4,810). When laundering
+switches its payment format the worst PR-AUC is 0.621 against 0.604. On the other nine sets mean ROC-AUC is 0.021 higher (0.020 to 0.021): the gain is on HI-Large, LI-Large and AMLgentex, and the largest loss is
+0.007 on TabFormer, whose PR-AUC is not lower. Three limits. (1) The maps and bands of both scores were fitted on HI-Small validation, so the HI-Small values are optimistic for both. (2) The comparison does not cover the three left-out
+sets, and the new model will be weaker on payments like theirs: when an earlier research model (`research/out/unified_train.json`) had not seen a set, its ROC-AUC was 0.80 instead of 1.00 on SAML-D, 0.94 instead of 1.00 on
+BankSim and 0.43 instead of 0.60 on IEEE-CIS, the only one with real payments, where no model is good. (3) PaySim is CC BY-SA 4.0. Whether its share-alike clause reaches a trained model is a question for a lawyer. A fit without PaySim is as good on
+the other sets, but on PaySim itself ROC-AUC falls from 0.901 to 0.285. The promotion gate in `payment_baseline.json` keeps the served model until Parth decides.
 
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.

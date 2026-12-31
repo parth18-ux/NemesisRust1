@@ -165,6 +165,8 @@ fn main() -> anyhow::Result<()> {
     let mut w = std::io::BufWriter::with_capacity(1 << 20, sink);
     let names = eng.cfg.features.clone();
     writeln!(w, "row,y,usd,fmt,l1,l2x,l2l,{},{}", names.join(","), EXTRA.join(","))?;
+    // NO_EXTRA=1 leaves the research-only columns empty: faster, and far less memory on the Large files
+    let no_extra = std::env::var("NO_EXTRA").is_ok_and(|v| v == "1");
     let mut extra = Extra::default();
     let t = std::time::Instant::now();
     let mut n = 0usize;
@@ -173,7 +175,7 @@ fn main() -> anyhow::Result<()> {
         n += 1;
         let p = Payment::from_demo_row(r).ok_or_else(|| anyhow::anyhow!("bad row {i}"))?;
         let usd = eng.cfg.usd(p.amount_paid, &p.payment_currency);
-        let ex = extra.row(&p, usd);
+        let ex = if no_extra { [f64::NAN; 21] } else { extra.row(&p, usd) };
         let f = eng.features(&p);
         let y1 = r.y == "1";
         pos += y1 as usize;
