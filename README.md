@@ -201,10 +201,11 @@ RUSETECT_DEMO=1 ./target/release/rusetect-server --port 8000 &
 npm run dev          # open http://localhost:5173/assets/ui/
 ```
 
-CI runs the browser suite at the three widths (`.github/workflows/ci.yml`, job `website`). It also checks accessibility with its own
-code (`audit()` in `smoke.js`), because the licence of axe-core (MPL-2.0) is not one this project uses: names of controls, links and
-images, WCAG AA text contrast in both themes, keyboard order and visible focus. This is not a full WCAG audit: screen reader output
-and 400% zoom are not tested, and neither are browsers other than Chromium.
+CI runs the browser suite at the three widths (`.github/workflows/ci.yml`, job `website`). It also checks the accessibility of the
+workspace with its own code (`audit()` in `smoke.js`), because the licence of axe-core (MPL-2.0) is not one this project uses: names of
+controls, links and images and WCAG AA text contrast on every workspace page in both themes, and keyboard order and visible focus on
+the alerts page. This is not a full WCAG audit: screen reader output and 400% zoom are not tested, and neither are browsers other than
+Chromium.
 
 ## Reproducing the results
 
