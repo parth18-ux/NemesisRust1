@@ -3,7 +3,7 @@
     git worktree add --detach /tmp/recovery-old ece4dab
     (cd /tmp/recovery-old && VERCEL_GIT_COMMIT_SHA=$(git rev-parse HEAD) CARGO_TARGET_DIR=/tmp/recovery-old-target \\
         cargo build --release -p rusetect-server --bin rusetect-server)
-    VERCEL_GIT_COMMIT_SHA=$(git rev-parse HEAD) cargo build --release -p rusetect-server --bin rusetect-server
+    VERCEL_GIT_COMMIT_SHA=$(git rev-parse HEAD) cargo build --release -p rusetect-server --bin rusetect-server --bin rusetect-pilot
     python3 -B tools/recovery_rehearsal.py --old-binary /tmp/recovery-old-target/release/rusetect-server
     git worktree remove /tmp/recovery-old && rm -r /tmp/recovery-old-target
 

@@ -44,7 +44,8 @@ Run the existing [pilot sender](PILOT_ONBOARDING.md) with `--log replay.jsonl` a
 Send the warm-up and holdout payments in chronological order. Record the build, model version and store mode with the
 result so the comparison can be repeated. Use a fresh evaluation store for each build.
 
-The evaluator joins the replay to two exports by `event_id`.
+The evaluator joins the replay to two exports by `event_id`. It is a command of `rusetect-pilot`, one program file built with the
+server ([PILOT_ONBOARDING.md](PILOT_ONBOARDING.md) section 2). It refuses a file with a damaged line instead of leaving the line out.
 
 | Export | Columns |
 |---|---|
@@ -52,7 +53,7 @@ The evaluator joins the replay to two exports by `event_id`.
 | Outcomes | `event_id,case_id,confirmed_at`. Use a shared case ID for payments attached to the same confirmed case. The timestamp is when the payment was confirmed as linked to that case. |
 
 ```bash
-python3 -I tools/pilot_evaluate.py replay.jsonl incumbent.csv outcomes.csv \
+rusetect-pilot evaluate replay.jsonl incumbent.csv outcomes.csv \
     --start 2026-08-01 --end 2026-09-01 --as-of 2026-10-01T00:00:00Z \
     --reviews-per-day 50 > pilot-comparison.json
 ```
@@ -87,7 +88,7 @@ daily capacity, and model revisions before scoring the holdout. Save the exclusi
 seed, and four thresholds in the policy JSON. To generate a policy without outcome labels, run:
 
 ```bash
-python3 -I tools/pilot_freeze_policy.py validation-payments.csv \
+rusetect-pilot freeze-policy validation-payments.csv \
     --start 2026-07-01 --end 2026-08-01 --reviews-per-day 50 --random-seed 41 > policy.json
 ```
 
@@ -110,7 +111,7 @@ the holdout command. The following values are examples.
 ```
 
 ```bash
-python3 -I tools/pilot_queue.py payments.csv outcomes.csv policy.json \
+rusetect-pilot queue payments.csv outcomes.csv policy.json \
     --start 2026-08-01 --end 2026-09-01 --as-of 2026-10-01T00:00:00Z \
     --reviews-per-day 50 > chronological-comparison.json
 ```

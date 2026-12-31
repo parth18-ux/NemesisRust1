@@ -1,4 +1,4 @@
-# One image for the API, the scoring workers and the watcher.
+# One image for the API, the scoring workers, the watcher and the pilot tools.
 #   docker build -f deploy/Dockerfile -t rusetect .
 FROM rust:1.97.0-slim-trixie AS build
 WORKDIR /src
@@ -15,7 +15,7 @@ FROM debian:trixie-slim
 # root certificates for the AI providers' HTTPS (the adapters trust only the system store)
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=build /src/target/release/rusetect-server /src/target/release/rusetect-worker /src/target/release/rusetect-replay /src/target/release/rusetect-watch /usr/local/bin/
+COPY --from=build /src/target/release/rusetect-server /src/target/release/rusetect-worker /src/target/release/rusetect-replay /src/target/release/rusetect-watch /src/target/release/rusetect-pilot /usr/local/bin/
 COPY service service
 COPY fixtures fixtures
 COPY results results

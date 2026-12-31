@@ -1,6 +1,6 @@
 """Monitoring drill (roadmap ML-05, P-05, G-01, G-02): does rusetect-watch report real faults, and nothing else?
 
-    VERCEL_GIT_COMMIT_SHA=$(git rev-parse HEAD) cargo build --release -p rusetect-server --bin rusetect-server --bin rusetect-watch
+    VERCEL_GIT_COMMIT_SHA=$(git rev-parse HEAD) cargo build --release -p rusetect-server --bin rusetect-server --bin rusetect-watch --bin rusetect-pilot
     python3 -B tools/monitoring_drill.py
 
 Two release servers share one local Redis. The watcher runs as an operator runs it, once every INTERVAL seconds.

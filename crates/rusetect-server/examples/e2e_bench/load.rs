@@ -13,7 +13,7 @@ use std::sync::Mutex;
 const READER: &str = "e2e-bench-viewer-key-0123456789";
 const TAG: &str = "load";
 const NO_LIMIT: usize = 1_000_000_000;
-/// a sender gives up on an answer after this long, as tools/pilot_sender.py does; the event is sent again later
+/// a sender gives up on an answer after this long, as rusetect-pilot does; the event is sent again later
 const TIMEOUT: Duration = Duration::from_secs(15);
 const RESENDERS: usize = 32;
 /// status of an event that got no answer: the connection broke, or TIMEOUT passed
