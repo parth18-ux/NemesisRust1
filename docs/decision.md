@@ -1464,25 +1464,25 @@ trained on them cannot score a payment, so the IBM model stays the payment model
 
 | Trained on | Job | Result | Against | Decision |
 |---|---|---|---|---|
-| IBM HI-Small and LI-Small and the other payment sets, served | find laundering payments | ROC-AUC 0.991, PR-AUC 0.720 on HI-Small test (`research/out/served_eval.json`) | HMOG and CMU cannot do this job | stays |
+| IBM HI-Small and LI-Small and the other payment sets, served | find laundering payments | PR-AUC 0.720 on HI-Small test (`research/out/served_eval.json`), ROC-AUC 0.991 (`research/out/hardened_eval_served.json`) | HMOG and CMU cannot do this job | stays |
 | CMU, letter pairs | is it the owner typing? | mean ROC-AUC 0.860 on CMU people it never saw (`research/out/cmu_eval.json`) | 0.867 for the model served then, trained on Aalto | not adopted: a tie |
 | CMU, pairs and hold times | the same | 0.937 on Aalto people (`research/out/typing_holds_eval.json`) | 0.964 for the Aalto model with hold times | not adopted |
 | HMOG, pairs and hold times | the same, on a phone | ROC-AUC 0.784 from one sample (`research/out/hmog_eval.json`) | 0.794 for the new served model, which never saw HMOG | not adopted: a tie, and the licence forbids it |
 | HMOG swipes | is it the owner swiping? | ROC-AUC 0.869 from 10 swipes | no touch model is served | research only: the licence forbids it |
 | **Aalto, pairs and hold times** | is it the owner typing? | **0.964 on 4,000 new people** | 0.879 for the model served then | **adopted** |
 
-What CMU did show: both models got much better when they also knew how long each key is held down. That was exploratory, on 51 people and one
-password, so it was tested again on Aalto with the rule written first (`research/typing_holds_eval.py`): at least 0.02 better on validation,
-callers without hold times lose at most 0.005, and the gain must show on the CMU people too. All three held (+0.084, +0.001, and +0.074
-with an interval above 0). Choices. (1) No new field: a hold time is sent in `digraphs` under the letter alone. A caller that sends pairs only
-gets what it got before. (2) A profile that was enrolled without hold times ignores them in a check until three sessions have them;
+What CMU did show: both models got better when they also knew how long each key is held down (0.867 to 0.938 for the served one). That was exploratory, on
+51 people and one password, so it was tested again on Aalto with the rule written first (`research/typing_holds_eval.py`): at least 0.02 better on
+validation, callers without hold times lose at most 0.005 there, and the gain must show on the CMU people too. All three held (+0.084, +0.001, and +0.074
+with an interval above 0). The third is no independent test: a similar gain on the same people was known when the rule was written. Choices. (1) No new field: a hold time is sent in `digraphs` under the letter alone. A caller that sends pairs only
+keeps working with nearly the same quality: mean ROC-AUC 0.002 higher on Aalto test people, 0.012 lower on the CMU password. (2) A profile that was enrolled without hold times ignores them in a check until three sessions have them;
 otherwise starting to send them would itself look like another person. (3) Digits and signs would help more (0.965 with every key of the CMU password),
 but they are not collected: with letters that gives away most of a password. (4) The threshold stays where the rule puts it. On other days there are more false
 alarms (`docs/SESSION_AND_NETWORK.md`), so the check stays a weak signal of 5 points that never holds a payment alone.
 Licences. HMOG allows non-commercial research only; Parth accepted its terms on 31 December 2026 for research. The account-takeover model
 `auth_xgb.json` was trained by PRAMAAN's authors partly on HMOG, and the typing model on Aalto, which is also non-commercial: both are open
-questions if RuseTect is sold, like the payment model's sources (8aw). The CMU file has no such limit, so a CMU model with hold times (0.937) is the
-fallback for the typing check. The College of William and Mary is not responsible for this analysis of HMOG.
+questions if RuseTect is sold, like the payment model's sources (8aw). No such limit is stated for the CMU file (the page is CC BY-ND 2.0), so a model trained on it with hold
+times is the first fallback to look at for the typing check. It is weaker: 0.937, 48% of impostors caught from one sentence against 74%, and worse than the old model without hold times. The College of William and Mary is not responsible for this analysis of HMOG.
 
 **9. What was not done, and why.**
 - No GNN: no evidence it beats trees with graph features here, and it would complicate serving and explanations.

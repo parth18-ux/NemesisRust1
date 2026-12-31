@@ -344,7 +344,7 @@ function Figures() {
       <div className="grid cols-eq">
         <div>
           <h3>Typing verifier, test people</h3>
-          <p className="small">{t.chosen.v} on {fmt.int(t.people.v)} people not used in training; the live check enrols on the first sentences and tests one or three attempts.</p>
+          <p className="small">{t.chosen.v} on {fmt.int(t.people.v)} people not used in training; each enrolled with 8 sentences and was then tested on one or three.</p>
           <div className="table-wrap"><table id="bh-typing-fig"><caption className="sr">Typing verifier test result by number of sentences typed</caption>
             <thead><tr><th scope="col">Typed</th><th scope="col" className="r">ROC AUC</th><th scope="col" className="r">Equal error</th><th scope="col" className="r">False alarms</th><th scope="col" className="r">Impostors caught</th></tr></thead>
             <tbody>{([["1 sentence", t.one], ["3 sentences", t.three]] as const).map(([n, r]) => <tr key={n}><td>{n} <span className="small muted">({fmt.int(r.attempts.v)} attempts)</span></td>

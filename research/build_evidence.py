@@ -401,8 +401,11 @@ def products():
     if not get(aa, "adopt") or get(hm, "served_model") != get("service/models/typing_verifier.json", "trained_on"):
         raise Missing("the served typing model changed: rewrite its block in section 4")
     ty, tp, cs = get(aa, "test", chosen, "with_holds_all_attempts", "1_sentence"), get(aa, "test", chosen, "pairs_only", "1_sentence"), get(ch, "summary")
+    three = get(aa, "test_enrolled_with_3_sentences", "chosen_with_holds_all_attempts", "1_sentence")
+    women, men = (get(aa, "test_false_alarms_by_group", g, "chosen_with_holds_all_attempts", "false_alarm_rate") for g in ("gender_female", "gender_male"))
+    phone, sitting = (get(hm, "typing_on_phone", k, "with_holds", "1_sample", "served") for k in ("enrolled_over_four_sessions", "enrolled_in_one_session"))
     later = [get(aa, "chosen_on_cmu_people", "with_holds_all_attempts", "1_sentence", "false_alarm_rate"),
-             get(hm, "typing_on_phone", "enrolled_over_four_sessions", "with_holds", "1_sample", "served", "false_alarm_rate")]
+             phone["false_alarm_rate"], sitting["false_alarm_rate"]]
     rules, ho = rules_now(), RE + "holdout_eval.json"
     fresh = get(ho, "A_message_holdout", "by_setting", "worst")
     blocks = [
@@ -425,8 +428,8 @@ def products():
          f"median ROC-AUC {num(get(ba, 'summary', 'first_20_actions', 'median_user_auc'))} and equal error rate {pct(get(ba, 'summary', 'first_20_actions', 'median_user_eer'))} after 20 actions",
          f"only {len(get(ba, 'per_user'))} users, desktop only. Phone touch and bank sessions: {NM}", "A supporting signal. It never blocks alone"),
         ("Session: typing", "no, real people", data("aalto_keystrokes"), f"{src(aa)}, {chosen}, test people",
-         f"ROC-AUC {num(ty['roc_auc'])} on one sentence with key hold times; finds {pct(ty['impostors_caught'])} of other typists at {pct(ty['false_alarm_rate'])} false alarms. Without hold times: ROC-AUC {num(tp['roc_auc'])} on the {pct(get(aa, 'test_scored', 'scored_with_pairs_only'))} of attempts that can be scored",
-         f"the owner's sentences were typed in one sitting. On other days one sample gives more false alarms: {pct(later[0])} on one password (CMU people, same file) and {pct(later[1])} on a phone ({src(hm)}). Typing in a bank app: {NM}", "A supporting signal. It never holds a payment alone"),
+         f"ROC-AUC {num(ty['roc_auc'])} on one sentence with key hold times; finds {pct(ty['impostors_caught'])} of other typists at {pct(ty['false_alarm_rate'])} false alarms. Without hold times: ROC-AUC {num(tp['roc_auc'])} on the {pct(get(aa, 'test_scored', '1_sentence', 'scored_with_pairs_only'))} of single sentences that can be scored. All after 8 enrolment sentences; after 3, where a profile becomes ready, it finds {pct(three['impostors_caught'])}",
+         f"the owner's sentences were typed in one sitting. On other days one sample gives more false alarms: {pct(later[0])} on one password (CMU people, same file) and {pct(later[1])} on a phone ({src(hm)}; {pct(later[2])} when enrolled in one sitting). On that phone it is much weaker: ROC-AUC {num(phone['roc_auc'])}, {pct(phone['impostors_caught'])} found. Women get more false alarms than men: {pct(women)} against {pct(men)}. Typing in a bank app: {NM}", "A supporting signal. It never holds a payment alone"),
         ("Session: whole flow", "yes, cases written by us", data("challenge_probes"), src(sc),
          f"scam payments stopped {get(sc, 'summary', 'scam_payments_stopped')}, false alarms {get(sc, 'summary', 'genuine_false_alarms')}", "shows that the parts work together. It is not a detection rate", "A test of the mechanics only")]
     body = "\n\n".join(f"### {n}\n\n* Simulated data: {sim}.\n* Data: {d}.\n* Evaluation: {e}.\n* Result: {r}.\n* Known errors: {k.rstrip().rstrip('.')}.\n* Intended use: {u}." for n, sim, d, e, r, k, u in blocks)

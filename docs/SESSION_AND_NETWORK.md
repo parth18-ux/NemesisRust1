@@ -64,7 +64,7 @@ The input is what the API receives: mean key to key time per pair of letters.
 | Check (test people, never seen in training) | ROC-AUC, 1 sentence | ROC-AUC, 3 sentences | Impostors caught at 5% false alarms, 1 sentence |
 |---|---|---|---|
 | Previous statistic (median z score) | 0.821 | 0.889 | 47% |
-| Learned verifier, now live (LightGBM on 13 attempt vs profile features) | **0.890** | **0.936** | **64%** |
+| Learned verifier, live until 31 December 2026 (LightGBM on 13 attempt vs profile features) | **0.890** | **0.936** | **64%** |
 
 The verifier was chosen on validation people (mean ROC-AUC 0.917 against 0.861; the rule needed +0.02) and its threshold
 was set there to 5% false alarms on single sentences. False alarms stay level across groups on test people: 4.9% for
@@ -74,20 +74,23 @@ and never holds a payment on its own. `results/aalto_eval.json`.
 
 **Key hold times (2026-12-31, `research/typing_holds_eval.py`).** The check now also takes how long each letter key is held
 down, sent in the same list under the letter alone (`"t": 95`). The new model was trained on 4,000 other Aalto people and tested on
-4,000 that no run had used:
+4,000 people that no run had used to train or choose. Everybody enrolled with 8 sentences:
 
-| Check (4,000 new test people) | Attempts it can score | ROC-AUC, 1 sentence | ROC-AUC, 3 sentences | Impostors caught, 1 sentence | False alarms, 1 sentence |
+| Check (4,000 new test people) | Can score, of 1 and of 3 sentences | ROC-AUC, 1 sentence | ROC-AUC, 3 sentences | Impostors caught, 1 sentence | False alarms, 1 sentence |
 |---|---|---|---|---|---|
-| Before: letter pairs only | 61% | 0.860 | 0.899 | 57% | 5.0% |
-| Now, with hold times, on the same attempts | 61% | **0.953** | **0.975** | **79%** | 3.8% |
+| Before: letter pairs only | 49% and 97% | 0.860 | 0.899 | 57% | 5.0% |
+| Now, with hold times, on the same attempts | 49% and 97% | **0.953** | **0.975** | **79%** | 3.8% |
 | Now, with hold times, on every attempt | 100% | **0.938** | **0.974** | **74%** | 3.9% |
-| Now, for a bank that sends letter pairs only | 61% | 0.862 | 0.900 | 58% | 4.6% |
+| Now, for a bank that sends letter pairs only | 49% and 97% | 0.862 | 0.900 | 58% | 4.6% |
 
-The numbers of the old model are lower than in the table above because this test uses the website's own filter: letters only, no space bar.
+The numbers of the old model are lower than in the table above because this test counts letters only, as the website does, and not the space bar.
 On phone screens (1,219 people) one sentence gives ROC-AUC 0.951, and 0.949 for ages 50+ (1,303 people), with 3.5% and 3.0% false alarms.
+Women now get more false alarms than men, 4.4% against 2.9%; the old model gave 4.9% and 5.1%. A profile is ready after 3 samples, but with 3
+sentences the check is weaker: ROC-AUC 0.870, 46% of impostors caught at 1.6% false alarms. Enrol with 8 or more.
 
-**Other days.** Aalto people typed everything in one sitting. When the owner comes back on another day, one sample gives more false alarms: 10.2%
-on the CMU password (7.3% before the change) and 9.1% on phones in HMOG, or 13.1% when the owner had enrolled in one sitting. So enrol over
+**Other days.** Aalto people typed everything in one sitting. When the owner comes back on another day the check is weaker. On the CMU password one sample gives
+10.2% false alarms (7.3% before the change). On the HMOG phone, days later, ROC-AUC is 0.794 and 48% of impostors are caught at 9.1% false alarms, or
+13.1% when the owner had enrolled in one sitting. A bank that sends letter pairs only loses a little on the CMU password: mean ROC-AUC 0.012 lower. So enrol over
 several days, and set the threshold on the bank's own pilot data. `research/out/typing_holds_eval.json`, `research/out/cmu_eval.json`,
 `research/out/hmog_eval.json`; the comparison and its rule are in `docs/decision.md` 8bb.
 
@@ -129,7 +132,7 @@ See `docs/RETRAINING.md`: the payment models now also learn from LI-Small, and t
 | **Balabit Mouse Dynamics Challenge** (real mouse data, 10 users) | mouse dynamics | https://github.com/balabit/Mouse-Dynamics-Challenge | used (section 3) |
 | **Aalto 136M Keystrokes** (Dhakal, Feit, Kristensson, Oulasvirta, CHI 2018; non commercial use with attribution) | typing rhythm | https://userinterfaces.aalto.fi/136Mkeystrokes/ | used (section 3) |
 | **CMU Keystroke Dynamics Benchmark** (Killourhy and Maxion, DSN 2009) | check of the typing model | https://www.kaggle.com/datasets/carnegiecylab/keystroke-dynamics-benchmark-data-set | used (section 3) |
-| **HMOG** (Sitova et al., IEEE TIFS 2016; non-commercial research only) | research on phone typing and swipes | https://hmog-dataset.github.io/hmog/ | research only, nothing served |
+| **HMOG** (Sitova et al., IEEE TIFS 2016; non-commercial research only) | research on phone typing and swipes | https://hmog-dataset.github.io/hmog/ | research only, nothing trained on our copy is served |
 | **PaySim** (synthetic mobile money, Lopez-Rojas et al.) | mobile money transaction benchmark | https://www.kaggle.com/datasets/ealaxi/paysim1 | used; results in `docs/datasets.md` (note on PaySim) |
 
 ## 5. Honest limits

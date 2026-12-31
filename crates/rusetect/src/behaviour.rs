@@ -2,8 +2,9 @@
 //!
 //! Enrol from at least three sessions of key to key timings for pairs of consecutive letters (digraphs, mean ms per
 //! pair); at login or payment, compare the new session with the profile. A flag marks typing_anomaly in the session
-//! signals. The same list can hold how long each letter key is held down, under the letter alone ("t": 95). That makes the
-//! check much better (research/out/typing_holds_eval.json), and callers that send pairs only keep working. Two scorers, same input:
+//! signals. The same list can hold how long each letter key is held down, under the letter alone ("t": 95). With them
+//! it finds more other typists at fewer false alarms (research/out/typing_holds_eval.json); callers that send pairs only keep
+//! working. Two scorers, same input:
 //!   * the person-independent verifier in service/models/typing_verifier.json when present (trained and tested on
 //!     the Aalto 136M Keystrokes data, see research/out/typing_holds_eval.json);
 //!   * otherwise the original statistic: median z score over shared key pairs, threshold 2.5.
@@ -24,7 +25,7 @@ pub const VERIFIER_FEATURES: [&str; 13] = ["median_z", "mean_z_clipped", "frac_z
 /// (mean, population std, count) per key pair
 pub type Stats = IndexMap<String, (f64, f64, usize)>;
 
-/// Attempt-vs-profile features. NaNs when fewer than MIN_PAIRS pairs were seen in at least MIN_SESSIONS sessions.
+/// Attempt-vs-profile features. NaNs when fewer than MIN_PAIRS timings, pairs or hold times, were seen in at least MIN_SESSIONS sessions.
 /// Enrolment bounds per account (a typing sample has a few hundred key pairs; a profile needs a handful of sessions).
 pub const MAX_SESSIONS: usize = 20;
 pub const MAX_DIGRAPHS: usize = 1000;

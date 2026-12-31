@@ -10,9 +10,47 @@
  },
  "enrol_sentences": 8,
  "test_scored": {
-  "attempts": 64000,
-  "scored_with_pairs_only": 0.6074,
-  "scored_with_holds": 1.0
+  "1_sentence": {
+   "attempts": 48000,
+   "scored_with_pairs_only": 0.4877,
+   "scored_with_holds": 1.0
+  },
+  "3_sentence": {
+   "attempts": 16000,
+   "scored_with_pairs_only": 0.9666,
+   "scored_with_holds": 1.0
+  }
+ },
+ "test_enrolled_with_3_sentences": {
+  "scored": {
+   "1_sentence": {
+    "attempts": 48000,
+    "scored_with_pairs_only": 0.0003,
+    "scored_with_holds": 0.8701
+   },
+   "3_sentence": {
+    "attempts": 16000,
+    "scored_with_pairs_only": 0.0039,
+    "scored_with_holds": 0.9521
+   }
+  },
+  "chosen_with_holds_all_attempts": {
+   "mean_roc_auc": 0.8937,
+   "1_sentence": {
+    "attempts": 41766,
+    "roc_auc": 0.8699,
+    "equal_error_rate": 0.215,
+    "false_alarm_rate": 0.0164,
+    "impostors_caught": 0.4563
+   },
+   "3_sentence": {
+    "attempts": 15234,
+    "roc_auc": 0.9175,
+    "equal_error_rate": 0.1589,
+    "false_alarm_rate": 0.0032,
+    "impostors_caught": 0.4574
+   }
+  }
  },
  "validation": {
   "served": {
@@ -259,6 +297,13 @@
     "false_alarm_rate": 0.0559,
     "impostors_caught": 0.5279
    }
+  },
+  "pairs_only_against_served": {
+   "difference": -0.0124,
+   "interval_95": [
+    -0.0277,
+    -0.0001
+   ]
   }
  },
  "thresholds": {
@@ -556,9 +601,16 @@
   "phone_screen": {
    "people": 1219,
    "scored": {
-    "attempts": 19504,
-    "scored_with_pairs_only": 0.6066,
-    "scored_with_holds": 0.9956
+    "1_sentence": {
+     "attempts": 14628,
+     "scored_with_pairs_only": 0.4889,
+     "scored_with_holds": 0.9943
+    },
+    "3_sentence": {
+     "attempts": 4876,
+     "scored_with_pairs_only": 0.9598,
+     "scored_with_holds": 0.9996
+    }
    },
    "served": {
     "mean_roc_auc": 0.9061,
@@ -634,9 +686,16 @@
   "age_50_plus": {
    "people": 1303,
    "scored": {
-    "attempts": 20848,
-    "scored_with_pairs_only": 0.6013,
-    "scored_with_holds": 1.0
+    "1_sentence": {
+     "attempts": 15636,
+     "scored_with_pairs_only": 0.4816,
+     "scored_with_holds": 0.9999
+    },
+    "3_sentence": {
+     "attempts": 5212,
+     "scored_with_pairs_only": 0.9605,
+     "scored_with_holds": 1.0
+    }
    },
    "served": {
     "mean_roc_auc": 0.892,

@@ -10,7 +10,7 @@ Download anything below into `data/` (ignored by git), or point `RUSETECT_DATA` 
 | IBM AMLworld LI-Small (same source) | Payments (training and out of distribution test) | 6.92M payments, lower laundering rate | Synthetic |
 | Feedzai Bank Account Fraud, Base (Kaggle, NeurIPS 2022) | Onboarding (L0) | 1M applications | Synthetic; US-style fields |
 | Feedzai Bank Account Fraud, Variants I to V | Onboarding (L0 training, bias tests) | 5M applications | Synthetic, controlled bias shifts |
-| Aalto 136M Keystrokes (CHI 2018) | Typing rhythm check | 168,593 people; 10,000 random people for the served model and its test, 2,522 older or phone typists for more tests | Real typing test website, not a banking app |
+| Aalto 136M Keystrokes (CHI 2018) | Typing rhythm check | 168,593 people; 10,000 random people for the served model and its test, more for earlier runs and for tests on phone screens and ages 50+ | Real typing test website, not a banking app |
 | CMU Keystroke Dynamics Benchmark (DSN 2009) | Check of the typing model | 51 people, one password, 400 times each on 8 days | A model trained on it did not beat the served one (`docs/decision.md` 8bb) |
 | HMOG (IEEE TIFS 2016) | Research only: phone typing and swipes | 100 people, one phone model, 24 sessions each | Its licence allows non-commercial research only, so nothing trained on it here is served |
 | Balabit Mouse Dynamics Challenge | Mouse dynamics | 10 users, labelled impostor sessions | Real desktop mouse data |

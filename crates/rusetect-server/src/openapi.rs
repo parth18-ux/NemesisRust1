@@ -77,7 +77,7 @@ fn schemas() -> Value {
             "duress_pin": s("string"), "trusted_contacts": {"type": "array", "items": s("string")}}},
         "ConfirmIn": {"type": "object", "required": ["account", "pin"], "properties": {"account": s("string"), "pin": s("string"), "alert_id": {"anyOf": [s("string"), s("null")]}}},
         "DigraphIn": {"type": "object", "required": ["account", "digraphs"], "properties": {"account": s("string"),
-            "digraphs": {"type": "object", "description": "milliseconds: a pair of letters is the time from one key down to the next, a single letter is how long that key is held down, e.g. {\"th\": 112, \"he\": 98, \"t\": 95}. Hold times are optional and make the check much better"}}},
+            "digraphs": {"type": "object", "description": "milliseconds: a pair of letters is the time from one key down to the next, a single letter is how long that key is held down, e.g. {\"th\": 112, \"he\": 98, \"t\": 95}. Hold times are optional: with them the check can score more samples and finds more other typists"}}},
         "ConsortiumCheckIn": {"type": "object", "required": ["identifier"], "properties": {"registry": {"type": "string", "default": "mule_account"},
             "identifier": {"type": "string", "description": "for mule_account: bank:account"}}},
         "ConsortiumPublishIn": {"type": "object", "required": ["identifier"], "properties": {"bank": {"type": "string", "default": "BANK-B"},

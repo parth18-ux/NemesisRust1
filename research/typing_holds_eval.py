@@ -40,9 +40,12 @@ Changes after the first run. (0) A crash while reading a broken line was fixed b
 dropped the 24,704 of 64,000 test attempts that pairs alone cannot score, because fewer than 5 pairs were typed in 3 of the
 owner's sentences. With holds nearly all of them can be scored, and the live check will score them. So holds now train on, set the
 threshold on and report all attempts that they can score ("with_holds_all_attempts"); the choice still compares the same attempts.
-(2) Since the first run had read its 4,000 test people, the test now uses 4,000 other people that no run has read. The rule is
-the same. The first run chose aalto_holds too; its file is in the commit before this change. (3) Added the
-false alarms of the chosen model on the CMU people ("chosen_on_cmu_people"), after the choice.
+(2) Since the first run had read its 4,000 test people, the test now uses 4,000 others. No run used them to train or choose;
+195 of them had been in the extra groups of the first run. The rule is the same. The first run chose aalto_holds too; its file is in the commit before this change. (3) Added the
+false alarms of the chosen model on the CMU people ("chosen_on_cmu_people"), after the choice. (4) After an independent review: the
+share of attempts that can be scored per length, what callers without holds lose on the CMU people, and the test people again with the 3
+enrolment sentences at which the live profile becomes ready ("test_enrolled_with_3_sentences"). They decide nothing.
+Not independent: when rule 3 was written, cmu_eval.py had already shown that holds help the old model on the same 51 people.
 """
 import csv, io, json, os, random, sys, warnings, zipfile
 from multiprocessing import Pool
@@ -101,20 +104,20 @@ def load(path, names):
 
 def rows_of(job):
     """Features of one owner's attempts, with and without holds. The owner's own sentences and the impostors' are dicts."""
-    own, impostors = job
-    tries = own[ENROL:] + impostors
-    keys = sorted({k for s in own[:ENROL] + tries for k in s})
-    M = np.array([[s.get(k, np.nan) for k in keys] for s in own[:ENROL] + tries])
-    single, n_gen = M[ENROL:], NEED - ENROL
+    own, impostors, enrol = job
+    first, tries = own[ENROL - enrol:ENROL], own[ENROL:] + impostors
+    keys = sorted({k for s in first + tries for k in s})
+    M = np.array([[s.get(k, np.nan) for k in keys] for s in first + tries])
+    single, n_gen = M[enrol:], NEED - ENROL
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # a key that nobody typed has no mean
         A = np.vstack([single[:n_gen], c.mean_of(single[0:3]), c.mean_of(single[3:6]), single[n_gen:n_gen + 6],
                        c.mean_of(single[n_gen + 6:n_gen + 9]), c.mean_of(single[n_gen + 9:n_gen + 12])])
         pairs = np.array([len(k) == 2 for k in keys])
-        return c.features(M[:ENROL][:, pairs], A[:, pairs]), c.features(M[:ENROL], A)
+        return c.features(M[:enrol][:, pairs], A[:, pairs]), c.features(M[:enrol], A)
 
 
-def attempts(group, pool_people, seed):
+def attempts(group, pool_people, seed, enrol=ENROL):
     """Owner, label 1 = impostor, sentences merged; and the features without and with holds."""
     rnd, ids, jobs = random.Random(seed), sorted(pool_people), []
     for u in group:
@@ -123,7 +126,7 @@ def attempts(group, pool_people, seed):
         for v in others[:2]:
             i = rnd.randrange(NEED - 2)
             imp += pool_people[v][i:i + 3]
-        jobs.append((group[u], imp))
+        jobs.append((group[u], imp, enrol))
     with Pool(4) as p:
         got = p.map(rows_of, jobs, chunksize=50)
     one = [(0, 1)] * 6 + [(0, 3)] * 2 + [(1, 1)] * 6 + [(1, 3)] * 2
@@ -137,9 +140,11 @@ class Part:
 
     def __init__(self, meta, X, H):
         ok, scored = ~np.isnan(X).any(1), ~np.isnan(H).any(1)
+        self.meta = meta
         self.m, self.X, self.H = meta[ok].reset_index(drop=True), X[ok], H[ok]
         self.am, self.aH = meta[scored].reset_index(drop=True), H[scored]
-        self.scored = {"attempts": len(meta), "scored_with_pairs_only": round(float(ok.mean()), 4), "scored_with_holds": round(float(scored.mean()), 4)}
+        self.scored = {f"{n}_sentence": {"attempts": int(k.sum()), "scored_with_pairs_only": round(float(ok[k].mean()), 4), "scored_with_holds": round(float(scored[k].mean()), 4)}
+                       for n, k in ((n, (meta.n == n).to_numpy()) for n in c.LENGTHS)}
 
     def fit(self):
         return c.verifier(np.vstack([self.X, self.aH]), np.r_[self.m.y, self.am.y])
@@ -224,6 +229,9 @@ def main(path, cmu_path, adopt):
     test = {"served": numbers(m, s0, thr0)} | {k: t.numbers(f, threshold[k]) | {"with_holds_against_served": difference(m, f(H), s0)} for k, f in models.items()}
     f, thr = models[pick], threshold[pick]
 
+    few = attempts(groups["test"], groups["test"], 12, enrol=3)  # the same attempts, 3 enrolment sentences
+    three = {"scored": few.scored, "chosen_with_holds_all_attempts": numbers(few.am, f(few.aH), thr)}
+
     in_group = {"age_under_50": lambda u: 0 < age.get(u, 0) < 50, "age_50_plus": lambda u: age.get(u, 0) >= 50, "keyboard_full": lambda u: keyboard.get(u) == "full",
                 "keyboard_laptop": lambda u: keyboard.get(u) == "laptop", "gender_female": lambda u: meta.get(u, {}).get("GENDER") == "female",
                 "gender_male": lambda u: meta.get(u, {}).get("GENDER") == "male"}
@@ -240,8 +248,8 @@ def main(path, cmu_path, adopt):
 
     res = {"dataset": "Aalto 136M Keystrokes (real; desktop, laptop and phone keyboards)", "source": "https://userinterfaces.aalto.fi/136Mkeystrokes/",
            "citation": "Dhakal, Feit, Kristensson, Oulasvirta. Observations on Typing from 136 Million Keystrokes. CHI 2018.",
-           "licence": "non-commercial use with attribution", "people": {g: len(d) for g, d in groups.items()}, "enrol_sentences": ENROL, "test_scored": t.scored,
-           "validation": val, "chosen": pick, "rule": rule, "adopt": bool(passed), "chosen_on_cmu_people": cp.numbers(models[pick], threshold[pick]), "thresholds": {"served": thr0} | {k: round(v, 4) for k, v in threshold.items()},
+           "licence": "non-commercial use with attribution", "people": {g: len(d) for g, d in groups.items()}, "enrol_sentences": ENROL, "test_scored": t.scored, "test_enrolled_with_3_sentences": three,
+           "validation": val, "chosen": pick, "rule": rule, "adopt": bool(passed), "chosen_on_cmu_people": cp.numbers(models[pick], threshold[pick]) | {"pairs_only_against_served": difference(cp.m, models[pick](cp.X), served(cp.X))}, "thresholds": {"served": thr0} | {k: round(v, 4) for k, v in threshold.items()},
            "test": test, "test_false_alarms_by_group": fairness, "extra_groups": more}
     json.dump(res, open(os.path.join(c.ROOT, "research", "out", "typing_holds_eval.json"), "w"), indent=1)
     print(json.dumps(res, indent=1))

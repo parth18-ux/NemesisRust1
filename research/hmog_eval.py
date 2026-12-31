@@ -150,8 +150,8 @@ def typing(people):
         p, g = t.attempts(group, group, 200 + i), t.attempts(train, train, 100 + i).fit()
         f = lambda X, g=g: g.predict_proba(X)[:, 1]
         rows.append((p, f))
-    out = {"people": len(people), "scored": {"attempts": sum(p.scored["attempts"] for p, _ in rows), "with_pairs_only": round(sum(len(p.m) for p, _ in rows) / sum(p.scored["attempts"] for p, _ in rows), 4),
-                                             "with_holds": round(sum(len(p.am) for p, _ in rows) / sum(p.scored["attempts"] for p, _ in rows), 4)}}
+    out = {"people": len(people), "scored": {"attempts": sum(len(p.meta) for p, _ in rows), "with_pairs_only": round(sum(len(p.m) for p, _ in rows) / sum(len(p.meta) for p, _ in rows), 4),
+                                             "with_holds": round(sum(len(p.am) for p, _ in rows) / sum(len(p.meta) for p, _ in rows), 4)}}
     for view, m, X in (("pairs_only", "m", "X"), ("with_holds", "am", "aH")):
         both = pd.concat([getattr(p, m) for p, _ in rows], ignore_index=True)
         s = {"served": np.concatenate([served(getattr(p, X)) for p, _ in rows]), "hmog_trained": np.concatenate([f(getattr(p, X)) for p, f in rows])}
